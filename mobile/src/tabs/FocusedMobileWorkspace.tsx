@@ -1,0 +1,485 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  Bot,
+  Code2,
+  Home,
+  KeyRound,
+  LogOut,
+  Monitor,
+  Moon,
+  Plus,
+  Receipt,
+  Settings,
+  Sun,
+  Wallet,
+  Webhook,
+} from 'lucide-react';
+import type { OrgApi } from '../lib/api';
+import {
+  formatMoney,
+  formatShortDate,
+  parseMoneyInput,
+  SUPPORTED_CURRENCIES,
+  todayISO,
+} from '../lib/format';
+import type { ThemeMode } from '../lib/theme';
+import { switchToDesktop } from '../lib/router';
+import { BottomSheet } from '../components/BottomSheet';
+import { StatusPill } from '../components/StatusPill';
+import { AgentTab } from './AgentTab';
+
+type PersonalTab = 'home' | 'money' | 'clients' | 'agent' | 'settings';
+type DevTab = 'home' | 'api' | 'events' | 'agent' | 'settings';
+
+export function FocusedMobileWorkspace({
+  workspace,
+  api,
+  scope,
+  currency,
+  environment,
+  onEnvironmentChange,
+  themeMode,
+  onThemeChange,
+  onSignOut,
+  onOpenWorkspaces,
+  userEmail,
+}: {
+  workspace: any;
+  api: OrgApi;
+  scope: string;
+  currency: string;
+  environment: 'sandbox' | 'production';
+  onEnvironmentChange: (env: 'sandbox' | 'production') => void;
+  themeMode: ThemeMode;
+  onThemeChange: (m: ThemeMode) => void;
+  onSignOut: () => void;
+  onOpenWorkspaces: () => void;
+  userEmail: string;
+}) {
+  const isPersonal = workspace.kind === 'personal';
+  const [tab, setTab] = useState<PersonalTab | DevTab>('home');
+  const [summary, setSummary] = useState<any>(null);
+  const [income, setIncome] = useState<any[]>([]);
+  const [expenses, setExpenses] = useState<any[]>([]);
+  const [invoices, setInvoices] = useState<any[]>([]);
+  const [keys, setKeys] = useState<any[]>([]);
+  const [webhooks, setWebhooks] = useState<any[]>([]);
+  const [logs, setLogs] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [createOpen, setCreateOpen] = useState<'income' | 'expense' | 'key' | null>(null);
+  const [createdSecret, setCreatedSecret] = useState('');
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError('');
+    if (isPersonal) {
+      Promise.allSettled([
+        api('/personal-summary'),
+        api('/personal-income'),
+        api('/expenses'),
+        api('/records/invoices?limit=30'),
+      ]).then(([sum, inc, exp, inv]) => {
+        if (!alive) return;
+        if (sum.status === 'fulfilled') setSummary(sum.value);
+        if (inc.status === 'fulfilled') setIncome(inc.value?.data || []);
+        if (exp.status === 'fulfilled') setExpenses(exp.value?.data || []);
+        if (inv.status === 'fulfilled') setInvoices(inv.value?.data || []);
+        setLoading(false);
+      });
+    } else {
+      Promise.allSettled([
+        api('/credentials'),
+        api('/webhooks'),
+        api('/request-logs'),
+      ]).then(([kRes, wRes, lRes]) => {
+        if (!alive) return;
+        if (kRes.status === 'fulfilled') setKeys(kRes.value?.data || []);
+        if (wRes.status === 'fulfilled') setWebhooks(wRes.value?.data || []);
+        if (lRes.status === 'fulfilled') setLogs(lRes.value?.data || []);
+        setLoading(false);
+      });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [scope, isPersonal, revision]);
+
+  async function handleCreate(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError('');
+    const fd = Object.fromEntries(new FormData(e.currentTarget));
+    const cur = String(fd.currency || currency);
+    try {
+      if (createOpen === 'income') {
+        await api('/personal-income', 'POST', {
+          description: String(fd.description || '').trim(),
+          amount_minor: parseMoneyInput(String(fd.amount || '0'), cur),
+          currency: cur,
+          occurred_on: String(fd.occurred_on || todayISO()),
+        });
+        setNotice('Income recorded.');
+      } else if (createOpen === 'expense') {
+        await api('/expenses', 'POST', {
+          description: String(fd.description || '').trim(),
+          category: String(fd.category || 'personal'),
+          amount_minor: parseMoneyInput(String(fd.amount || '0'), cur),
+          currency: cur,
+          occurred_on: String(fd.occurred_on || todayISO()),
+        });
+        setNotice('Expense recorded.');
+      } else if (createOpen === 'key') {
+        const res = await api('/credentials', 'POST', {
+          name: String(fd.name || 'Mobile Key').trim(),
+          scopes: ['read', 'write'],
+        });
+        setCreatedSecret(res?.key || res?.token || res?.secret || '');
+        setNotice('API key generated. Copy it now — shown once.');
+      }
+      setCreateOpen(null);
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  const totalIncome = income.reduce((s, r) => s + Number(r.amount_minor || 0), 0);
+  const totalExpenses = expenses.reduce((s, r) => s + Number(r.amount_minor || 0), 0);
+
+  return (
+    <>
+      <main className={`m-main${tab === 'agent' ? ' is-agent' : ''}`}>
+        {notice && <div className="m-alert is-success">{notice}</div>}
+        {error && <div className="m-alert is-error">{error}</div>}
+
+        {createdSecret && (
+          <div className="m-card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <span className="m-section-title">New API Credential (Shown Once)</span>
+            <code className="mono" style={{ fontSize: 12, wordBreak: 'break-all' }}>
+              {createdSecret}
+            </code>
+          </div>
+        )}
+
+        {tab === 'home' && isPersonal && (
+          <>
+            <section className="m-card is-hero">
+              <div className="m-hero-label">Personal Cash Position · {currency}</div>
+              <div className="m-hero-amount mono">
+                {loading
+                  ? '···'
+                  : formatMoney(
+                      summary?.net_minor ?? totalIncome - totalExpenses,
+                      currency,
+                    )}
+              </div>
+              <div className="m-kpi-grid" style={{ marginTop: 12 }}>
+                <div className="m-kpi-cell">
+                  <span className="m-kpi-label">Income</span>
+                  <span className="m-kpi-value mono">{formatMoney(totalIncome, currency)}</span>
+                </div>
+                <div className="m-kpi-cell">
+                  <span className="m-kpi-label">Expenses</span>
+                  <span className="m-kpi-value mono">{formatMoney(totalExpenses, currency)}</span>
+                </div>
+              </div>
+            </section>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="m-btn m-btn-accent"
+                style={{ flex: 1 }}
+                onClick={() => setCreateOpen('income')}
+              >
+                <Plus size={16} /> Log Income
+              </button>
+              <button
+                type="button"
+                className="m-btn m-btn-secondary"
+                style={{ flex: 1 }}
+                onClick={() => setCreateOpen('expense')}
+              >
+                <Plus size={16} /> Log Expense
+              </button>
+            </div>
+          </>
+        )}
+
+        {tab === 'money' && isPersonal && (
+          <>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="m-btn m-btn-accent m-btn-sm" onClick={() => setCreateOpen('income')}>
+                <Plus size={14} /> Income
+              </button>
+              <button type="button" className="m-btn m-btn-secondary m-btn-sm" onClick={() => setCreateOpen('expense')}>
+                <Plus size={14} /> Expense
+              </button>
+            </div>
+            <h3 className="m-section-title">Recent Income</h3>
+            <div className="m-list">
+              {income.map((r) => (
+                <div key={r.id} className="m-list-row">
+                  <div className="m-row-main">
+                    <div className="m-row-title">{r.description}</div>
+                    <div className="m-row-sub">{formatShortDate(r.occurred_on)}</div>
+                  </div>
+                  <span className="m-row-amount mono" style={{ color: 'var(--accent-fg)' }}>
+                    +{formatMoney(r.amount_minor, r.currency || currency)}
+                  </span>
+                </div>
+              ))}
+              {income.length === 0 && <div className="m-empty">No income logged yet.</div>}
+            </div>
+            <h3 className="m-section-title">Recent Expenses</h3>
+            <div className="m-list">
+              {expenses.map((r) => (
+                <div key={r.id} className="m-list-row">
+                  <div className="m-row-main">
+                    <div className="m-row-title">{r.description}</div>
+                    <div className="m-row-sub">{formatShortDate(r.occurred_on)}</div>
+                  </div>
+                  <span className="m-row-amount mono">
+                    -{formatMoney(r.amount_minor, r.currency || currency)}
+                  </span>
+                </div>
+              ))}
+              {expenses.length === 0 && <div className="m-empty">No expenses logged yet.</div>}
+            </div>
+          </>
+        )}
+
+        {tab === 'clients' && isPersonal && (
+          <div className="m-list">
+            {invoices.map((inv) => (
+              <div key={inv.id} className="m-list-row">
+                <div className="m-row-main">
+                  <div className="m-row-title">{inv.number || 'Invoice'}</div>
+                  <div className="m-row-sub">{inv.customer_name || formatShortDate(inv.due_date)}</div>
+                </div>
+                <div className="m-row-end">
+                  <span className="m-row-amount mono">
+                    {formatMoney(inv.total_minor, inv.currency || currency)}
+                  </span>
+                  <StatusPill status={inv.status} />
+                </div>
+              </div>
+            ))}
+            {invoices.length === 0 && <div className="m-empty">No client invoices yet.</div>}
+          </div>
+        )}
+
+        {tab === 'home' && !isPersonal && (
+          <section className="m-card is-hero">
+            <div className="m-hero-label">Developer Workspace · {environment}</div>
+            <div className="m-hero-amount mono">{keys.length} API Keys</div>
+            <div className="m-kpi-grid" style={{ marginTop: 12 }}>
+              <div className="m-kpi-cell">
+                <span className="m-kpi-label">Webhooks</span>
+                <span className="m-kpi-value mono">{webhooks.length}</span>
+              </div>
+              <div className="m-kpi-cell">
+                <span className="m-kpi-label">Recent API calls</span>
+                <span className="m-kpi-value mono">{logs.length}</span>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {tab === 'api' && !isPersonal && (
+          <>
+            <button type="button" className="m-btn m-btn-primary m-btn-block" onClick={() => setCreateOpen('key')}>
+              <Plus size={16} /> Generate Scoped API Key
+            </button>
+            <div className="m-list">
+              {keys.map((k) => (
+                <div key={k.id} className="m-list-row">
+                  <div className="m-row-main">
+                    <div className="m-row-title">{k.name || k.prefix || 'API Key'}</div>
+                    <div className="m-row-sub mono">{k.prefix || String(k.id).slice(0, 10)}</div>
+                  </div>
+                  <StatusPill status={k.revoked_at ? 'cancelled' : 'active'} />
+                </div>
+              ))}
+              {keys.length === 0 && <div className="m-empty">No API keys yet.</div>}
+            </div>
+          </>
+        )}
+
+        {tab === 'events' && !isPersonal && (
+          <>
+            <h3 className="m-section-title">Webhook Endpoints</h3>
+            <div className="m-list">
+              {webhooks.map((w) => (
+                <div key={w.id} className="m-list-row">
+                  <div className="m-row-main">
+                    <div className="m-row-title mono" style={{ fontSize: 13 }}>{w.url}</div>
+                    <div className="m-row-sub">{formatShortDate(w.created_at)}</div>
+                  </div>
+                  <StatusPill status="active" />
+                </div>
+              ))}
+              {webhooks.length === 0 && <div className="m-empty">No webhooks configured.</div>}
+            </div>
+            <h3 className="m-section-title">Recent Request Logs</h3>
+            <div className="m-list">
+              {logs.slice(0, 20).map((l) => (
+                <div key={l.id} className="m-list-row">
+                  <div className="m-row-main">
+                    <div className="m-row-title mono" style={{ fontSize: 12.5 }}>
+                      {l.method} {l.route}
+                    </div>
+                    <div className="m-row-sub">{formatShortDate(l.created_at)}</div>
+                  </div>
+                  <StatusPill
+                    status={l.status_code < 400 ? 'paid' : 'failed'}
+                    label={String(l.status_code)}
+                  />
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+
+        {tab === 'agent' && (
+          <AgentTab
+            api={api}
+            scope={scope}
+            currency={currency}
+            workspaceKind={isPersonal ? 'personal' : 'developer'}
+          />
+        )}
+
+        {tab === 'settings' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="m-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <h3 className="m-section-title">Appearance</h3>
+              <div className="m-segment-bar">
+                <button
+                  type="button"
+                  className={`m-segment-pill${themeMode === 'dark' ? ' is-active' : ''}`}
+                  onClick={() => onThemeChange('dark')}
+                >
+                  <Moon size={14} /> Dark
+                </button>
+                <button
+                  type="button"
+                  className={`m-segment-pill${themeMode === 'light' ? ' is-active' : ''}`}
+                  onClick={() => onThemeChange('light')}
+                >
+                  <Sun size={14} /> Light
+                </button>
+              </div>
+            </div>
+            <div className="m-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <h3 className="m-section-title">Environment</h3>
+              <div className="m-segment-bar">
+                <button
+                  type="button"
+                  className={`m-segment-pill${environment === 'sandbox' ? ' is-active' : ''}`}
+                  onClick={() => onEnvironmentChange('sandbox')}
+                >
+                  Sandbox
+                </button>
+                <button
+                  type="button"
+                  className={`m-segment-pill${environment === 'production' ? ' is-active' : ''}`}
+                  onClick={() => onEnvironmentChange('production')}
+                >
+                  Production
+                </button>
+              </div>
+            </div>
+            <button type="button" className="m-btn m-btn-secondary m-btn-block" onClick={onOpenWorkspaces}>
+              Switch Workspace
+            </button>
+            <button type="button" className="m-btn m-btn-secondary m-btn-block" onClick={() => switchToDesktop()}>
+              <Monitor size={15} /> Open Desktop Platform
+            </button>
+            <button type="button" className="m-btn m-btn-danger m-btn-block" onClick={onSignOut}>
+              <LogOut size={15} /> Sign out ({userEmail || 'session'})
+            </button>
+          </div>
+        )}
+      </main>
+
+      <nav className="m-tabbar" aria-label="Workspace navigation">
+        {(isPersonal
+          ? [
+              ['home', 'Home', Home],
+              ['money', 'Money', Wallet],
+              ['clients', 'Invoices', Receipt],
+              ['agent', 'Agent', Bot],
+              ['settings', 'More', Settings],
+            ]
+          : [
+              ['home', 'Home', Home],
+              ['api', 'API Keys', KeyRound],
+              ['events', 'Events', Webhook],
+              ['agent', 'Agent', Bot],
+              ['settings', 'More', Code2],
+            ]
+        ).map(([id, label, IconComp]: any) => (
+          <button
+            key={id}
+            type="button"
+            className={`m-tab-btn${tab === id ? ' is-active' : ''}${id === 'agent' ? ' is-agent' : ''}`}
+            onClick={() => setTab(id)}
+          >
+            <span className="m-tab-icon-wrap">
+              <IconComp size={19} />
+            </span>
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
+
+      <BottomSheet
+        open={Boolean(createOpen)}
+        title={createOpen === 'income' ? 'Log Income' : createOpen === 'expense' ? 'Log Expense' : 'New API Key'}
+        onClose={() => setCreateOpen(null)}
+      >
+        <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
+          {createOpen === 'key' ? (
+            <label className="m-field">
+              <span className="m-field-label">Key label</span>
+              <input className="m-input" name="name" placeholder="e.g. Mobile CI key" required />
+            </label>
+          ) : (
+            <>
+              <label className="m-field">
+                <span className="m-field-label">Description</span>
+                <input className="m-input" name="description" required />
+              </label>
+              <div className="m-form-row">
+                <label className="m-field">
+                  <span className="m-field-label">Amount</span>
+                  <input className="m-input mono" name="amount" type="number" step="0.01" required />
+                </label>
+                <label className="m-field">
+                  <span className="m-field-label">Currency</span>
+                  <select className="m-select" name="currency" defaultValue={currency}>
+                    {SUPPORTED_CURRENCIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <label className="m-field">
+                <span className="m-field-label">Date</span>
+                <input className="m-input" name="occurred_on" type="date" defaultValue={todayISO()} />
+              </label>
+            </>
+          )}
+          <button type="submit" className="m-btn m-btn-accent m-btn-block">
+            Save
+          </button>
+        </form>
+      </BottomSheet>
+    </>
+  );
+}

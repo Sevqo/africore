@@ -57,15 +57,19 @@ async function main() {
     .filter((a) => a && !a.internal && a.family === 'IPv4')
     .map((a) => a.address);
   const config = developmentConfig(process.env, addresses);
+  const mobilePort = Number(process.env.DEV_MOBILE_PORT || 5176);
   const databaseUrl = developmentDatabaseUrl(process.env, config.databaseProvider);
   await available(config.port, config.host);
   await available(config.apiPort, '127.0.0.1');
+  const hasMobile = fs.existsSync('mobile/node_modules/vite/bin/vite.js');
+  if (hasMobile) await available(mobilePort, '127.0.0.1');
   const env = {
     ...process.env,
     NODE_ENV: 'development',
     PORT: String(config.apiPort),
     API_BIND_HOST: '127.0.0.1',
     DEV_API_PORT: String(config.apiPort),
+    DEV_MOBILE_PORT: String(mobilePort),
     AFRICORE_PUBLIC_ORIGIN: config.publicOrigin,
     AFRICORE_DEV_ORIGINS: config.origins.join(','),
     DEV_PORT: String(config.port),
@@ -73,6 +77,8 @@ async function main() {
   };
   console.log('AfriCore development: ' + config.publicOrigin + '/');
   console.log('Local: ' + config.scheme + '://localhost:' + config.port + '/');
+  if (hasMobile)
+    console.log('Mobile app: ' + config.scheme + '://localhost:' + config.port + '/mobile/app');
   for (const address of addresses)
     console.log('LAN: ' + config.scheme + '://' + address + ':' + config.port + '/');
   console.log(
@@ -106,6 +112,20 @@ async function main() {
     throw new Error(
       'API readiness failed. Check the selected private environment and database connection.',
     );
+  if (hasMobile) {
+    start(
+      'Mobile',
+      [
+        'mobile/node_modules/vite/bin/vite.js',
+        '--config',
+        'mobile/vite.config.ts',
+        '--configLoader',
+        'runner',
+        'mobile',
+      ],
+      env,
+    );
+  }
   start(
     'Website',
     [

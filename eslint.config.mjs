@@ -13,9 +13,11 @@ export default [
     files: [
       'src/**/*.ts',
       'website/src/**/*.{ts,tsx}',
+      'mobile/src/**/*.{ts,tsx}',
       'scripts/*.{js,cjs,mjs}',
       'deploy/cloudflare/*.mjs',
       'website/vite.config.ts',
+      'mobile/vite.config.ts',
     ],
     languageOptions: {
       parser: tseslint.parser,

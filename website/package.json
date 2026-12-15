@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --configLoader runner --port 5175",
-    "build": "tsc -b && vite build --configLoader runner && node scripts/prerender.mjs && npm run test:content",
+    "build": "tsc -b && vite build --configLoader runner && node scripts/prerender.mjs && node ../scripts/sync-mobile-dist.cjs && npm run test:content",
     "typecheck": "tsc -b --pretty false",
     "preview": "vite preview --configLoader runner --host 127.0.0.1 --port 5175",
     "test:content": "node --experimental-strip-types --test tests/*.test.mjs"

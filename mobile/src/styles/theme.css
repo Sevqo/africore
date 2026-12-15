@@ -1,0 +1,110 @@
+/* AfriCore Mobile — T3 Code × Shopify Mobile Design Tokens */
+
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0a0b0d;
+  --bg-elevated: #121419;
+  --bg-card: #14171d;
+  --bg-surface: #1b1f27;
+  --bg-surface-hover: #232833;
+  --bg-glass: rgba(16, 18, 23, 0.84);
+  --bg-sheet: #13161c;
+  --bg-scrim: rgba(0, 0, 0, 0.64);
+
+  --fg: #f4f5f7;
+  --fg-secondary: #a1a8b5;
+  --fg-muted: #6e7687;
+  --fg-inverse: #0a0b0d;
+
+  --border: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-accent: rgba(34, 197, 94, 0.35);
+
+  --accent: #22c55e;
+  --accent-strong: #16a34a;
+  --accent-soft: rgba(34, 197, 94, 0.14);
+  --accent-fg: #4ade80;
+
+  --primary-btn-bg: #f4f5f7;
+  --primary-btn-fg: #0a0b0d;
+
+  --agent: #8b5cf6;
+  --agent-soft: rgba(139, 92, 246, 0.16);
+  --agent-fg: #c4b5fd;
+
+  --success: #22c55e;
+  --success-soft: rgba(34, 197, 94, 0.14);
+  --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.15);
+  --danger: #ef4444;
+  --danger-soft: rgba(239, 68, 68, 0.16);
+  --info: #38bdf8;
+  --info-soft: rgba(56, 189, 248, 0.14);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-float: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --shadow-sheet: 0 -12px 48px rgba(0, 0, 0, 0.65);
+
+  --font-sans: 'DM Sans Variable', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif;
+  --font-mono: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --radius-xs: 8px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-pill: 9999px;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --topbar-h: 56px;
+  --tabbar-h: 64px;
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f6f6f7;
+  --bg-elevated: #ffffff;
+  --bg-card: #ffffff;
+  --bg-surface: #f0f1f3;
+  --bg-surface-hover: #e5e7eb;
+  --bg-glass: rgba(255, 255, 255, 0.86);
+  --bg-sheet: #ffffff;
+  --bg-scrim: rgba(15, 23, 42, 0.42);
+
+  --fg: #111827;
+  --fg-secondary: #4b5563;
+  --fg-muted: #6b7280;
+  --fg-inverse: #ffffff;
+
+  --border: rgba(17, 24, 39, 0.085);
+  --border-strong: rgba(17, 24, 39, 0.16);
+  --border-accent: rgba(22, 101, 52, 0.28);
+
+  --accent: #166534;
+  --accent-strong: #14532d;
+  --accent-soft: rgba(22, 101, 52, 0.1);
+  --accent-fg: #15803d;
+
+  --primary-btn-bg: #111827;
+  --primary-btn-fg: #ffffff;
+
+  --agent: #6d28d9;
+  --agent-soft: rgba(109, 40, 217, 0.1);
+  --agent-fg: #6d28d9;
+
+  --success: #15803d;
+  --success-soft: rgba(21, 128, 61, 0.1);
+  --warning: #b45309;
+  --warning-soft: rgba(180, 83, 9, 0.12);
+  --danger: #b91c1c;
+  --danger-soft: rgba(185, 28, 28, 0.11);
+  --info: #0369a1;
+  --info-soft: rgba(3, 105, 161, 0.11);
+
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.03);
+  --shadow-float: 0 14px 32px rgba(15, 23, 42, 0.14);
+  --shadow-sheet: 0 -10px 40px rgba(15, 23, 42, 0.16);
+}

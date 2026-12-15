@@ -456,3 +456,56 @@ test('public managed-provider discovery remains available during backend sleep a
   assert.equal((await account.json()).error, 'backend_starting');
   assert.equal(calls, 1);
 });
+
+test('mobile app SPA routes resolve to /mobile/index.html with full security headers', async () => {
+  const seen = [];
+  const mobileEnv = {
+    ...env,
+    ASSETS: {
+      async fetch(req) {
+        const u = new URL(req.url);
+        seen.push(u.pathname);
+        if (u.pathname === '/mobile/index.html') {
+          return new Response('<!doctype html><html><body>AfriCore Mobile</body></html>', {
+            headers: { 'Content-Type': 'text/html' },
+          });
+        }
+        if (u.pathname === '/mobile/manifest.webmanifest') {
+          return new Response('{"name":"AfriCore Mobile"}', {
+            headers: { 'Content-Type': 'application/manifest+json' },
+          });
+        }
+        return new Response('<!doctype html>fallback', {
+          headers: { 'Content-Type': 'text/html' },
+        });
+      },
+    },
+  };
+
+  for (const path of ['/mobile', '/mobile/app', '/mobile/app/business/org_1', '/mobile/login']) {
+    const res = await handle(new Request('https://africore.example' + path), mobileEnv);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('X-Frame-Options'), 'DENY');
+    assert.equal(res.headers.get('Cache-Control'), 'no-store');
+    assert.match(await res.text(), /AfriCore Mobile/);
+  }
+  assert.deepEqual(seen, [
+    '/mobile/index.html',
+    '/mobile/index.html',
+    '/mobile/index.html',
+    '/mobile/index.html',
+  ]);
+
+  const manifest = await handle(
+    new Request('https://africore.example/mobile/manifest.webmanifest'),
+    mobileEnv,
+  );
+  assert.equal(manifest.status, 200);
+  assert.match(await manifest.text(), /AfriCore Mobile/);
+
+  const missingAsset = await handle(
+    new Request('https://africore.example/mobile/assets/missing.js'),
+    mobileEnv,
+  );
+  assert.equal(missingAsset.status, 404);
+});

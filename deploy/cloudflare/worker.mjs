@@ -205,9 +205,11 @@ export async function handle(request, env, upstreamFetch = fetch) {
   if (!['GET', 'HEAD'].includes(request.method))
     return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
   const normalized = url.pathname.replace(/\/+$/, '') || '/';
+  const mobileRoute = normalized === '/mobile' || normalized.startsWith('/mobile/');
   const storefront = /^\/s\/(?:sandbox|production)\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(normalized);
   const publicAppointment = /^\/calendar\/(?:book|manage)\/[A-Za-z0-9_-]{40,60}$/.test(normalized);
   const application =
+    mobileRoute ||
     storefront ||
     publicAppointment ||
     /^(?:\/app(?:\/|$)|\/checkout\/|\/buyer\/|\/trust\/share\/|\/passport\/|\/sign-up\/)/.test(
@@ -237,7 +239,11 @@ export async function handle(request, env, upstreamFetch = fetch) {
       return unavailable();
     }
   }
-  const response = await env.ASSETS.fetch(request);
+  const assetRequest =
+    mobileRoute && !asset
+      ? new Request(new URL('/mobile/index.html', url.origin), request)
+      : request;
+  const response = await env.ASSETS.fetch(assetRequest);
   if (asset && (response.headers.get('Content-Type') || '').includes('text/html'))
     return secured(new Response('Asset not found', { status: 404 }));
   return secured(response, {

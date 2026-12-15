@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const apiPort = process.env.DEV_API_PORT || '4005';
+const mobilePort = process.env.DEV_MOBILE_PORT || '5176';
 const publicHost = process.env.APP_PUBLIC_URL
   ? new URL(process.env.APP_PUBLIC_URL).hostname
   : undefined;
@@ -37,7 +38,14 @@ export default defineConfig({
       certificate && privateKey
         ? { cert: fs.readFileSync(certificate), key: fs.readFileSync(privateKey) }
         : undefined,
-    proxy: { '/api': `http://127.0.0.1:${apiPort}`, '/v1': `http://127.0.0.1:${apiPort}` },
+    proxy: {
+      '/api': `http://127.0.0.1:${apiPort}`,
+      '/v1': `http://127.0.0.1:${apiPort}`,
+      '/mobile': {
+        target: `http://127.0.0.1:${mobilePort}`,
+        ws: true,
+      },
+    },
   },
   optimizeDeps: {
     include: ['react', 'react-dom', 'react-dom/client'],

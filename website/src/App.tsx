@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { PublicDiscovery } from './education/PublicDiscovery';
 import { AppsPortfolio } from './apps/AppsPortfolio';
 import { discoveryPages } from './education/discoveryPages';
@@ -6,6 +6,7 @@ import { ServiceEducationPage } from './education/ServiceEducationPage';
 import { serviceEducation } from './education/serviceEducation';
 import { RefinedHome } from './education/RefinedHome';
 import { usePathname } from './lib/navigation';
+import { mobileRedirectTarget } from './lib/mobile-redirect';
 const AccountApp = lazy(() =>
   import('./accounts/Accounts').then((m) => ({ default: m.AccountApp })),
 );
@@ -193,6 +194,22 @@ export function App() {
 function Application() {
   const path = usePathname();
   usePageMetadata(path);
+  const mobileTarget =
+    typeof window !== 'undefined' && typeof navigator !== 'undefined'
+      ? mobileRedirectTarget(path, window.location.search, window.location.hash)
+      : null;
+  useEffect(() => {
+    if (mobileTarget) {
+      window.location.replace(mobileTarget);
+    }
+  }, [mobileTarget]);
+  if (mobileTarget) {
+    return (
+      <main className="account-entry" role="status">
+        Opening AfriCore Mobile…
+      </main>
+    );
+  }
   if (path === '/verify-credential') return <TrustPublic mode="verify" />;
   const appointmentRoute = path.match(/^\/calendar\/(book|manage)\/([A-Za-z0-9_-]{40,60})$/);
   if (appointmentRoute) return <PublicAppointment key={path} mode={appointmentRoute[1] as 'book' | 'manage'} token={appointmentRoute[2]} />;
