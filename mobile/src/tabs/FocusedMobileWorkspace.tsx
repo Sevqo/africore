@@ -156,7 +156,7 @@ export function FocusedMobileWorkspace({
         {error && <div className="m-alert is-error">{error}</div>}
 
         {createdSecret && (
-          <div className="m-card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div className="m-hero-card" style={{ gap: 6 }}>
             <span className="m-section-title">New API Credential (Shown Once)</span>
             <code className="mono" style={{ fontSize: 12, wordBreak: 'break-all' }}>
               {createdSecret}
@@ -166,9 +166,9 @@ export function FocusedMobileWorkspace({
 
         {tab === 'home' && isPersonal && (
           <>
-            <section className="m-card is-hero">
+            <section className="m-hero-card">
               <div className="m-hero-label">Personal Cash Position · {currency}</div>
-              <div className="m-hero-amount mono">
+              <div className="m-hero-amount">
                 {loading
                   ? '···'
                   : formatMoney(
@@ -176,33 +176,31 @@ export function FocusedMobileWorkspace({
                       currency,
                     )}
               </div>
-              <div className="m-kpi-grid" style={{ marginTop: 12 }}>
-                <div className="m-kpi-cell">
-                  <span className="m-kpi-label">Income</span>
-                  <span className="m-kpi-value mono">{formatMoney(totalIncome, currency)}</span>
+              <div className="m-hero-stats" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
+                <div className="m-hero-stat">
+                  <span className="m-hero-stat-label">Income</span>
+                  <span className="m-hero-stat-val">{formatMoney(totalIncome, currency)}</span>
                 </div>
-                <div className="m-kpi-cell">
-                  <span className="m-kpi-label">Expenses</span>
-                  <span className="m-kpi-value mono">{formatMoney(totalExpenses, currency)}</span>
+                <div className="m-hero-stat">
+                  <span className="m-hero-stat-label">Expenses</span>
+                  <span className="m-hero-stat-val">{formatMoney(totalExpenses, currency)}</span>
                 </div>
               </div>
             </section>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div className="m-pill-row">
               <button
                 type="button"
-                className="m-btn m-btn-accent"
-                style={{ flex: 1 }}
+                className="m-action-pill is-accent"
                 onClick={() => setCreateOpen('income')}
               >
-                <Plus size={16} /> Log Income
+                <Plus size={14} /> Log Income
               </button>
               <button
                 type="button"
-                className="m-btn m-btn-secondary"
-                style={{ flex: 1 }}
+                className="m-action-pill"
                 onClick={() => setCreateOpen('expense')}
               >
-                <Plus size={16} /> Log Expense
+                <Plus size={14} /> Log Expense
               </button>
             </div>
           </>
@@ -210,38 +208,38 @@ export function FocusedMobileWorkspace({
 
         {tab === 'money' && isPersonal && (
           <>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" className="m-btn m-btn-accent m-btn-sm" onClick={() => setCreateOpen('income')}>
+            <div className="m-pill-row">
+              <button type="button" className="m-action-pill is-accent" onClick={() => setCreateOpen('income')}>
                 <Plus size={14} /> Income
               </button>
-              <button type="button" className="m-btn m-btn-secondary m-btn-sm" onClick={() => setCreateOpen('expense')}>
+              <button type="button" className="m-action-pill" onClick={() => setCreateOpen('expense')}>
                 <Plus size={14} /> Expense
               </button>
             </div>
-            <h3 className="m-section-title">Recent Income</h3>
-            <div className="m-list">
+            <h3 className="m-section-title">Recent income</h3>
+            <div className="m-flat-list">
               {income.map((r) => (
-                <div key={r.id} className="m-list-row">
+                <div key={r.id} className="m-flat-row">
                   <div className="m-row-main">
                     <div className="m-row-title">{r.description}</div>
                     <div className="m-row-sub">{formatShortDate(r.occurred_on)}</div>
                   </div>
-                  <span className="m-row-amount mono" style={{ color: 'var(--accent-fg)' }}>
+                  <span className="m-row-amount" style={{ color: 'var(--accent-fg)' }}>
                     +{formatMoney(r.amount_minor, r.currency || currency)}
                   </span>
                 </div>
               ))}
               {income.length === 0 && <div className="m-empty">No income logged yet.</div>}
             </div>
-            <h3 className="m-section-title">Recent Expenses</h3>
-            <div className="m-list">
+            <h3 className="m-section-title">Recent expenses</h3>
+            <div className="m-flat-list">
               {expenses.map((r) => (
-                <div key={r.id} className="m-list-row">
+                <div key={r.id} className="m-flat-row">
                   <div className="m-row-main">
                     <div className="m-row-title">{r.description}</div>
                     <div className="m-row-sub">{formatShortDate(r.occurred_on)}</div>
                   </div>
-                  <span className="m-row-amount mono">
+                  <span className="m-row-amount">
                     -{formatMoney(r.amount_minor, r.currency || currency)}
                   </span>
                 </div>
@@ -252,15 +250,15 @@ export function FocusedMobileWorkspace({
         )}
 
         {tab === 'clients' && isPersonal && (
-          <div className="m-list">
+          <div className="m-flat-list">
             {invoices.map((inv) => (
-              <div key={inv.id} className="m-list-row">
+              <div key={inv.id} className="m-flat-row">
                 <div className="m-row-main">
                   <div className="m-row-title">{inv.number || 'Invoice'}</div>
                   <div className="m-row-sub">{inv.customer_name || formatShortDate(inv.due_date)}</div>
                 </div>
                 <div className="m-row-end">
-                  <span className="m-row-amount mono">
+                  <span className="m-row-amount">
                     {formatMoney(inv.total_minor, inv.currency || currency)}
                   </span>
                   <StatusPill status={inv.status} />
@@ -272,17 +270,17 @@ export function FocusedMobileWorkspace({
         )}
 
         {tab === 'home' && !isPersonal && (
-          <section className="m-card is-hero">
-            <div className="m-hero-label">Developer Workspace · {environment}</div>
-            <div className="m-hero-amount mono">{keys.length} API Keys</div>
-            <div className="m-kpi-grid" style={{ marginTop: 12 }}>
-              <div className="m-kpi-cell">
-                <span className="m-kpi-label">Webhooks</span>
-                <span className="m-kpi-value mono">{webhooks.length}</span>
+          <section className="m-hero-card">
+            <div className="m-hero-label">Developer Workspace</div>
+            <div className="m-hero-amount">{keys.length} API Keys</div>
+            <div className="m-hero-stats" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
+              <div className="m-hero-stat">
+                <span className="m-hero-stat-label">Webhooks</span>
+                <span className="m-hero-stat-val">{webhooks.length}</span>
               </div>
-              <div className="m-kpi-cell">
-                <span className="m-kpi-label">Recent API calls</span>
-                <span className="m-kpi-value mono">{logs.length}</span>
+              <div className="m-hero-stat">
+                <span className="m-hero-stat-label">Recent API calls</span>
+                <span className="m-hero-stat-val">{logs.length}</span>
               </div>
             </div>
           </section>
@@ -293,9 +291,9 @@ export function FocusedMobileWorkspace({
             <button type="button" className="m-btn m-btn-primary m-btn-block" onClick={() => setCreateOpen('key')}>
               <Plus size={16} /> Generate Scoped API Key
             </button>
-            <div className="m-list">
+            <div className="m-flat-list">
               {keys.map((k) => (
-                <div key={k.id} className="m-list-row">
+                <div key={k.id} className="m-flat-row">
                   <div className="m-row-main">
                     <div className="m-row-title">{k.name || k.prefix || 'API Key'}</div>
                     <div className="m-row-sub mono">{k.prefix || String(k.id).slice(0, 10)}</div>
@@ -310,10 +308,10 @@ export function FocusedMobileWorkspace({
 
         {tab === 'events' && !isPersonal && (
           <>
-            <h3 className="m-section-title">Webhook Endpoints</h3>
-            <div className="m-list">
+            <h3 className="m-section-title">Webhook endpoints</h3>
+            <div className="m-flat-list">
               {webhooks.map((w) => (
-                <div key={w.id} className="m-list-row">
+                <div key={w.id} className="m-flat-row">
                   <div className="m-row-main">
                     <div className="m-row-title mono" style={{ fontSize: 13 }}>{w.url}</div>
                     <div className="m-row-sub">{formatShortDate(w.created_at)}</div>
@@ -323,10 +321,10 @@ export function FocusedMobileWorkspace({
               ))}
               {webhooks.length === 0 && <div className="m-empty">No webhooks configured.</div>}
             </div>
-            <h3 className="m-section-title">Recent Request Logs</h3>
-            <div className="m-list">
+            <h3 className="m-section-title">Recent request logs</h3>
+            <div className="m-flat-list">
               {logs.slice(0, 20).map((l) => (
-                <div key={l.id} className="m-list-row">
+                <div key={l.id} className="m-flat-row">
                   <div className="m-row-main">
                     <div className="m-row-title mono" style={{ fontSize: 12.5 }}>
                       {l.method} {l.route}
@@ -349,92 +347,108 @@ export function FocusedMobileWorkspace({
             scope={scope}
             currency={currency}
             workspaceKind={isPersonal ? 'personal' : 'developer'}
+            workspaceName={workspace.name || workspace.kind}
+            onBack={() => setTab('home')}
           />
         )}
 
         {tab === 'settings' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div className="m-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <h3 className="m-section-title">Appearance</h3>
-              <div className="m-segment-bar">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <section className="m-section">
+              <h3 className="m-section-title" style={{ marginBottom: 6 }}>Appearance</h3>
+              <div className="m-pill-row">
                 <button
                   type="button"
-                  className={`m-segment-pill${themeMode === 'dark' ? ' is-active' : ''}`}
+                  className={`m-action-pill${themeMode === 'dark' ? ' is-active' : ''}`}
                   onClick={() => onThemeChange('dark')}
                 >
                   <Moon size={14} /> Dark
                 </button>
                 <button
                   type="button"
-                  className={`m-segment-pill${themeMode === 'light' ? ' is-active' : ''}`}
+                  className={`m-action-pill${themeMode === 'light' ? ' is-active' : ''}`}
                   onClick={() => onThemeChange('light')}
                 >
                   <Sun size={14} /> Light
                 </button>
               </div>
-            </div>
-            <div className="m-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <h3 className="m-section-title">Environment</h3>
-              <div className="m-segment-bar">
+            </section>
+            <div className="m-flat-list">
+              <button type="button" className="m-flat-row" onClick={onOpenWorkspaces}>
+                <div className="m-row-main">
+                  <div className="m-row-title">Switch workspace</div>
+                </div>
+              </button>
+              <button type="button" className="m-flat-row" onClick={() => switchToDesktop()}>
+                <div className="m-row-main">
+                  <div className="m-row-title">Open desktop platform</div>
+                </div>
+                <Monitor size={15} color="var(--fg-muted)" />
+              </button>
+              <div className="m-flat-row">
+                <div className="m-row-main">
+                  <div className="m-row-title">{userEmail || 'Signed in'}</div>
+                  <div className="m-row-sub">Data mode: {environment}</div>
+                </div>
                 <button
                   type="button"
-                  className={`m-segment-pill${environment === 'sandbox' ? ' is-active' : ''}`}
-                  onClick={() => onEnvironmentChange('sandbox')}
+                  className="m-btn m-btn-secondary m-btn-sm"
+                  onClick={() =>
+                    onEnvironmentChange(environment === 'sandbox' ? 'production' : 'sandbox')
+                  }
                 >
-                  Sandbox
-                </button>
-                <button
-                  type="button"
-                  className={`m-segment-pill${environment === 'production' ? ' is-active' : ''}`}
-                  onClick={() => onEnvironmentChange('production')}
-                >
-                  Production
+                  Switch
                 </button>
               </div>
+              <button type="button" className="m-flat-row" onClick={onSignOut}>
+                <div className="m-row-main">
+                  <div className="m-row-title" style={{ color: 'var(--danger)' }}>Sign out</div>
+                </div>
+                <LogOut size={15} color="var(--danger)" />
+              </button>
             </div>
-            <button type="button" className="m-btn m-btn-secondary m-btn-block" onClick={onOpenWorkspaces}>
-              Switch Workspace
-            </button>
-            <button type="button" className="m-btn m-btn-secondary m-btn-block" onClick={() => switchToDesktop()}>
-              <Monitor size={15} /> Open Desktop Platform
-            </button>
-            <button type="button" className="m-btn m-btn-danger m-btn-block" onClick={onSignOut}>
-              <LogOut size={15} /> Sign out ({userEmail || 'session'})
-            </button>
           </div>
         )}
       </main>
 
-      <nav className="m-tabbar" aria-label="Workspace navigation">
-        {(isPersonal
-          ? [
-              ['home', 'Home', Home],
-              ['money', 'Money', Wallet],
-              ['clients', 'Invoices', Receipt],
-              ['agent', 'Agent', Bot],
-              ['settings', 'More', Settings],
-            ]
-          : [
-              ['home', 'Home', Home],
-              ['api', 'API Keys', KeyRound],
-              ['events', 'Events', Webhook],
-              ['agent', 'Agent', Bot],
-              ['settings', 'More', Code2],
-            ]
-        ).map(([id, label, IconComp]: any) => (
+      {tab !== 'agent' && (
+        <div className="m-dock-wrap">
+          <nav className="m-dock-pill" aria-label="Workspace navigation">
+            {(isPersonal
+              ? [
+                  ['home', 'Home', Home],
+                  ['money', 'Money', Wallet],
+                  ['clients', 'Invoices', Receipt],
+                  ['settings', 'More', Settings],
+                ]
+              : [
+                  ['home', 'Home', Home],
+                  ['api', 'API Keys', KeyRound],
+                  ['events', 'Events', Webhook],
+                  ['settings', 'More', Code2],
+                ]
+            ).map(([id, label, IconComp]: any) => (
+              <button
+                key={id}
+                type="button"
+                className={`m-dock-btn${tab === id ? ' is-active' : ''}`}
+                aria-label={label}
+                onClick={() => setTab(id)}
+              >
+                <IconComp size={20} strokeWidth={tab === id ? 2.2 : 1.85} />
+              </button>
+            ))}
+          </nav>
           <button
-            key={id}
             type="button"
-            className={`m-tab-btn${tab === id ? ' is-active' : ''}${id === 'agent' ? ' is-agent' : ''}`}
-            onClick={() => setTab(id)}
+            className="m-dock-fab"
+            aria-label="Open AfriCore AI Agent"
+            onClick={() => setTab('agent')}
           >
-            <span className="m-tab-icon-wrap">
-              <IconComp size={19} />
-            </span>
-            <span>{label}</span>
+            <Bot size={21} strokeWidth={1.9} />
           </button>
-        ))}
-      </nav>
+        </div>
+      )}
 
       <BottomSheet
         open={Boolean(createOpen)}

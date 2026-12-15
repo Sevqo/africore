@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   Bot,
@@ -35,7 +35,6 @@ export function App() {
   const theme = useTheme();
   const path = route.path;
 
-  // Handle /demo shortcut cleanly
   useEffect(() => {
     if (path === '/demo') {
       startDemo();
@@ -46,6 +45,7 @@ export function App() {
   if (path === '/demo') {
     return (
       <main className="m-auth-page" role="status">
+        <BrandLogo />
         <p style={{ color: 'var(--fg-secondary)' }}>Launching sandbox demo…</p>
       </main>
     );
@@ -102,6 +102,7 @@ function AuthenticatedMobileApp({
   const [environment, setEnvironment] = useState<'sandbox' | 'production'>('sandbox');
   const [currency, setCurrency] = useState('KES');
   const [tab, setTab] = useState<BusinessTab>('home');
+  const [prevTab, setPrevTab] = useState<Exclude<BusinessTab, 'agent'>>('home');
   const [ordersSegment, setOrdersSegment] = useState<OrdersSegment>('orders');
   const [catalogSegment, setCatalogSegment] = useState<CatalogSegment>('products');
   const [activeModule, setActiveModule] = useState<ModuleView>(null);
@@ -109,6 +110,10 @@ function AuthenticatedMobileApp({
   const [autoCreateCustomer, setAutoCreateCustomer] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+
+  // Account-synced workspace apps preloaded at the shell level
+  const [workspaceApps, setWorkspaceApps] = useState<any[] | null>(null);
+  const [appsError, setAppsError] = useState('');
 
   const demo = isDemo();
 
@@ -125,8 +130,8 @@ function AuthenticatedMobileApp({
           setDemoOrg(org);
           setAccount({
             user: me,
-            workspace: org ? { ...org, kind: 'business' } : null,
-            workspaces: org ? [{ ...org, kind: 'business' }] : [],
+            workspace: org ? { ...org, kind: 'business', role: 'owner' } : null,
+            workspaces: org ? [{ ...org, kind: 'business', role: 'owner' }] : [],
           });
           if (org?.currency) setCurrency(org.currency);
           setLoading(false);
@@ -174,9 +179,8 @@ function AuthenticatedMobileApp({
     return () => window.removeEventListener('africore:access-changed', onAccessChanged);
   }, []);
 
-  // Resolve target workspace from URL or account default
   const workspace = useMemo(() => {
-    if (demo) return demoOrg ? { ...demoOrg, kind: 'business' } : account?.workspace;
+    if (demo) return demoOrg ? { ...demoOrg, kind: 'business', role: 'owner' } : account?.workspace;
     const list: any[] = account?.workspaces || [];
     if (routePath.startsWith('/app/business/')) {
       const id = routePath.split('/')[3];
@@ -196,6 +200,32 @@ function AuthenticatedMobileApp({
     [workspace?.id, environment],
   );
   const scope = `${workspace?.id || ''}\0${environment}\0${demo ? 'demo' : 'live'}`;
+
+  // Preload account-synced apps immediately so Apps tab opens in 0ms with real install status
+  const refreshApps = useCallback(() => {
+    if (!orgApi || workspace?.kind !== 'business') return;
+    setAppsError('');
+    if (demo) {
+      setWorkspaceApps(
+        appCatalog
+          .filter((a) => a.kinds.includes('business'))
+          .map((a) => ({ ...a, installation: { status: 'installed' } })),
+      );
+      return;
+    }
+    orgApi('/apps')
+      .then((res) => {
+        setWorkspaceApps(Array.isArray(res?.apps) ? res.apps : []);
+      })
+      .catch((err) => {
+        setAppsError((err as Error).message || 'Unable to sync installed apps.');
+      });
+  }, [orgApi, workspace?.kind, demo]);
+
+  useEffect(() => {
+    setWorkspaceApps(null);
+    refreshApps();
+  }, [scope, refreshApps]);
 
   // Poll unread notifications lightly
   useEffect(() => {
@@ -218,6 +248,12 @@ function AuthenticatedMobileApp({
     };
   }, [orgApi, scope]);
 
+  function openTab(next: BusinessTab) {
+    if (next !== 'agent') setPrevTab(next);
+    if (next !== 'apps') setActiveModule(null);
+    setTab(next);
+  }
+
   const commandItems = useMemo<CommandItem[]>(() => {
     const quick: CommandItem[] = [
       {
@@ -227,7 +263,7 @@ function AuthenticatedMobileApp({
         category: 'Action',
         icon: 'invoicing',
         action: () => {
-          setTab('orders');
+          openTab('orders');
           setOrdersSegment('invoices');
           setAutoCreateOrder('invoice');
         },
@@ -239,7 +275,7 @@ function AuthenticatedMobileApp({
         category: 'Action',
         icon: 'pos',
         action: () => {
-          setTab('orders');
+          openTab('orders');
           setOrdersSegment('pos');
         },
       },
@@ -250,7 +286,7 @@ function AuthenticatedMobileApp({
         category: 'Action',
         icon: 'orders',
         action: () => {
-          setTab('orders');
+          openTab('orders');
           setOrdersSegment('orders');
           setAutoCreateOrder('order');
         },
@@ -262,7 +298,7 @@ function AuthenticatedMobileApp({
         category: 'Action',
         icon: 'crm',
         action: () => {
-          setTab('catalog');
+          openTab('catalog');
           setCatalogSegment('customers');
           setAutoCreateCustomer(true);
         },
@@ -274,7 +310,7 @@ function AuthenticatedMobileApp({
         category: 'Action',
         icon: 'accounting',
         action: () => {
-          setTab('apps');
+          openTab('apps');
           setActiveModule('expenses');
         },
       },
@@ -284,52 +320,53 @@ function AuthenticatedMobileApp({
         sub: 'Query financials, stock, or approve tasks',
         category: 'AI',
         icon: 'agent',
-        action: () => setTab('agent'),
+        action: () => openTab('agent'),
       },
       {
         id: 'act-settings',
         label: 'Settings & Desktop View',
-        sub: 'Theme, environment, or switch to desktop',
+        sub: 'Theme, account, or switch to desktop',
         category: 'System',
         icon: 'settings',
         action: () => {
-          setTab('apps');
+          openTab('apps');
           setActiveModule('settings');
         },
       },
     ];
 
-    const appEntries: CommandItem[] = appCatalog.map((app) => ({
+    const sourceApps = workspaceApps || appCatalog;
+    const appEntries: CommandItem[] = sourceApps.map((app: any) => ({
       id: 'app-' + app.id,
-      label: app.name.replace(/^AfriCore\s+/, ''),
-      sub: app.description,
-      category: 'App',
+      label: String(app.name || app.id).replace(/^AfriCore\s+/, ''),
+      sub: app.description || '',
+      category: app.installation?.status === 'installed' ? 'Installed' : 'App',
       icon: app.id,
       action: () => {
         if (app.id === 'pos') {
-          setTab('orders');
+          openTab('orders');
           setOrdersSegment('pos');
         } else if (app.id === 'sales') {
-          setTab('orders');
+          openTab('orders');
           setOrdersSegment('orders');
         } else if (app.id === 'finance') {
-          setTab('orders');
+          openTab('orders');
           setOrdersSegment('invoices');
         } else if (app.id === 'crm') {
-          setTab('catalog');
+          openTab('catalog');
           setCatalogSegment('crm');
         } else if (app.id === 'inventory') {
-          setTab('catalog');
+          openTab('catalog');
           setCatalogSegment('inventory');
         } else {
-          setTab('apps');
+          openTab('apps');
           setActiveModule(app.id as ModuleView);
         }
       },
     }));
 
     return [...quick, ...appEntries];
-  }, []);
+  }, [workspaceApps]);
 
   async function handleSignOut() {
     await managedSignOut();
@@ -338,39 +375,39 @@ function AuthenticatedMobileApp({
 
   function handleQuickAction(target: QuickActionTarget) {
     if (target === 'new-invoice') {
-      setTab('orders');
+      openTab('orders');
       setOrdersSegment('invoices');
       setAutoCreateOrder('invoice');
     } else if (target === 'new-order') {
-      setTab('orders');
+      openTab('orders');
       setOrdersSegment('orders');
       setAutoCreateOrder('order');
     } else if (target === 'pos') {
-      setTab('orders');
+      openTab('orders');
       setOrdersSegment('pos');
     } else if (target === 'orders') {
-      setTab('orders');
+      openTab('orders');
       setOrdersSegment('orders');
     } else if (target === 'invoices' || target === 'overdue') {
-      setTab('orders');
+      openTab('orders');
       setOrdersSegment('invoices');
     } else if (target === 'new-customer') {
-      setTab('catalog');
+      openTab('catalog');
       setCatalogSegment('customers');
       setAutoCreateCustomer(true);
     } else if (target === 'inventory') {
-      setTab('catalog');
+      openTab('catalog');
       setCatalogSegment('inventory');
     } else if (target === 'agent') {
-      setTab('agent');
+      openTab('agent');
     } else if (target === 'new-expense') {
-      setTab('apps');
+      openTab('apps');
       setActiveModule('expenses');
     } else if (target === 'approvals') {
-      setTab('apps');
+      openTab('apps');
       setActiveModule('automations');
     } else if (target === 'notifications') {
-      setTab('apps');
+      openTab('apps');
       setActiveModule('notifications');
     }
   }
@@ -421,11 +458,16 @@ function AuthenticatedMobileApp({
   }
 
   const wsName = workspace.name || (workspace.kind === 'personal' ? 'Personal' : 'Workspace');
+  const wsRole = workspace.role
+    ? String(workspace.role)[0].toUpperCase() + String(workspace.role).slice(1).replaceAll('_', ' ')
+    : workspace.kind === 'personal'
+      ? 'Personal'
+      : 'Business';
   const userEmail = account?.user?.email || '';
 
   return (
     <div className="m-shell">
-      {/* T3 Code Inspired Top Bar */}
+      {/* T3 Code iOS Top Bar: Clean Workspace Pill + Unified Glass Action Capsule */}
       <header className="m-topbar">
         <button
           type="button"
@@ -433,22 +475,19 @@ function AuthenticatedMobileApp({
           onClick={() => navigateMobile('/app/workspaces')}
           aria-label="Switch workspace"
         >
-          <BrandMark size={26} />
+          <BrandMark size={28} />
           <span className="m-ws-meta">
             <span className="m-ws-name">{wsName}</span>
-            <span className="m-ws-sub">
-              <span className={`m-env-dot${environment === 'production' ? ' is-prod' : ''}`} />
-              {demo ? 'Demo · Sandbox' : environment}
-            </span>
+            <span className="m-ws-sub">{demo ? 'Interactive Demo' : wsRole}</span>
           </span>
           <ChevronDown size={14} color="var(--fg-muted)" />
         </button>
 
-        <div className="m-topbar-actions">
+        <div className="m-glass-cluster" role="group" aria-label="Workspace tools">
           {workspace.kind === 'business' && (
             <button
               type="button"
-              className="m-icon-btn"
+              className="m-cluster-btn"
               aria-label="Quick search"
               onClick={() => setCommandOpen(true)}
             >
@@ -457,10 +496,10 @@ function AuthenticatedMobileApp({
           )}
           <button
             type="button"
-            className="m-icon-btn"
+            className="m-cluster-btn"
             aria-label="Notifications"
             onClick={() => {
-              setTab('apps');
+              openTab('apps');
               setActiveModule('notifications');
             }}
           >
@@ -471,7 +510,7 @@ function AuthenticatedMobileApp({
           </button>
           <button
             type="button"
-            className="m-icon-btn"
+            className="m-cluster-btn"
             aria-label="Toggle dark or light mode"
             onClick={theme.toggle}
           >
@@ -537,6 +576,8 @@ function AuthenticatedMobileApp({
                   scope={scope}
                   currency={currency}
                   workspaceKind="business"
+                  workspaceName={wsName}
+                  onBack={() => openTab(prevTab)}
                 />
               )}
 
@@ -549,11 +590,14 @@ function AuthenticatedMobileApp({
                   onEnvironmentChange={setEnvironment}
                   themeMode={theme.mode}
                   onThemeChange={theme.setMode}
+                  workspaceApps={workspaceApps}
+                  appsError={appsError}
+                  onRefreshApps={refreshApps}
                   activeModule={activeModule}
                   onSelectModule={setActiveModule}
                   onOpenCoreTab={(targetTab, sub) => {
                     setActiveModule(null);
-                    setTab(targetTab);
+                    openTab(targetTab);
                     if (targetTab === 'orders' && sub) setOrdersSegment(sub as OrdersSegment);
                     if (targetTab === 'catalog' && sub) setCatalogSegment(sub as CatalogSegment);
                   }}
@@ -565,34 +609,41 @@ function AuthenticatedMobileApp({
               )}
             </main>
 
-            {/* Shopify × T3 Code Bottom Tab Bar */}
-            <nav className="m-tabbar" aria-label="Primary mobile navigation">
-              {(
-                [
-                  ['home', 'Home', Home],
-                  ['orders', 'Orders', ShoppingBag],
-                  ['catalog', 'Catalog', Package],
-                  ['agent', 'Agent', Bot],
-                  ['apps', 'Apps', Grid2x2],
-                ] as [BusinessTab, string, typeof Home][]
-              ).map(([id, label, IconComp]) => (
+            {/* Exact T3 Code iOS Floating Liquid Glass Navigation Pill + Detached Agent Circle */}
+            {tab !== 'agent' && (
+              <div className="m-dock-wrap">
+                <nav className="m-dock-pill" aria-label="Primary navigation">
+                  {(
+                    [
+                      ['home', 'Home', Home],
+                      ['orders', 'Orders', ShoppingBag],
+                      ['catalog', 'Catalog', Package],
+                      ['apps', 'Apps', Grid2x2],
+                    ] as [Exclude<BusinessTab, 'agent'>, string, typeof Home][]
+                  ).map(([id, label, IconComp]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`m-dock-btn${tab === id ? ' is-active' : ''}`}
+                      aria-label={label}
+                      aria-current={tab === id ? 'page' : undefined}
+                      onClick={() => openTab(id)}
+                    >
+                      <IconComp size={20} strokeWidth={tab === id ? 2.2 : 1.85} />
+                    </button>
+                  ))}
+                </nav>
+
                 <button
-                  key={id}
                   type="button"
-                  className={`m-tab-btn${tab === id ? ' is-active' : ''}${id === 'agent' ? ' is-agent' : ''}`}
-                  aria-current={tab === id ? 'page' : undefined}
-                  onClick={() => {
-                    setTab(id);
-                    if (id !== 'apps') setActiveModule(null);
-                  }}
+                  className="m-dock-fab"
+                  aria-label="Open AfriCore AI Agent"
+                  onClick={() => openTab('agent')}
                 >
-                  <span className="m-tab-icon-wrap">
-                    <IconComp size={19} />
-                  </span>
-                  <span>{label}</span>
+                  <Bot size={21} strokeWidth={1.9} />
                 </button>
-              ))}
-            </nav>
+              </div>
+            )}
 
             <CommandPalette
               open={commandOpen}

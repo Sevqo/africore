@@ -1,13 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
+  BarChart2,
   Bot,
-  ChevronRight,
   CreditCard,
   FilePlus2,
   Package,
-  Receipt,
   RefreshCw,
   ShoppingBag,
   TrendingUp,
@@ -18,9 +17,10 @@ import type { OrgApi } from '../lib/api';
 import {
   formatMoney,
   formatShortDate,
+  statusTone,
   SUPPORTED_CURRENCIES,
 } from '../lib/format';
-import { StatusPill } from '../components/StatusPill';
+import { RevenueChart, type ChartPoint } from '../components/RevenueChart';
 
 export type QuickActionTarget =
   | 'new-invoice'
@@ -59,6 +59,7 @@ export function HomeTab({
   const [orders, setOrders] = useState<any[]>([]);
   const [approvalsCount, setApprovalsCount] = useState(0);
   const [lowStockCount, setLowStockCount] = useState(0);
+  const [chartMode, setChartMode] = useState<'line' | 'bar'>('line');
   const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
@@ -67,12 +68,12 @@ export function HomeTab({
     setError('');
 
     Promise.allSettled([
-      api(`/overview`),
+      api('/overview'),
       api(`/intelligence?currency=${encodeURIComponent(currency)}`),
-      api(`/records/invoices?limit=6`),
-      api(`/records/orders?limit=6`),
-      api(`/approvals`),
-      api(`/inventory`),
+      api('/records/invoices?limit=12'),
+      api('/records/orders?limit=8'),
+      api('/approvals'),
+      api('/inventory'),
     ]).then(([ov, it, inv, ord, app, invy]) => {
       if (!alive) return;
       if (ov.status === 'fulfilled') setOverview(ov.value);
@@ -108,35 +109,57 @@ export function HomeTab({
   const overdue = totals.overdue_minor ?? overview?.overdue_minor ?? 0;
   const invoicedSales = totals.invoiced_sales_minor ?? overview?.invoiced_sales_minor ?? 0;
 
-  // Build compact sparkline bars from invoices/trend or calm baseline
-  const sparkValues: number[] = (() => {
+  const chartPoints = useMemo<ChartPoint[]>(() => {
     if (Array.isArray(intel?.monthly) && intel.monthly.length > 0) {
-      return intel.monthly.slice(-10).map((m: any) => Math.max(0, Number(m.inflows_minor || m.invoiced_minor || 0)));
+      return intel.monthly.slice(-8).map((m: any) => ({
+        label: m.month || m.label || '',
+        value: Math.max(0, Number(m.inflows_minor ?? m.invoiced_minor ?? 0)),
+      }));
     }
     if (invoices.length > 0) {
-      return [...invoices].reverse().map((i) => Math.max(0, Number(i.total_minor || 0)));
+      const byDay = new Map<string, number>();
+      for (const inv of [...invoices].reverse()) {
+        const d = formatShortDate(inv.issue_date || inv.created_at).replace(/,\s*\d{4}$/, '');
+        byDay.set(d, (byDay.get(d) || 0) + Math.max(0, Number(inv.total_minor || 0)));
+      }
+      const list = [...byDay.entries()].map(([label, value]) => ({ label, value }));
+      if (list.length === 1) {
+        return [{ label: 'Prior', value: 0 }, list[0]];
+      }
+      return list;
     }
-    return [12, 24, 18, 35, 29, 44, 38, 52];
-  })();
-  const maxSpark = Math.max(1, ...sparkValues);
+    return [
+      { label: 'Start', value: 0 },
+      { label: 'Today', value: inflows },
+    ];
+  }, [intel, invoices, inflows]);
 
   return (
     <>
       {error && (
         <div className="m-alert is-error" role="alert">
-          <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+          <AlertTriangle size={15} style={{ flexShrink: 0 }} />
           <span>{error}</span>
         </div>
       )}
 
-      {/* Hero Shopify × T3 Code Metric Card */}
-      <section className="m-card is-hero">
-        <div className="m-card-head" style={{ marginBottom: 4 }}>
+      {/* THE ONLY CARD ON HOME: Hero Revenue & Shopify Smooth Line/Bar Chart */}
+      <section className="m-hero-card">
+        <div className="m-hero-top">
           <span className="m-hero-label">
             <TrendingUp size={14} color="var(--accent-fg)" />
-            Confirmed inflows · {intel?.as_of ? formatShortDate(intel.as_of) : 'Live'}
+            Confirmed inflows
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="m-icon-btn"
+              style={{ width: 28, height: 28 }}
+              aria-label={chartMode === 'line' ? 'Switch to bar chart' : 'Switch to line chart'}
+              onClick={() => setChartMode((m) => (m === 'line' ? 'bar' : 'line'))}
+            >
+              {chartMode === 'line' ? <BarChart2 size={13} /> : <TrendingUp size={13} />}
+            </button>
             <select
               aria-label="Display currency"
               value={currency}
@@ -145,11 +168,10 @@ export function HomeTab({
                 background: 'var(--bg-surface)',
                 border: '1px solid var(--border)',
                 borderRadius: 999,
-                padding: '3px 9px',
+                padding: '0 8px',
                 fontSize: 12,
-                fontWeight: 700,
-                fontFamily: 'var(--font-mono)',
-                minHeight: 30,
+                fontWeight: 600,
+                height: 28,
               }}
             >
               {SUPPORTED_CURRENCIES.map((c) => (
@@ -161,77 +183,139 @@ export function HomeTab({
             <button
               type="button"
               className="m-icon-btn"
+              style={{ width: 28, height: 28 }}
               aria-label="Refresh dashboard"
-              style={{ width: 30, height: 30 }}
               onClick={() => setRefreshTick((n) => n + 1)}
             >
-              <RefreshCw size={13} />
+              <RefreshCw size={12} />
             </button>
           </div>
         </div>
 
-        <div className="m-hero-amount mono">
-          {loading && !intel && !overview ? '···' : formatMoney(inflows, currency)}
+        <div>
+          <div className="m-hero-amount">
+            {loading && !intel && !overview ? '···' : formatMoney(inflows, currency)}
+          </div>
+          <div className="m-hero-delta">
+            <span className={`m-pill ${net >= 0 ? 'tone-success' : 'tone-danger'}`}>
+              Net {net >= 0 ? '+' : ''}
+              {formatMoney(net, currency)}
+            </span>
+            {intel?.as_of && <span>As of {formatShortDate(intel.as_of)}</span>}
+          </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <span className={`m-pill ${net >= 0 ? 'tone-success' : 'tone-danger'}`}>
-            Net {net >= 0 ? '+' : ''}
-            {formatMoney(net, currency)}
-          </span>
-          <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
-            Invoiced {formatMoney(invoicedSales, currency)}
-          </span>
-        </div>
+        <RevenueChart points={chartPoints} mode={chartMode} currency={currency} />
 
-        <div className="m-sparkline" aria-hidden="true">
-          {sparkValues.map((v, idx) => (
-            <div
-              key={idx}
-              className={`m-spark-bar${idx === sparkValues.length - 1 ? ' is-accent' : ''}`}
-              style={{ height: `${Math.max(14, Math.round((v / maxSpark) * 100))}%` }}
-            />
-          ))}
+        {/* Embedded hairline stats — zero extra cards */}
+        <div className="m-hero-stats">
+          <button
+            type="button"
+            className="m-hero-stat"
+            onClick={() => onNavigateAction('invoices')}
+          >
+            <span className="m-hero-stat-label">Invoiced</span>
+            <span className="m-hero-stat-val">{formatMoney(invoicedSales, currency)}</span>
+          </button>
+          <button
+            type="button"
+            className="m-hero-stat"
+            onClick={() => onNavigateAction('invoices')}
+          >
+            <span className="m-hero-stat-label">Receivables</span>
+            <span className="m-hero-stat-val">{formatMoney(outstanding, currency)}</span>
+          </button>
+          <button
+            type="button"
+            className="m-hero-stat"
+            onClick={() => onNavigateAction('new-expense')}
+          >
+            <span className="m-hero-stat-label">Expenses</span>
+            <span className="m-hero-stat-val">{formatMoney(outflows, currency)}</span>
+          </button>
         </div>
       </section>
 
-      {/* Needs Attention Strip */}
+      {/* T3 Code Style Quick Action Pills (Zero Cards!) */}
+      <div className="m-pill-row" aria-label="Quick actions">
+        <button
+          type="button"
+          className="m-action-pill is-accent"
+          onClick={() => onNavigateAction('new-invoice')}
+        >
+          <FilePlus2 size={14} /> Invoice
+        </button>
+        <button
+          type="button"
+          className="m-action-pill"
+          onClick={() => onNavigateAction('pos')}
+        >
+          <CreditCard size={14} /> POS
+        </button>
+        <button
+          type="button"
+          className="m-action-pill"
+          onClick={() => onNavigateAction('new-order')}
+        >
+          <ShoppingBag size={14} /> Order
+        </button>
+        <button
+          type="button"
+          className="m-action-pill"
+          onClick={() => onNavigateAction('new-expense')}
+        >
+          <Wallet size={14} /> Expense
+        </button>
+        <button
+          type="button"
+          className="m-action-pill"
+          onClick={() => onNavigateAction('new-customer')}
+        >
+          <UserPlus size={14} /> Customer
+        </button>
+        <button
+          type="button"
+          className="m-action-pill"
+          onClick={() => onNavigateAction('agent')}
+        >
+          <Bot size={14} /> AI Agent
+        </button>
+      </div>
+
+      {/* Attention Pills (Only shown if items need action) */}
       {(overdue > 0 || approvalsCount > 0 || lowStockCount > 0 || unreadCount > 0) && (
-        <div className="m-attention-row" aria-label="Items needing attention">
+        <div className="m-pill-row" aria-label="Needs attention">
           {overdue > 0 && (
             <button
               type="button"
-              className="m-attention-chip is-danger"
+              className="m-action-pill is-danger"
               onClick={() => onNavigateAction('overdue')}
             >
-              <AlertTriangle size={14} />
-              Overdue {formatMoney(overdue, currency)}
+              <AlertTriangle size={13} /> Overdue {formatMoney(overdue, currency)}
             </button>
           )}
           {approvalsCount > 0 && (
             <button
               type="button"
-              className="m-attention-chip is-agent"
+              className="m-action-pill is-primary"
               onClick={() => onNavigateAction('approvals')}
             >
-              <Bot size={14} />
               {approvalsCount} pending approval{approvalsCount === 1 ? '' : 's'}
             </button>
           )}
           {lowStockCount > 0 && (
             <button
               type="button"
-              className="m-attention-chip is-warn"
+              className="m-action-pill is-warn"
               onClick={() => onNavigateAction('inventory')}
             >
-              <Package size={14} />
-              {lowStockCount} low stock
+              <Package size={13} /> {lowStockCount} low stock
             </button>
           )}
           {unreadCount > 0 && (
             <button
               type="button"
-              className="m-attention-chip"
+              className="m-action-pill"
               onClick={() => onNavigateAction('notifications')}
             >
               {unreadCount} unread alert{unreadCount === 1 ? '' : 's'}
@@ -240,114 +324,16 @@ export function HomeTab({
         </div>
       )}
 
-      {/* KPI Breakdown */}
-      <div className="m-kpi-grid">
-        <button
-          type="button"
-          className="m-kpi-cell"
-          style={{ textAlign: 'left' }}
-          onClick={() => onNavigateAction('invoices')}
-        >
-          <span className="m-kpi-label">Receivables</span>
-          <span className="m-kpi-value mono">{formatMoney(outstanding, currency)}</span>
-        </button>
-        <button
-          type="button"
-          className="m-kpi-cell"
-          style={{ textAlign: 'left' }}
-          onClick={() => onNavigateAction('new-expense')}
-        >
-          <span className="m-kpi-label">Recorded expenses</span>
-          <span className="m-kpi-value mono">{formatMoney(outflows, currency)}</span>
-        </button>
-      </div>
-
-      {/* Shopify-inspired Quick Actions */}
-      <section>
-        <div className="m-card-head">
-          <h3 className="m-section-title">Quick Actions</h3>
-        </div>
-        <div className="m-quick-grid">
+      {/* Flat Embedded Recent Invoices */}
+      <section className="m-section">
+        <div className="m-section-head">
+          <h3 className="m-section-title">Recent invoices</h3>
           <button
             type="button"
-            className="m-quick-tile"
-            onClick={() => onNavigateAction('new-invoice')}
-          >
-            <span className="m-quick-icon tone-green">
-              <FilePlus2 size={18} />
-            </span>
-            <span>New Invoice</span>
-          </button>
-          <button
-            type="button"
-            className="m-quick-tile"
-            onClick={() => onNavigateAction('pos')}
-          >
-            <span className="m-quick-icon tone-blue">
-              <CreditCard size={18} />
-            </span>
-            <span>POS Counter</span>
-          </button>
-          <button
-            type="button"
-            className="m-quick-tile"
-            onClick={() => onNavigateAction('new-order')}
-          >
-            <span className="m-quick-icon tone-amber">
-              <ShoppingBag size={18} />
-            </span>
-            <span>New Order</span>
-          </button>
-          <button
-            type="button"
-            className="m-quick-tile"
-            onClick={() => onNavigateAction('new-expense')}
-          >
-            <span className="m-quick-icon">
-              <Wallet size={18} />
-            </span>
-            <span>Log Expense</span>
-          </button>
-          <button
-            type="button"
-            className="m-quick-tile"
-            onClick={() => onNavigateAction('new-customer')}
-          >
-            <span className="m-quick-icon">
-              <UserPlus size={18} />
-            </span>
-            <span>Add Customer</span>
-          </button>
-          <button
-            type="button"
-            className="m-quick-tile"
-            onClick={() => onNavigateAction('agent')}
-          >
-            <span className="m-quick-icon tone-purple">
-              <Bot size={18} />
-            </span>
-            <span>Ask AI Agent</span>
-          </button>
-        </div>
-      </section>
-
-      {/* Recent Invoices */}
-      <section>
-        <div className="m-card-head">
-          <h3 className="m-section-title">Recent Invoices</h3>
-          <button
-            type="button"
+            className="m-section-link"
             onClick={() => onNavigateAction('invoices')}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 3,
-              fontSize: 12.5,
-              fontWeight: 600,
-              color: 'var(--accent-fg)',
-            }}
           >
-            See all <ArrowUpRight size={14} />
+            See all <ArrowUpRight size={13} />
           </button>
         </div>
 
@@ -357,84 +343,89 @@ export function HomeTab({
             <div className="m-skeleton" />
           </div>
         ) : invoices.length === 0 ? (
-          <div className="m-card m-empty">
-            <Receipt size={24} />
+          <div className="m-empty">
             <p className="m-empty-title">No invoices yet</p>
-            <span>Tap New Invoice above to send your first invoice.</span>
+            <span>Tap Invoice above to create your first one.</span>
           </div>
         ) : (
-          <div className="m-list">
-            {invoices.slice(0, 4).map((inv) => (
-              <button
-                key={inv.id}
-                type="button"
-                className="m-list-row"
-                onClick={() => onNavigateAction('invoices')}
-              >
-                <div className="m-row-main">
-                  <div className="m-row-title">
-                    {inv.number || inv.reference || `Invoice ${String(inv.id).slice(0, 6)}`}
+          <div className="m-flat-list">
+            {invoices.slice(0, 5).map((inv) => {
+              const tone = statusTone(inv.status);
+              return (
+                <button
+                  key={inv.id}
+                  type="button"
+                  className="m-flat-row"
+                  onClick={() => onNavigateAction('invoices')}
+                >
+                  <div className="m-row-main">
+                    <div className="m-row-title">
+                      {inv.number || inv.reference || `Invoice ${String(inv.id).slice(0, 6)}`}
+                    </div>
+                    <div className="m-row-sub">
+                      {inv.customer_name || 'Customer'} · Due {formatShortDate(inv.due_date)}
+                    </div>
                   </div>
-                  <div className="m-row-sub">
-                    {inv.customer_name || 'Customer'} · Due {formatShortDate(inv.due_date)}
+                  <div className="m-row-end">
+                    <span className="m-row-amount">
+                      {formatMoney(inv.total_minor, inv.currency || currency)}
+                    </span>
+                    <span className="m-status-inline">
+                      <span className={`m-status-dot tone-${tone}`} />
+                      {String(inv.status || 'draft').replaceAll('_', ' ')}
+                    </span>
                   </div>
-                </div>
-                <div className="m-row-end">
-                  <span className="m-row-amount mono">
-                    {formatMoney(inv.total_minor, inv.currency || currency)}
-                  </span>
-                  <StatusPill status={inv.status} />
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
         )}
       </section>
 
-      {/* Recent Orders */}
+      {/* Flat Embedded Recent Orders */}
       {orders.length > 0 && (
-        <section>
-          <div className="m-card-head">
-            <h3 className="m-section-title">Recent Orders</h3>
+        <section className="m-section">
+          <div className="m-section-head">
+            <h3 className="m-section-title">Recent orders</h3>
             <button
               type="button"
+              className="m-section-link"
               onClick={() => onNavigateAction('orders')}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 3,
-                fontSize: 12.5,
-                fontWeight: 600,
-                color: 'var(--accent-fg)',
-              }}
             >
-              See all <ChevronRight size={14} />
+              See all <ArrowUpRight size={13} />
             </button>
           </div>
-          <div className="m-list">
-            {orders.slice(0, 4).map((ord) => (
-              <button
-                key={ord.id}
-                type="button"
-                className="m-list-row"
-                onClick={() => onNavigateAction('orders')}
-              >
-                <div className="m-row-main">
-                  <div className="m-row-title">
-                    {ord.number || `Order ${String(ord.id).slice(0, 6)}`}
+          <div className="m-flat-list">
+            {orders.slice(0, 5).map((ord) => {
+              const tone = statusTone(ord.status);
+              return (
+                <button
+                  key={ord.id}
+                  type="button"
+                  className="m-flat-row"
+                  onClick={() => onNavigateAction('orders')}
+                >
+                  <div className="m-row-main">
+                    <div className="m-row-title">
+                      {ord.number || `Order ${String(ord.id).slice(0, 6)}`}
+                    </div>
+                    <div className="m-row-sub">
+                      {ord.customer_name || 'Customer'} ·{' '}
+                      {formatShortDate(ord.issue_date || ord.created_at)}
+                    </div>
                   </div>
-                  <div className="m-row-sub">
-                    {ord.customer_name || 'Customer'} · {formatShortDate(ord.issue_date || ord.created_at)}
+                  <div className="m-row-end">
+                    <span className="m-row-amount">
+                      {formatMoney(ord.total_minor, ord.currency || currency)}
+                    </span>
+                    <span className="m-status-inline">
+                      <span className={`m-status-dot tone-${tone}`} />
+                      {String(ord.status || 'draft').replaceAll('_', ' ')}
+                    </span>
                   </div>
-                </div>
-                <div className="m-row-end">
-                  <span className="m-row-amount mono">
-                    {formatMoney(ord.total_minor, ord.currency || currency)}
-                  </span>
-                  <StatusPill status={ord.status} />
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
         </section>
       )}

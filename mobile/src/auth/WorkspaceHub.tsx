@@ -86,7 +86,7 @@ export function WorkspaceHub({
 
       {error && <div className="m-alert is-error">{error}</div>}
 
-      <div className="m-list">
+      <div className="m-flat-list">
         {workspaces.map((ws) => {
           const Icon =
             ws.kind === 'business' ? Briefcase : ws.kind === 'developer' ? Code2 : User;
@@ -95,12 +95,12 @@ export function WorkspaceHub({
             <button
               key={ws.id}
               type="button"
-              className="m-list-row"
+              className="m-flat-row"
               disabled={busy}
               onClick={() => selectWorkspace(ws)}
             >
-              <div className="m-quick-icon tone-green" style={{ flexShrink: 0 }}>
-                <Icon size={18} />
+              <div className="m-row-icon tone-green" style={{ flexShrink: 0 }}>
+                <Icon size={17} />
               </div>
               <div className="m-row-main">
                 <div className="m-row-title">{ws.name || ws.kind}</div>
@@ -108,7 +108,7 @@ export function WorkspaceHub({
                   {ws.kind} · {ws.role || 'member'} · {ws.currency || 'KES'}
                 </div>
               </div>
-              {active && <Check size={18} color="var(--accent-fg)" />}
+              {active && <Check size={17} color="var(--accent-fg)" />}
             </button>
           );
         })}
@@ -130,12 +130,12 @@ export function WorkspaceHub({
 
       <BottomSheet open={creating} title="New workspace" onClose={() => setCreating(false)}>
         <form id="new-ws-form" onSubmit={createWorkspace} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div className="m-segment-bar">
+          <div className="m-pill-row">
             {(['business', 'personal', 'developer'] as const).map((k) => (
               <button
                 key={k}
                 type="button"
-                className={`m-segment-pill${kind === k ? ' is-active' : ''}`}
+                className={`m-action-pill${kind === k ? ' is-primary' : ''}`}
                 onClick={() => setKind(k)}
               >
                 {k[0].toUpperCase() + k.slice(1)}

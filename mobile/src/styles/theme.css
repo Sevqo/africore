@@ -1,37 +1,42 @@
-/* AfriCore Mobile — T3 Code × Shopify Mobile Design Tokens */
+/* AfriCore Mobile — T3 Code iOS × Shopify Mobile Flat Canvas Tokens */
 
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
-  --bg: #0a0b0d;
-  --bg-elevated: #121419;
-  --bg-card: #14171d;
-  --bg-surface: #1b1f27;
-  --bg-surface-hover: #232833;
-  --bg-glass: rgba(16, 18, 23, 0.84);
-  --bg-sheet: #13161c;
-  --bg-scrim: rgba(0, 0, 0, 0.64);
+  --bg: #000000;
+  --bg-hero: #0e1014;
+  --bg-elevated: #14161a;
+  --bg-surface: #181a1f;
+  --bg-surface-hover: #22252c;
+  --bg-glass: rgba(24, 25, 30, 0.78);
+  --bg-glass-active: rgba(255, 255, 255, 0.13);
+  --bg-sheet: #121317;
+  --bg-scrim: rgba(0, 0, 0, 0.68);
 
-  --fg: #f4f5f7;
-  --fg-secondary: #a1a8b5;
-  --fg-muted: #6e7687;
-  --fg-inverse: #0a0b0d;
+  --fg: #f5f6f8;
+  --fg-secondary: #9ba1ad;
+  --fg-muted: #686e7a;
+  --fg-inverse: #000000;
 
-  --border: rgba(255, 255, 255, 0.085);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --border-accent: rgba(34, 197, 94, 0.35);
+  --hairline: rgba(255, 255, 255, 0.085);
+  --border: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --glass-border: rgba(255, 255, 255, 0.14);
 
   --accent: #22c55e;
   --accent-strong: #16a34a;
   --accent-soft: rgba(34, 197, 94, 0.14);
   --accent-fg: #4ade80;
 
-  --primary-btn-bg: #f4f5f7;
-  --primary-btn-fg: #0a0b0d;
+  --brand-blue: #3b82f6;
+  --brand-blue-soft: rgba(59, 130, 246, 0.18);
 
-  --agent: #8b5cf6;
-  --agent-soft: rgba(139, 92, 246, 0.16);
-  --agent-fg: #c4b5fd;
+  --primary-btn-bg: #f5f6f8;
+  --primary-btn-fg: #000000;
+
+  --agent: #6366f1;
+  --agent-soft: rgba(99, 102, 241, 0.16);
+  --agent-fg: #a5b4fc;
 
   --success: #22c55e;
   --success-soft: rgba(34, 197, 94, 0.14);
@@ -40,13 +45,13 @@
   --danger: #ef4444;
   --danger-soft: rgba(239, 68, 68, 0.16);
   --info: #38bdf8;
-  --info-soft: rgba(56, 189, 248, 0.14);
+  --info-soft: rgba(56, 189, 248, 0.15);
 
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  --shadow-float: 0 16px 40px rgba(0, 0, 0, 0.55);
-  --shadow-sheet: 0 -12px 48px rgba(0, 0, 0, 0.65);
+  --shadow-hero: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 8px 28px rgba(0, 0, 0, 0.45);
+  --shadow-float: 0 12px 36px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --shadow-sheet: 0 -12px 48px rgba(0, 0, 0, 0.72);
 
-  --font-sans: 'DM Sans Variable', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'DM Sans Variable', system-ui, 'Segoe UI', sans-serif;
   --font-mono: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --radius-xs: 8px;
@@ -58,53 +63,58 @@
 
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
-  --topbar-h: 56px;
-  --tabbar-h: 64px;
+  --topbar-h: 54px;
+  --dock-space: 86px;
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-theme='light'] {
   color-scheme: light;
-  --bg: #f6f6f7;
+  --bg: #ffffff;
+  --bg-hero: #f7f8fa;
   --bg-elevated: #ffffff;
-  --bg-card: #ffffff;
-  --bg-surface: #f0f1f3;
-  --bg-surface-hover: #e5e7eb;
-  --bg-glass: rgba(255, 255, 255, 0.86);
+  --bg-surface: #f2f3f5;
+  --bg-surface-hover: #e7e9ed;
+  --bg-glass: rgba(255, 255, 255, 0.82);
+  --bg-glass-active: rgba(15, 23, 42, 0.08);
   --bg-sheet: #ffffff;
-  --bg-scrim: rgba(15, 23, 42, 0.42);
+  --bg-scrim: rgba(15, 23, 42, 0.38);
 
-  --fg: #111827;
-  --fg-secondary: #4b5563;
-  --fg-muted: #6b7280;
+  --fg: #0f172a;
+  --fg-secondary: #475569;
+  --fg-muted: #7c8594;
   --fg-inverse: #ffffff;
 
-  --border: rgba(17, 24, 39, 0.085);
-  --border-strong: rgba(17, 24, 39, 0.16);
-  --border-accent: rgba(22, 101, 52, 0.28);
+  --hairline: rgba(15, 23, 42, 0.08);
+  --border: rgba(15, 23, 42, 0.1);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --glass-border: rgba(15, 23, 42, 0.11);
 
   --accent: #166534;
   --accent-strong: #14532d;
   --accent-soft: rgba(22, 101, 52, 0.1);
   --accent-fg: #15803d;
 
-  --primary-btn-bg: #111827;
+  --brand-blue: #2563eb;
+  --brand-blue-soft: rgba(37, 99, 235, 0.12);
+
+  --primary-btn-bg: #0f172a;
   --primary-btn-fg: #ffffff;
 
-  --agent: #6d28d9;
-  --agent-soft: rgba(109, 40, 217, 0.1);
-  --agent-fg: #6d28d9;
+  --agent: #4f46e5;
+  --agent-soft: rgba(79, 70, 229, 0.1);
+  --agent-fg: #4f46e5;
 
   --success: #15803d;
   --success-soft: rgba(21, 128, 61, 0.1);
   --warning: #b45309;
-  --warning-soft: rgba(180, 83, 9, 0.12);
-  --danger: #b91c1c;
-  --danger-soft: rgba(185, 28, 28, 0.11);
-  --info: #0369a1;
-  --info-soft: rgba(3, 105, 161, 0.11);
+  --warning-soft: rgba(180, 83, 9, 0.11);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.1);
+  --info: #0284c7;
+  --info-soft: rgba(2, 132, 199, 0.11);
 
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.03);
-  --shadow-float: 0 14px 32px rgba(15, 23, 42, 0.14);
+  --shadow-hero: 0 1px 3px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.06);
+  --shadow-float: 0 10px 30px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --shadow-sheet: 0 -10px 40px rgba(15, 23, 42, 0.16);
 }

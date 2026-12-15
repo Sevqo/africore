@@ -217,14 +217,14 @@ export function OrdersTab({
 
   return (
     <>
-      <div className="m-segment-bar" role="tablist" aria-label="Sales & orders views">
+      <div className="m-pill-row" role="tablist" aria-label="Sales & orders views">
         {(
           [
             ['orders', 'Orders'],
             ['invoices', 'Invoices'],
             ['quotations', 'Quotes'],
             ['payments', 'Payments'],
-            ['pos', 'POS Counter'],
+            ['pos', 'POS'],
           ] as [OrdersSegment, string][]
         ).map(([id, label]) => (
           <button
@@ -232,7 +232,7 @@ export function OrdersTab({
             type="button"
             role="tab"
             aria-selected={segment === id}
-            className={`m-segment-pill${segment === id ? ' is-active' : ''}`}
+            className={`m-action-pill${segment === id ? ' is-primary' : ''}`}
             onClick={() => {
               setSegment(id);
               setStatusFilter('all');
@@ -291,13 +291,13 @@ export function OrdersTab({
             )}
           </div>
 
-          <div className="m-segment-bar">
+          <div className="m-pill-row">
             {['all', 'draft', 'issued', 'confirmed', 'paid', 'overdue', 'pending'].map((st) => (
               <button
                 key={st}
                 type="button"
-                className={`m-segment-pill${statusFilter === st ? ' is-active' : ''}`}
-                style={{ minHeight: 31, fontSize: 12 }}
+                className={`m-action-pill${statusFilter === st ? ' is-active' : ''}`}
+                style={{ height: 30, fontSize: 12 }}
                 onClick={() => setStatusFilter(st)}
               >
                 {st[0].toUpperCase() + st.slice(1)}
@@ -312,8 +312,8 @@ export function OrdersTab({
               <div className="m-skeleton" />
             </div>
           ) : filtered.length === 0 ? (
-            <div className="m-card m-empty">
-              {segment === 'invoices' ? <Receipt size={24} /> : <ShoppingBag size={24} />}
+            <div className="m-empty">
+              {segment === 'invoices' ? <Receipt size={22} /> : <ShoppingBag size={22} />}
               <p className="m-empty-title">No {segment} found</p>
               <span>
                 {statusFilter !== 'all'
@@ -322,12 +322,12 @@ export function OrdersTab({
               </span>
             </div>
           ) : (
-            <div className="m-list">
+            <div className="m-flat-list">
               {filtered.map((row) => (
                 <button
                   key={row.id}
                   type="button"
-                  className="m-list-row"
+                  className="m-flat-row"
                   onClick={() => {
                     setSelected(row);
                     setCheckoutLink('');
@@ -346,7 +346,7 @@ export function OrdersTab({
                     </div>
                   </div>
                   <div className="m-row-end">
-                    <span className="m-row-amount mono">
+                    <span className="m-row-amount">
                       {formatMoney(
                         row.total_minor ?? row.amount_minor ?? row.paid_minor ?? 0,
                         row.currency || currency,
@@ -379,48 +379,48 @@ export function OrdersTab({
               </span>
             </div>
 
-            <div className="m-kv-grid">
-              <div className="m-kv">
-                <div className="m-kv-label">Customer</div>
-                <div className="m-kv-value">{selected.customer_name || '—'}</div>
+            <div className="m-kv-list">
+              <div className="m-kv-row">
+                <span className="m-kv-label">Customer</span>
+                <span className="m-kv-value">{selected.customer_name || '—'}</span>
               </div>
-              <div className="m-kv">
-                <div className="m-kv-label">Date</div>
-                <div className="m-kv-value">
+              <div className="m-kv-row">
+                <span className="m-kv-label">Date</span>
+                <span className="m-kv-value">
                   {formatShortDate(selected.issue_date || selected.created_at)}
-                </div>
+                </span>
               </div>
               {selected.due_date && (
-                <div className="m-kv">
-                  <div className="m-kv-label">Due date</div>
-                  <div className="m-kv-value">{formatShortDate(selected.due_date)}</div>
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Due date</span>
+                  <span className="m-kv-value">{formatShortDate(selected.due_date)}</span>
                 </div>
               )}
               {typeof selected.paid_minor === 'number' && (
-                <div className="m-kv">
-                  <div className="m-kv-label">Paid</div>
-                  <div className="m-kv-value mono">
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Paid</span>
+                  <span className="m-kv-value">
                     {formatMoney(selected.paid_minor, selected.currency || currency)}
-                  </div>
+                  </span>
                 </div>
               )}
             </div>
 
             {Array.isArray(selected.items) && selected.items.length > 0 && (
               <div>
-                <h4 className="m-section-title" style={{ marginBottom: 8 }}>
-                  Line Items
+                <h4 className="m-section-title" style={{ marginBottom: 4 }}>
+                  Line items
                 </h4>
-                <div className="m-list">
+                <div className="m-flat-list">
                   {selected.items.map((it: any, idx: number) => (
-                    <div key={idx} className="m-list-row">
+                    <div key={idx} className="m-flat-row">
                       <div className="m-row-main">
                         <div className="m-row-title">{it.description || it.name}</div>
                         <div className="m-row-sub">
                           Qty {it.quantity} × {formatMoney(it.unit_price_minor, selected.currency || currency)}
                         </div>
                       </div>
-                      <span className="mono" style={{ fontWeight: 700 }}>
+                      <span className="m-row-amount">
                         {formatMoney(
                           (it.quantity || 1) * (it.unit_price_minor || 0),
                           selected.currency || currency,
@@ -433,8 +433,8 @@ export function OrdersTab({
             )}
 
             {checkoutLink && (
-              <div className="m-card is-compact" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <span className="m-field-label">Sandbox Checkout Link</span>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 6 }}>
+                <span className="m-field-label">Payment link</span>
                 <code className="mono" style={{ fontSize: 12, wordBreak: 'break-all' }}>
                   {checkoutLink}
                 </code>
@@ -770,13 +770,22 @@ function MobilePOSCounter({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {error && <div className="m-alert is-error">{error}</div>}
 
-      <div className="m-card is-compact" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          padding: '4px 0 8px',
+          borderBottom: '0.5px solid var(--hairline)',
+        }}
+      >
         <div>
-          <div style={{ fontWeight: 700, fontSize: 14 }}>
-            {selectedRegister?.data?.name || selectedRegister?.name || 'Quick Counter Mode'}
+          <div style={{ fontWeight: 650, fontSize: 14.5 }}>
+            {selectedRegister?.data?.name || selectedRegister?.name || 'Quick Counter'}
           </div>
           <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
-            {activeSession ? 'Shift open · Ready for sales' : registers.length ? 'Shift closed' : 'Sandbox counter · Connected to Orders'}
+            {activeSession ? 'Shift open · Ready for sales' : registers.length ? 'Shift closed' : 'Connected to Orders'}
           </div>
         </div>
         {selectedRegister && !activeSession ? (
@@ -784,7 +793,7 @@ function MobilePOSCounter({
             Open Shift
           </button>
         ) : (
-          <StatusPill status={activeSession ? 'open' : 'sandbox'} label={activeSession ? 'Shift open' : 'Ready'} />
+          <StatusPill status={activeSession ? 'open' : 'active'} label={activeSession ? 'Shift open' : 'Ready'} />
         )}
       </div>
 
@@ -799,8 +808,8 @@ function MobilePOSCounter({
       </div>
 
       {filteredProducts.length === 0 ? (
-        <div className="m-card m-empty">
-          <CreditCard size={24} />
+        <div className="m-empty">
+          <CreditCard size={22} />
           <p className="m-empty-title">No sellable products yet</p>
           <span>Add products in the Catalog tab to ring up counter sales here.</span>
         </div>
@@ -850,12 +859,12 @@ function MobilePOSCounter({
         title="Counter Checkout"
         onClose={() => setCheckoutOpen(false)}
       >
-        <div className="m-list">
+        <div className="m-flat-list">
           {cart.map((item) => (
-            <div key={item.product.id} className="m-list-row">
+            <div key={item.product.id} className="m-flat-row">
               <div className="m-row-main">
                 <div className="m-row-title">{item.product.name}</div>
-                <div className="m-row-sub mono">
+                <div className="m-row-sub tabular">
                   {formatMoney(item.product.sale_price_minor ?? item.product.price_minor ?? 0, currency)}
                 </div>
               </div>
@@ -868,7 +877,7 @@ function MobilePOSCounter({
                 >
                   {item.qty === 1 ? <Trash2 size={14} /> : <Minus size={14} />}
                 </button>
-                <span className="mono" style={{ minWidth: 22, textAlign: 'center', fontWeight: 700 }}>
+                <span className="tabular" style={{ minWidth: 22, textAlign: 'center', fontWeight: 700 }}>
                   {item.qty}
                 </span>
                 <button
@@ -884,20 +893,20 @@ function MobilePOSCounter({
           ))}
         </div>
 
-        <div className="m-segment-bar">
+        <div className="m-pill-row">
           <button
             type="button"
-            className={`m-segment-pill${paymentMethod === 'cash' ? ' is-active' : ''}`}
+            className={`m-action-pill${paymentMethod === 'cash' ? ' is-primary' : ''}`}
             onClick={() => setPaymentMethod('cash')}
           >
             Cash Sale
           </button>
           <button
             type="button"
-            className={`m-segment-pill${paymentMethod === 'electronic' ? ' is-active' : ''}`}
+            className={`m-action-pill${paymentMethod === 'electronic' ? ' is-primary' : ''}`}
             onClick={() => setPaymentMethod('electronic')}
           >
-            Sandbox Electronic
+            Electronic
           </button>
         </div>
 

@@ -188,13 +188,13 @@ export function CatalogTab({
 
   return (
     <>
-      <div className="m-segment-bar" role="tablist" aria-label="Catalog & customers">
+      <div className="m-pill-row" role="tablist" aria-label="Catalog & customers">
         {(
           [
             ['products', 'Products'],
             ['inventory', 'Inventory'],
             ['customers', 'Customers'],
-            ['crm', 'CRM Pipeline'],
+            ['crm', 'CRM'],
           ] as [CatalogSegment, string][]
         ).map(([id, label]) => (
           <button
@@ -202,7 +202,7 @@ export function CatalogTab({
             type="button"
             role="tab"
             aria-selected={segment === id}
-            className={`m-segment-pill${segment === id ? ' is-active' : ''}`}
+            className={`m-action-pill${segment === id ? ' is-primary' : ''}`}
             onClick={() => {
               setSegment(id);
               setError('');
@@ -247,17 +247,28 @@ export function CatalogTab({
       </div>
 
       {segment === 'inventory' && inventorySummary && (
-        <div className="m-kpi-grid">
-          <div className="m-kpi-cell">
-            <span className="m-kpi-label">Warehouses</span>
-            <span className="m-kpi-value mono">{warehouses.length || inventorySummary.warehouses?.length || 0}</span>
-          </div>
-          <div className="m-kpi-cell">
-            <span className="m-kpi-label">Low stock alerts</span>
-            <span className="m-kpi-value mono" style={{ color: 'var(--warning)' }}>
+        <div
+          style={{
+            display: 'flex',
+            gap: 16,
+            padding: '4px 0 10px',
+            borderBottom: '0.5px solid var(--hairline)',
+            fontSize: 13,
+            color: 'var(--fg-secondary)',
+          }}
+        >
+          <span>
+            Warehouses:{' '}
+            <strong className="tabular" style={{ color: 'var(--fg)' }}>
+              {warehouses.length || inventorySummary.warehouses?.length || 0}
+            </strong>
+          </span>
+          <span>
+            Low stock:{' '}
+            <strong className="tabular" style={{ color: 'var(--warning)' }}>
               {inventorySummary.low_stock?.length ?? inventorySummary.summary?.low_stock_count ?? 0}
-            </span>
-          </div>
+            </strong>
+          </span>
         </div>
       )}
 
@@ -268,24 +279,24 @@ export function CatalogTab({
           <div className="m-skeleton" />
         </div>
       ) : filtered.length === 0 ? (
-        <div className="m-card m-empty">
+        <div className="m-empty">
           {segment === 'customers' ? (
-            <Users size={24} />
+            <Users size={22} />
           ) : segment === 'crm' ? (
-            <Sparkles size={24} />
+            <Sparkles size={22} />
           ) : (
-            <Package size={24} />
+            <Package size={22} />
           )}
           <p className="m-empty-title">No {segment} yet</p>
           <span>Tap Add above to create your first record.</span>
         </div>
       ) : (
-        <div className="m-list">
+        <div className="m-flat-list">
           {filtered.map((item) => (
             <button
               key={item.id || item.product_id}
               type="button"
-              className="m-list-row"
+              className="m-flat-row"
               onClick={() => setSelected(item)}
             >
               <div className="m-row-main">
@@ -308,12 +319,12 @@ export function CatalogTab({
               </div>
               <div className="m-row-end">
                 {segment === 'products' && (
-                  <span className="m-row-amount mono">
+                  <span className="m-row-amount">
                     {formatMoney(item.sale_price_minor ?? item.price_minor ?? 0, item.currency || currency)}
                   </span>
                 )}
                 {segment === 'crm' && typeof item.expected_value_minor === 'number' && (
-                  <span className="m-row-amount mono">
+                  <span className="m-row-amount">
                     {formatMoney(item.expected_value_minor, item.currency || currency)}
                   </span>
                 )}
@@ -332,45 +343,45 @@ export function CatalogTab({
       >
         {selected && (
           <>
-            <div className="m-kv-grid">
+            <div className="m-kv-list">
               {selected.sku && (
-                <div className="m-kv">
-                  <div className="m-kv-label">SKU</div>
-                  <div className="m-kv-value mono">{selected.sku}</div>
+                <div className="m-kv-row">
+                  <span className="m-kv-label">SKU</span>
+                  <span className="m-kv-value mono">{selected.sku}</span>
                 </div>
               )}
               {typeof selected.sale_price_minor === 'number' && (
-                <div className="m-kv">
-                  <div className="m-kv-label">Sale price</div>
-                  <div className="m-kv-value mono">
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Sale price</span>
+                  <span className="m-kv-value">
                     {formatMoney(selected.sale_price_minor, selected.currency || currency)}
-                  </div>
+                  </span>
                 </div>
               )}
               {selected.email && (
-                <div className="m-kv">
-                  <div className="m-kv-label">Email</div>
-                  <div className="m-kv-value">{selected.email}</div>
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Email</span>
+                  <span className="m-kv-value">{selected.email}</span>
                 </div>
               )}
               {selected.phone && (
-                <div className="m-kv">
-                  <div className="m-kv-label">Phone</div>
-                  <div className="m-kv-value mono">{selected.phone}</div>
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Phone</span>
+                  <span className="m-kv-value">{selected.phone}</span>
                 </div>
               )}
               {selected.stage && (
-                <div className="m-kv">
-                  <div className="m-kv-label">Pipeline stage</div>
-                  <div className="m-kv-value">{selected.stage}</div>
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Pipeline stage</span>
+                  <span className="m-kv-value">{selected.stage}</span>
                 </div>
               )}
               {typeof selected.expected_value_minor === 'number' && (
-                <div className="m-kv">
-                  <div className="m-kv-label">Expected value</div>
-                  <div className="m-kv-value mono">
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Expected value</span>
+                  <span className="m-kv-value">
                     {formatMoney(selected.expected_value_minor, selected.currency || currency)}
-                  </div>
+                  </span>
                 </div>
               )}
             </div>
@@ -393,13 +404,13 @@ export function CatalogTab({
             {segment === 'crm' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <span className="m-field-label">Move stage</span>
-                <div className="m-segment-bar">
+                <div className="m-pill-row">
                   {['new', 'qualified', 'proposal', 'negotiation', 'won', 'lost'].map((st) => (
                     <button
                       key={st}
                       type="button"
                       disabled={busy}
-                      className={`m-segment-pill${selected.stage === st ? ' is-active' : ''}`}
+                      className={`m-action-pill${selected.stage === st ? ' is-primary' : ''}`}
                       onClick={() => advanceCrmStage(selected, st)}
                     >
                       {st[0].toUpperCase() + st.slice(1)} <ArrowRight size={12} />

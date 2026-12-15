@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Bell,
   Check,
@@ -8,6 +8,8 @@ import {
   Monitor,
   Moon,
   Plus,
+  RefreshCw,
+  Search,
   Shield,
   Sun,
   Users,
@@ -58,62 +60,38 @@ export type ModuleView =
   | 'website'
   | 'analytics';
 
-const EXTENDED_ENDPOINT_MAP: Record<
-  string,
-  { title: string; getPath: string; listKey?: string; createPath?: string; createLabel?: string }
-> = {
-  marketing: {
-    title: 'Marketing Campaigns',
-    getPath: '/marketing/campaigns',
-    createPath: '/marketing/campaigns',
-    createLabel: 'New Campaign',
-  },
-  support: {
-    title: 'Support & Helpdesk',
-    getPath: '/support/tickets',
-    createPath: '/support/tickets',
-    createLabel: 'New Ticket',
-  },
-  subscriptions: {
-    title: 'Subscriptions',
-    getPath: '/subscriptions/contracts',
-  },
-  manufacturing: {
-    title: 'Manufacturing Orders',
-    getPath: '/mrp/orders',
-  },
-  field_operations: {
-    title: 'Field Operations',
-    getPath: '/field-ops/dispatches',
-  },
-  logistics: {
-    title: 'Logistics & Shipments',
-    getPath: '/logistics/shipments',
-  },
-  property_hospitality: {
-    title: 'Property & Hospitality',
-    getPath: '/property/units',
-  },
-  knowledge_learning: {
-    title: 'Knowledge & Learning',
-    getPath: '/learning/articles',
-  },
-  studio: {
-    title: 'AfriCore Studio',
-    getPath: '/studio/apps',
-  },
-  integrations_hub: {
-    title: 'Integrations Hub',
-    getPath: '/integrations-hub/events',
-  },
-  website: {
-    title: 'Website Pages',
-    getPath: '/website/pages',
-  },
-  analytics: {
-    title: 'Business Analytics',
-    getPath: '/business/analytics',
-  },
+const EXTENDED_ENDPOINT_MAP: Record<string, { title: string; getPath: string }> = {
+  marketing: { title: 'Marketing Campaigns', getPath: '/marketing/campaigns' },
+  support: { title: 'Support & Helpdesk', getPath: '/support/tickets' },
+  subscriptions: { title: 'Subscriptions', getPath: '/subscriptions/contracts' },
+  manufacturing: { title: 'Manufacturing Orders', getPath: '/mrp/orders' },
+  field_operations: { title: 'Field Operations', getPath: '/field-ops/dispatches' },
+  logistics: { title: 'Logistics & Shipments', getPath: '/logistics/shipments' },
+  property_hospitality: { title: 'Property & Hospitality', getPath: '/property/units' },
+  knowledge_learning: { title: 'Knowledge & Learning', getPath: '/learning/articles' },
+  studio: { title: 'AfriCore Studio', getPath: '/studio/apps' },
+  integrations_hub: { title: 'Integrations Hub', getPath: '/integrations-hub/events' },
+  website: { title: 'Website Pages', getPath: '/website/pages' },
+  analytics: { title: 'Business Analytics', getPath: '/business/analytics' },
+};
+
+const APP_TONE: Record<string, string> = {
+  pos: 'amber',
+  commerce: 'green',
+  sales: 'green',
+  finance: 'green',
+  accounting: 'green',
+  crm: 'purple',
+  inventory: 'blue',
+  procurement: 'amber',
+  work: 'blue',
+  people: 'purple',
+  calendar: 'blue',
+  documents: 'blue',
+  business_id: 'green',
+  automations: 'purple',
+  analytics: 'purple',
+  website: 'blue',
 };
 
 export function AppsTab({
@@ -124,6 +102,9 @@ export function AppsTab({
   onEnvironmentChange,
   themeMode,
   onThemeChange,
+  workspaceApps,
+  appsError,
+  onRefreshApps,
   activeModule,
   onSelectModule,
   onOpenCoreTab,
@@ -139,6 +120,9 @@ export function AppsTab({
   onEnvironmentChange: (env: 'sandbox' | 'production') => void;
   themeMode: ThemeMode;
   onThemeChange: (m: ThemeMode) => void;
+  workspaceApps: any[] | null;
+  appsError: string;
+  onRefreshApps: () => void;
   activeModule: ModuleView;
   onSelectModule: (m: ModuleView) => void;
   onOpenCoreTab: (tab: 'orders' | 'catalog' | 'agent', sub?: string) => void;
@@ -147,36 +131,10 @@ export function AppsTab({
   workspaceName: string;
   userEmail: string;
 }) {
-  const [installedIds, setInstalledIds] = useState<Set<string>>(new Set());
+  const [query, setQuery] = useState('');
   const [installingId, setInstallingId] = useState('');
   const [installNotice, setInstallNotice] = useState('');
   const [installError, setInstallError] = useState('');
-
-  useEffect(() => {
-    let alive = true;
-    api('/apps')
-      .then((res) => {
-        if (!alive) return;
-        const list = res?.apps || res?.data || [];
-        const active = new Set<string>(
-          list
-            .filter(
-              (a: any) =>
-                a.installation?.status === 'installed' ||
-                a.installed === true ||
-                a.status === 'installed',
-            )
-            .map((a: any) => a.id),
-        );
-        setInstalledIds(active);
-      })
-      .catch(() => {
-        // Fallback smoothly in demo mode
-      });
-    return () => {
-      alive = false;
-    };
-  }, [scope]);
 
   async function installApp(app: AppDefinition) {
     setInstallingId(app.id);
@@ -184,8 +142,8 @@ export function AppsTab({
     setInstallNotice('');
     try {
       await api(`/apps/${app.id}/install`, 'POST', { optional_services: [] });
-      setInstalledIds((prev) => new Set([...prev, app.id]));
-      setInstallNotice(`${app.name} installed.`);
+      setInstallNotice(`${app.name.replace(/^AfriCore\s+/, '')} installed on your account.`);
+      onRefreshApps();
     } catch (err) {
       setInstallError((err as Error).message);
     } finally {
@@ -193,29 +151,53 @@ export function AppsTab({
     }
   }
 
-  function openApp(app: AppDefinition) {
-    if (app.id === 'pos') {
+  function openApp(appId: string) {
+    if (appId === 'pos') {
       onOpenCoreTab('orders', 'pos');
       return;
     }
-    if (app.id === 'sales') {
+    if (appId === 'sales') {
       onOpenCoreTab('orders', 'orders');
       return;
     }
-    if (app.id === 'finance') {
+    if (appId === 'finance') {
       onOpenCoreTab('orders', 'invoices');
       return;
     }
-    if (app.id === 'crm') {
+    if (appId === 'crm') {
       onOpenCoreTab('catalog', 'crm');
       return;
     }
-    if (app.id === 'inventory') {
+    if (appId === 'inventory') {
       onOpenCoreTab('catalog', 'inventory');
       return;
     }
-    onSelectModule(app.id as ModuleView);
+    onSelectModule(appId as ModuleView);
   }
+
+  const { installedApps, availableApps } = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const source = workspaceApps || [];
+    const matches = (a: any) =>
+      !q ||
+      String(a.name || '').toLowerCase().includes(q) ||
+      String(a.description || '').toLowerCase().includes(q) ||
+      String(a.id || '').toLowerCase().includes(q);
+
+    const installed = source.filter(
+      (a) =>
+        (a.installation?.status === 'installed' || a.installed === true || a.status === 'installed') &&
+        matches(a),
+    );
+    const available = source.filter(
+      (a) =>
+        a.installation?.status !== 'installed' &&
+        a.installed !== true &&
+        a.status !== 'installed' &&
+        matches(a),
+    );
+    return { installedApps: installed, availableApps: available };
+  }, [workspaceApps, query]);
 
   if (activeModule) {
     return (
@@ -237,108 +219,152 @@ export function AppsTab({
     );
   }
 
-  const businessApps = appCatalog.filter((a) => a.kinds.includes('business'));
-
   return (
     <>
-      {installNotice && <div className="m-alert is-success">{installNotice}</div>}
-      {installError && <div className="m-alert is-error">{installError}</div>}
+      <div className="m-search-row">
+        <div className="m-search-box">
+          <Search size={15} />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter apps and tools…"
+          />
+        </div>
+        <button
+          type="button"
+          className="m-icon-btn"
+          aria-label="Sync installed apps"
+          onClick={onRefreshApps}
+        >
+          <RefreshCw size={15} />
+        </button>
+      </div>
 
-      {/* Essential Operations Shortcuts (Shopify More-Tab Style) */}
-      <section>
-        <div className="m-card-head">
-          <h3 className="m-section-title">Workspace Essentials</h3>
+      {installNotice && <div className="m-alert is-success">{installNotice}</div>}
+      {(installError || appsError) && (
+        <div className="m-alert is-error">{installError || appsError}</div>
+      )}
+
+      {/* Account-Synced Installed Apps (Flat Cardless T3 Code Rows — NO Install spam!) */}
+      <section className="m-section">
+        <div className="m-section-head">
+          <h3 className="m-section-title">
+            Installed apps{workspaceApps ? ` · ${installedApps.length}` : ''}
+          </h3>
         </div>
-        <div className="m-list">
-          {(
-            [
-              ['expenses', 'Expenses & Cash Flow', 'Log costs and inspect outflows', Wallet],
-              ['notifications', 'Notifications', 'Workspace alerts & activity', Bell],
-              ['automations', 'Approvals & Automations', 'Pending reviews and workflow runs', Shield],
-              ['team', 'Team & Roles', 'Members, usernames, and RBAC invites', Users],
-              ['services', 'Services & Usage', 'Activate modular services & estimate', Plus],
-              ['settings', 'Settings & Appearance', 'Theme, environment, account & desktop view', Moon],
-            ] as const
-          ).map(([id, label, sub, IconComp]) => (
-            <button
-              key={id}
-              type="button"
-              className="m-list-row"
-              onClick={() => onSelectModule(id)}
-            >
-              <div className="m-quick-icon" style={{ flexShrink: 0 }}>
-                <IconComp size={17} />
-              </div>
-              <div className="m-row-main">
-                <div className="m-row-title">{label}</div>
-                <div className="m-row-sub">{sub}</div>
-              </div>
-              <ChevronRight size={16} color="var(--fg-muted)" />
-            </button>
-          ))}
-        </div>
+
+        {!workspaceApps && !appsError ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="m-skeleton" />
+            <div className="m-skeleton" />
+            <div className="m-skeleton" />
+          </div>
+        ) : installedApps.length === 0 ? (
+          <div className="m-empty">
+            <p className="m-empty-title">
+              {query ? 'No matching installed apps' : 'No apps installed yet'}
+            </p>
+            <span>
+              {query
+                ? 'Try a different keyword.'
+                : 'Install apps below — they sync across desktop and mobile.'}
+            </span>
+          </div>
+        ) : (
+          <div className="m-flat-list">
+            {installedApps.map((app) => (
+              <button
+                key={app.id}
+                type="button"
+                className="m-flat-row"
+                onClick={() => openApp(app.id)}
+              >
+                <span className={`m-row-icon tone-${APP_TONE[app.id] || 'green'}`}>
+                  <AppIcon name={app.id} size={17} />
+                </span>
+                <span className="m-row-main">
+                  <span className="m-row-title">{String(app.name).replace(/^AfriCore\s+/, '')}</span>
+                  <span className="m-row-sub">{app.description}</span>
+                </span>
+                <ChevronRight size={15} color="var(--fg-muted)" />
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
-      {/* All 26 Connected AfriCore Apps */}
-      <section>
-        <div className="m-card-head">
-          <h3 className="m-section-title">All {businessApps.length} AfriCore Apps</h3>
-        </div>
-        <div className="m-app-grid">
-          {businessApps.map((app) => {
-            const installed = installedIds.has(app.id);
-            return (
-              <div key={app.id} className="m-app-card">
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <div className={`m-quick-icon ${installed ? 'tone-green' : ''}`}>
-                    <AppIcon name={app.id} size={18} />
+      {/* Workspace Essentials (Flat Hairline Rows — Zero Cards!) */}
+      {!query && (
+        <section className="m-section">
+          <div className="m-section-head">
+            <h3 className="m-section-title">Workspace</h3>
+          </div>
+          <div className="m-flat-list">
+            {(
+              [
+                ['expenses', 'Expenses & Cash Flow', 'Log costs and inspect outflows', Wallet, 'amber'],
+                ['notifications', 'Notifications', 'Workspace alerts & activity', Bell, 'blue'],
+                ['automations', 'Approvals & Automations', 'Pending reviews and workflow runs', Shield, 'purple'],
+                ['team', 'Team & Roles', 'Members, usernames, and RBAC invites', Users, 'green'],
+                ['services', 'Services & Usage', 'Manage modular services & limits', Plus, 'blue'],
+                ['settings', 'Settings & Appearance', 'Theme, account & desktop view', Moon, ''],
+              ] as const
+            ).map(([id, label, sub, IconComp, tone]) => (
+              <button
+                key={id}
+                type="button"
+                className="m-flat-row"
+                onClick={() => onSelectModule(id)}
+              >
+                <span className={`m-row-icon${tone ? ` tone-${tone}` : ''}`}>
+                  <IconComp size={16} />
+                </span>
+                <span className="m-row-main">
+                  <span className="m-row-title">{label}</span>
+                  <span className="m-row-sub">{sub}</span>
+                </span>
+                <ChevronRight size={15} color="var(--fg-muted)" />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Only Uninstalled Apps Appear Under "Available to add" */}
+      {workspaceApps && availableApps.length > 0 && (
+        <section className="m-section">
+          <div className="m-section-head">
+            <h3 className="m-section-title">Available to add · {availableApps.length}</h3>
+          </div>
+          <div className="m-flat-list">
+            {availableApps.map((app) => {
+              const def = appCatalog.find((c) => c.id === app.id) || app;
+              return (
+                <div key={app.id} className="m-flat-row">
+                  <span className="m-row-icon">
+                    <AppIcon name={app.id} size={17} />
+                  </span>
+                  <div className="m-row-main">
+                    <div className="m-row-title">
+                      {String(app.name).replace(/^AfriCore\s+/, '')}
+                    </div>
+                    <div className="m-row-sub">{app.description}</div>
                   </div>
-                  <StatusPill
-                    status={installed ? 'active' : 'draft'}
-                    label={installed ? 'Open' : 'Available'}
-                  />
-                </div>
-                <div style={{ fontWeight: 700, fontSize: 13.5, lineHeight: 1.25 }}>
-                  {app.name.replace(/^AfriCore\s+/, '')}
-                </div>
-                <div
-                  style={{
-                    fontSize: 11.5,
-                    color: 'var(--fg-muted)',
-                    lineHeight: 1.35,
-                    display: '-webkit-box',
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: 'vertical',
-                    overflow: 'hidden',
-                  }}
-                >
-                  {app.description}
-                </div>
-                <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 4 }}>
                   <button
                     type="button"
                     className="m-btn m-btn-secondary m-btn-sm"
-                    style={{ flex: 1 }}
-                    onClick={() => openApp(app)}
+                    disabled={installingId === app.id}
+                    onClick={() => void installApp(def)}
                   >
-                    Open
+                    {installingId === app.id ? 'Installing…' : 'Install'}
                   </button>
-                  {!installed && (
-                    <button
-                      type="button"
-                      className="m-btn m-btn-accent m-btn-sm"
-                      disabled={installingId === app.id}
-                      onClick={() => void installApp(app)}
-                    >
-                      {installingId === app.id ? '…' : 'Install'}
-                    </button>
-                  )}
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </>
   );
 }
@@ -575,8 +601,8 @@ function ModuleSubView({
   return (
     <>
       <div className="m-subbar">
-        <button type="button" className="m-back-btn" onClick={onBack}>
-          <ChevronLeft size={16} /> Back
+        <button type="button" className="m-back-btn" aria-label="Back" onClick={onBack}>
+          <ChevronLeft size={18} />
         </button>
         <h2 className="m-subbar-title">{headerTitle}</h2>
         {['expenses', 'calendar', 'team'].includes(module) && (
@@ -585,7 +611,7 @@ function ModuleSubView({
             className="m-btn m-btn-primary m-btn-sm"
             onClick={() => setCreateOpen(true)}
           >
-            <Plus size={15} /> Add
+            <Plus size={14} /> Add
           </button>
         )}
       </div>
@@ -594,78 +620,73 @@ function ModuleSubView({
       {error && <div className="m-alert is-error">{error}</div>}
 
       {module === 'settings' ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div className="m-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <h3 className="m-section-title">Appearance</h3>
-            <div className="m-segment-bar">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <section className="m-section">
+            <h3 className="m-section-title" style={{ marginBottom: 6 }}>
+              Appearance
+            </h3>
+            <div className="m-pill-row">
               {(
                 [
-                  ['dark', 'Dark (T3)', Moon],
-                  ['light', 'Light (Shopify)', Sun],
+                  ['dark', 'Dark', Moon],
+                  ['light', 'Light', Sun],
                   ['system', 'System', Monitor],
                 ] as const
               ).map(([m, label, IconComp]) => (
                 <button
                   key={m}
                   type="button"
-                  className={`m-segment-pill${themeMode === m ? ' is-active' : ''}`}
+                  className={`m-action-pill${themeMode === m ? ' is-active' : ''}`}
                   onClick={() => onThemeChange(m)}
                 >
                   <IconComp size={14} /> {label}
                 </button>
               ))}
             </div>
-          </div>
+          </section>
 
-          <div className="m-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <h3 className="m-section-title">Workspace Environment</h3>
-            <div className="m-segment-bar">
-              <button
-                type="button"
-                className={`m-segment-pill${environment === 'sandbox' ? ' is-active' : ''}`}
-                onClick={() => onEnvironmentChange('sandbox')}
-              >
-                Sandbox (Evaluation)
+          <section className="m-section">
+            <h3 className="m-section-title">Account & workspace</h3>
+            <div className="m-flat-list">
+              <button type="button" className="m-flat-row" onClick={onOpenWorkspaces}>
+                <div className="m-row-main">
+                  <div className="m-row-title">Switch workspace</div>
+                  <div className="m-row-sub">Current: {workspaceName}</div>
+                </div>
+                <ChevronRight size={15} color="var(--fg-muted)" />
               </button>
-              <button
-                type="button"
-                className={`m-segment-pill${environment === 'production' ? ' is-active' : ''}`}
-                onClick={() => onEnvironmentChange('production')}
-              >
-                Production
+              <button type="button" className="m-flat-row" onClick={() => switchToDesktop()}>
+                <div className="m-row-main">
+                  <div className="m-row-title">Open desktop platform</div>
+                  <div className="m-row-sub">Switch to full desktop layout</div>
+                </div>
+                <Monitor size={15} color="var(--fg-muted)" />
+              </button>
+              <div className="m-flat-row">
+                <div className="m-row-main">
+                  <div className="m-row-title">{userEmail || 'Signed in'}</div>
+                  <div className="m-row-sub">Data mode: {environment}</div>
+                </div>
+                <button
+                  type="button"
+                  className="m-btn m-btn-secondary m-btn-sm"
+                  onClick={() =>
+                    onEnvironmentChange(environment === 'sandbox' ? 'production' : 'sandbox')
+                  }
+                >
+                  Switch mode
+                </button>
+              </div>
+              <button type="button" className="m-flat-row" onClick={onSignOut}>
+                <div className="m-row-main">
+                  <div className="m-row-title" style={{ color: 'var(--danger)' }}>
+                    Sign out
+                  </div>
+                </div>
+                <LogOut size={15} color="var(--danger)" />
               </button>
             </div>
-            <div style={{ fontSize: 12.5, color: 'var(--fg-muted)' }}>
-              Sandbox and Production records stay strictly isolated.
-            </div>
-          </div>
-
-          <div className="m-list">
-            <button type="button" className="m-list-row" onClick={onOpenWorkspaces}>
-              <div className="m-row-main">
-                <div className="m-row-title">Switch Workspace</div>
-                <div className="m-row-sub">Current: {workspaceName}</div>
-              </div>
-              <ChevronRight size={16} color="var(--fg-muted)" />
-            </button>
-            <button type="button" className="m-list-row" onClick={() => switchToDesktop()}>
-              <div className="m-row-main">
-                <div className="m-row-title">Open Desktop Platform</div>
-                <div className="m-row-sub">Full multi-column desktop workspace view</div>
-              </div>
-              <Monitor size={16} color="var(--fg-muted)" />
-            </button>
-          </div>
-
-          <div className="m-card is-compact" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div>
-              <div style={{ fontWeight: 650, fontSize: 14 }}>{userEmail || 'Active Session'}</div>
-              <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>AfriCore Mobile v1</div>
-            </div>
-            <button type="button" className="m-btn m-btn-danger m-btn-sm" onClick={onSignOut}>
-              <LogOut size={14} /> Sign out
-            </button>
-          </div>
+          </section>
         </div>
       ) : loading ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -674,22 +695,22 @@ function ModuleSubView({
           <div className="m-skeleton" />
         </div>
       ) : module === 'expenses' ? (
-        <div className="m-list">
+        <div className="m-flat-list">
           {(data?.data || []).length === 0 ? (
             <div className="m-empty">
               <p className="m-empty-title">No expenses recorded</p>
-              <span>Tap Add above to log your first business expense.</span>
+              <span>Tap Add above to log your first expense.</span>
             </div>
           ) : (
             (data?.data || []).map((ex: any) => (
-              <div key={ex.id} className="m-list-row">
+              <div key={ex.id} className="m-flat-row">
                 <div className="m-row-main">
                   <div className="m-row-title">{ex.description}</div>
                   <div className="m-row-sub">
                     {ex.category || 'Expense'} · {formatShortDate(ex.occurred_on || ex.created_at)}
                   </div>
                 </div>
-                <span className="m-row-amount mono">
+                <span className="m-row-amount">
                   {formatMoney(ex.amount_minor, ex.currency || currency)}
                 </span>
               </div>
@@ -697,66 +718,77 @@ function ModuleSubView({
           )}
         </div>
       ) : module === 'automations' ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <h3 className="m-section-title">Pending Approvals</h3>
-          {(data?.approvals || []).length === 0 ? (
-            <div className="m-card m-empty">
-              <p className="m-empty-title">All caught up</p>
-              <span>No workspace approvals waiting for review.</span>
-            </div>
-          ) : (
-            (data?.approvals || []).map((ap: any) => (
-              <div key={ap.id} className="m-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <strong>{ap.title || ap.kind || 'Approval Request'}</strong>
-                  <StatusPill status={ap.status} />
-                </div>
-                <div style={{ fontSize: 13, color: 'var(--fg-secondary)' }}>
-                  {ap.summary || ap.reason || 'Requires review'}
-                </div>
-                {ap.status === 'pending' && (
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="m-btn m-btn-accent m-btn-sm"
-                      style={{ flex: 1 }}
-                      disabled={busy}
-                      onClick={() => decideWorkspaceApproval(ap.id, 'approved')}
-                    >
-                      <Check size={14} /> Approve
-                    </button>
-                    <button
-                      type="button"
-                      className="m-btn m-btn-danger m-btn-sm"
-                      style={{ flex: 1 }}
-                      disabled={busy}
-                      onClick={() => decideWorkspaceApproval(ap.id, 'rejected')}
-                    >
-                      <X size={14} /> Reject
-                    </button>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <section className="m-section">
+            <h3 className="m-section-title">Pending approvals</h3>
+            {(data?.approvals || []).length === 0 ? (
+              <div className="m-empty">
+                <p className="m-empty-title">All caught up</p>
+                <span>No workspace approvals waiting for review.</span>
+              </div>
+            ) : (
+              <div className="m-flat-list">
+                {(data?.approvals || []).map((ap: any) => (
+                  <div
+                    key={ap.id}
+                    className="m-flat-row"
+                    style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong>{ap.title || ap.kind || 'Approval Request'}</strong>
+                      <StatusPill status={ap.status} />
+                    </div>
+                    <div style={{ fontSize: 13, color: 'var(--fg-secondary)' }}>
+                      {ap.summary || ap.reason || 'Requires review'}
+                    </div>
+                    {ap.status === 'pending' && (
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          className="m-btn m-btn-accent m-btn-sm"
+                          style={{ flex: 1 }}
+                          disabled={busy}
+                          onClick={() => decideWorkspaceApproval(ap.id, 'approved')}
+                        >
+                          <Check size={14} /> Approve
+                        </button>
+                        <button
+                          type="button"
+                          className="m-btn m-btn-danger m-btn-sm"
+                          style={{ flex: 1 }}
+                          disabled={busy}
+                          onClick={() => decideWorkspaceApproval(ap.id, 'rejected')}
+                        >
+                          <X size={14} /> Reject
+                        </button>
+                      </div>
+                    )}
                   </div>
-                )}
+                ))}
               </div>
-            ))
-          )}
-          <h3 className="m-section-title">Automation Rules ({(data?.rules || []).length})</h3>
-          <div className="m-list">
-            {(data?.rules || []).map((r: any) => (
-              <div key={r.id} className="m-list-row">
-                <div className="m-row-main">
-                  <div className="m-row-title">{r.name || r.trigger || 'Rule'}</div>
-                  <div className="m-row-sub">{r.description || r.event_type || 'Active workflow'}</div>
+            )}
+          </section>
+          <section className="m-section">
+            <h3 className="m-section-title">Automation rules · {(data?.rules || []).length}</h3>
+            <div className="m-flat-list">
+              {(data?.rules || []).map((r: any) => (
+                <div key={r.id} className="m-flat-row">
+                  <div className="m-row-main">
+                    <div className="m-row-title">{r.name || r.trigger || 'Rule'}</div>
+                    <div className="m-row-sub">{r.description || r.event_type || 'Active workflow'}</div>
+                  </div>
+                  <StatusPill status={r.enabled === false ? 'paused' : 'active'} />
                 </div>
-                <StatusPill status={r.enabled === false ? 'paused' : 'active'} />
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </section>
         </div>
       ) : module === 'notifications' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <button
             type="button"
-            className="m-btn m-btn-secondary m-btn-sm"
+            className="m-action-pill"
+            style={{ alignSelf: 'flex-start' }}
             onClick={async () => {
               await api('/notifications/read-all', 'POST', {});
               setRevision((n) => n + 1);
@@ -764,14 +796,14 @@ function ModuleSubView({
           >
             Mark all as read
           </button>
-          <div className="m-list">
+          <div className="m-flat-list">
             {(data?.data || data?.notifications || []).length === 0 ? (
               <div className="m-empty">
                 <p className="m-empty-title">No notifications</p>
               </div>
             ) : (
               (data?.data || data?.notifications || []).map((n: any) => (
-                <div key={n.id} className="m-list-row">
+                <div key={n.id} className="m-flat-row">
                   <div className="m-row-main">
                     <div className="m-row-title">{n.title || n.subject || 'Alert'}</div>
                     <div className="m-row-sub" style={{ whiteSpace: 'normal' }}>
@@ -785,14 +817,14 @@ function ModuleSubView({
           </div>
         </div>
       ) : module === 'services' ? (
-        <div className="m-list">
+        <div className="m-flat-list">
           {(data?.services || data?.data || []).map((svc: any) => {
             const active =
               svc.selection?.status === 'active' ||
               svc.status === 'active' ||
               svc.active === true;
             return (
-              <div key={svc.id || svc.service_id} className="m-list-row">
+              <div key={svc.id || svc.service_id} className="m-flat-row">
                 <div className="m-row-main">
                   <div className="m-row-title">{svc.name || svc.id}</div>
                   <div className="m-row-sub">{svc.category || svc.description || 'Modular service'}</div>
@@ -810,9 +842,9 @@ function ModuleSubView({
           })}
         </div>
       ) : module === 'team' ? (
-        <div className="m-list">
+        <div className="m-flat-list">
           {(data?.members || data?.data || []).map((m: any) => (
-            <div key={m.user_id || m.id} className="m-list-row">
+            <div key={m.user_id || m.id} className="m-flat-row">
               <div className="m-row-main">
                 <div className="m-row-title">{m.name || m.email || m.username || 'Member'}</div>
                 <div className="m-row-sub">{m.email || `@${m.username || 'staff'}`}</div>
@@ -846,7 +878,7 @@ function ModuleSubView({
             <div className="m-form-row">
               <label className="m-field">
                 <span className="m-field-label">Amount</span>
-                <input className="m-input mono" name="amount" type="number" step="0.01" required />
+                <input className="m-input tabular" name="amount" type="number" step="0.01" required />
               </label>
               <label className="m-field">
                 <span className="m-field-label">Currency</span>
@@ -958,34 +990,21 @@ function GenericModuleList({
       data?.apps ||
       [];
 
-  if (!data) {
+  if (!data || rows.length === 0) {
     return (
-      <div className="m-card m-empty">
-        <p className="m-empty-title">Module ready to set up</p>
-        <span>Activate this app in Services or configure it in Desktop to populate records.</span>
-      </div>
-    );
-  }
-
-  if (rows.length === 0) {
-    return (
-      <div className="m-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div style={{ fontWeight: 700, fontSize: 14.5 }}>
-          {data.profile?.legal_name || data.name || `Connected ${module.replaceAll('_', ' ')}`}
-        </div>
-        <div style={{ fontSize: 13, color: 'var(--fg-secondary)' }}>
-          {data.status
-            ? `Status: ${data.status}`
-            : 'No records yet in this environment. Records created on desktop or mobile sync here automatically.'}
-        </div>
+      <div className="m-empty">
+        <p className="m-empty-title">
+          {data?.profile?.legal_name || `No ${module.replaceAll('_', ' ')} records yet`}
+        </p>
+        <span>Records created on mobile or desktop sync here automatically.</span>
       </div>
     );
   }
 
   return (
-    <div className="m-list">
+    <div className="m-flat-list">
       {rows.slice(0, 50).map((row: any, idx: number) => (
-        <div key={row.id || idx} className="m-list-row">
+        <div key={row.id || idx} className="m-flat-row">
           <div className="m-row-main">
             <div className="m-row-title">
               {row.name ||
@@ -1007,7 +1026,7 @@ function GenericModuleList({
           </div>
           <div className="m-row-end">
             {typeof (row.total_minor ?? row.amount_minor ?? row.balance_minor) === 'number' && (
-              <span className="m-row-amount mono">
+              <span className="m-row-amount">
                 {formatMoney(
                   row.total_minor ?? row.amount_minor ?? row.balance_minor,
                   row.currency || currency,

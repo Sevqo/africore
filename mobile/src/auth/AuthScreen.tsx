@@ -184,18 +184,12 @@ export function AuthScreen({
               <button
                 key={opt.kind}
                 type="button"
-                className="m-card"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 13,
-                  textAlign: 'left',
-                  width: '100%',
-                }}
+                className="m-flat-row"
+                style={{ paddingInline: 0 }}
                 onClick={() => navigateMobile(`/sign-up/${opt.kind}`)}
               >
-                <div className="m-quick-icon tone-green" style={{ width: 42, height: 42, flexShrink: 0 }}>
-                  <Icon size={20} />
+                <div className="m-row-icon tone-green" style={{ width: 38, height: 38 }}>
+                  <Icon size={18} />
                 </div>
                 <div style={{ flex: 1 }}>
                   <div style={{ fontWeight: 700, fontSize: 15 }}>{opt.title}</div>
@@ -256,12 +250,12 @@ export function AuthScreen({
       </div>
 
       {mode === 'signup' && (
-        <div className="m-segment-bar">
+        <div className="m-pill-row">
           {(['business', 'personal', 'developer'] as const).map((k) => (
             <button
               key={k}
               type="button"
-              className={`m-segment-pill${selectedKind === k ? ' is-active' : ''}`}
+              className={`m-action-pill${selectedKind === k ? ' is-primary' : ''}`}
               onClick={() => setSelectedKind(k)}
             >
               {k[0].toUpperCase() + k.slice(1)}
@@ -281,7 +275,7 @@ export function AuthScreen({
         </div>
       )}
 
-      <form className="m-card" onSubmit={onSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <form onSubmit={onSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {mode === 'signup' && (
           <label className="m-field">
             <span className="m-field-label">Full name</span>

@@ -49,19 +49,19 @@ export function CommandPalette({
         />
       </div>
 
-      <div className="m-list">
+      <div className="m-flat-list">
         {filtered.map((item) => (
           <button
             key={item.id}
             type="button"
-            className="m-list-row"
+            className="m-flat-row"
             onClick={() => {
               onClose();
               setQuery('');
               item.action();
             }}
           >
-            <div className="m-quick-icon" style={{ flexShrink: 0 }}>
+            <div className="m-row-icon" style={{ flexShrink: 0 }}>
               <AppIcon name={item.icon} size={17} />
             </div>
             <div className="m-row-main">
