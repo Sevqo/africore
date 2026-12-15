@@ -2288,6 +2288,7 @@ test('quotation revision retains shared history and expired terms cannot be acce
   const old = await api(path('/sales/quotations'), 'POST', {
     ...document(1),
     issue_date: addDays(day(), -30),
+    due_date: addDays(day(), -1),
     valid_until: addDays(day(), -1),
   });
   assert.equal(old.status, 201);

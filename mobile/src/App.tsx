@@ -15,11 +15,11 @@ import { appCatalog } from '../../src/apps/catalog';
 import { isDemo, startDemo } from '../../website/src/demo/transport';
 import { api, createOrgApi } from './lib/api';
 import { managedSignOut } from './lib/auth';
-import { initialsOf } from './lib/format';
 import { navigateMobile, useMobileRoute } from './lib/router';
 import { useTheme } from './lib/theme';
 import { AuthScreen } from './auth/AuthScreen';
 import { WorkspaceHub } from './auth/WorkspaceHub';
+import { BrandLogo, BrandMark } from './components/BrandLogo';
 import { CommandPalette, type CommandItem } from './components/CommandPalette';
 import { HomeTab, type QuickActionTarget } from './tabs/HomeTab';
 import { OrdersTab, type OrdersSegment } from './tabs/OrdersTab';
@@ -371,10 +371,7 @@ function AuthenticatedMobileApp({
   if (loading) {
     return (
       <main className="m-auth-page" role="status">
-        <div className="m-brand-mark">
-          <span className="m-brand-badge">A</span>
-          <span>AfriCore Mobile</span>
-        </div>
+        <BrandLogo />
         <div className="m-skeleton" />
         <div className="m-skeleton" />
         <div className="m-skeleton" />
@@ -385,10 +382,7 @@ function AuthenticatedMobileApp({
   if (error) {
     return (
       <main className="m-auth-page">
-        <div className="m-brand-mark">
-          <span className="m-brand-badge">A</span>
-          <span>AfriCore Mobile</span>
-        </div>
+        <BrandLogo />
         <div className="m-alert is-error" role="alert">
           {error}
         </div>
@@ -432,7 +426,7 @@ function AuthenticatedMobileApp({
           onClick={() => navigateMobile('/app/workspaces')}
           aria-label="Switch workspace"
         >
-          <span className="m-ws-avatar">{initialsOf(wsName)}</span>
+          <BrandMark size={26} />
           <span className="m-ws-meta">
             <span className="m-ws-name">{wsName}</span>
             <span className="m-ws-sub">

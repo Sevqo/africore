@@ -14,6 +14,7 @@ import { managedClient, invalidateIdentity } from '../lib/auth';
 import { api } from '../lib/api';
 import { navigateMobile, switchToDesktop } from '../lib/router';
 import { exitDemo, startDemo } from '../../../website/src/demo/transport';
+import { BrandLogo } from '../components/BrandLogo';
 
 type AuthMode = 'signin' | 'signup' | 'chooser' | 'recover' | 'verify' | 'reset';
 
@@ -165,10 +166,7 @@ export function AuthScreen({
 
     return (
       <main className="m-auth-page">
-        <div className="m-brand-mark">
-          <span className="m-brand-badge">A</span>
-          <span>AfriCore Mobile</span>
-        </div>
+        <BrandLogo />
 
         <div>
           <h1 style={{ margin: '0 0 6px', fontSize: 26, letterSpacing: '-0.03em' }}>
@@ -242,10 +240,7 @@ export function AuthScreen({
   return (
     <main className="m-auth-page">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div className="m-brand-mark">
-          <span className="m-brand-badge">A</span>
-          <span>AfriCore</span>
-        </div>
+        <BrandLogo />
         <span className="m-pill">Mobile App</span>
       </div>
 

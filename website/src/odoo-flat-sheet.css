@@ -1715,14 +1715,15 @@
   border-radius: var(--apple-r-md) !important;
 }
 
-/* Floating Control Layers get Apple Liquid Glass translucency + 22–24px concentric radius */
+/* Floating Control Layers get Apple Liquid Glass translucency + 22–24px concentric radius
+   (Never override dark slide-out .sidebar / .account-nav drawers!) */
 :is(
     .ac-menubar-popover,
     .ac-filter-popover-panel,
     .crm-customer-options,
     .workspace-account-menu,
     .agent-float-window,
-    [role='dialog'],
+    [role='dialog']:not(.sidebar):not(.account-nav):not(.workspace-launcher),
     .modal-panel,
     .launcher-modal,
     .command-palette
@@ -1794,7 +1795,7 @@
       .agent-sandbox-pane,
       .agent-cu-stage,
       .agent-memory-card,
-      [role='dialog'],
+      [role='dialog']:not(.sidebar):not(.account-nav),
       .modal-panel,
       .launcher-modal,
       .command-palette
@@ -1843,4 +1844,412 @@
   button.quiet-button:hover {
   background: rgba(255, 255, 255, 0.26) !important;
   color: #ffffff !important;
+}
+
+/* ==========================================================================
+ * Fix: Immersive Desktop Sidebar Drawer & Scrim (never white-on-white!)
+ * ========================================================================== */
+:is(.business-shell, .focused-account) .nav-scrim {
+  background: rgba(15, 23, 42, 0.42) !important;
+  backdrop-filter: blur(2px) !important;
+  -webkit-backdrop-filter: blur(2px) !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+.business-shell .sidebar.is-open,
+.business-shell.is-app-immersive .sidebar.is-open {
+  background: #171c20 !important;
+  color: #f3f4f6 !important;
+  border: 0 !important;
+  border-right: 1px solid #273034 !important;
+  border-radius: 0 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.45) !important;
+}
+
+.business-shell .sidebar.is-open .workspace-label,
+.business-shell .sidebar.is-open .sidebar-bottom,
+.business-shell .sidebar.is-open .sidebar-bottom a,
+.business-shell .sidebar.is-open .sidebar-bottom button {
+  color: #cbd5e1;
+}
+
+.business-shell .sidebar.is-open .workspace-primary-nav button:not(.active):not([aria-current='page']),
+.business-shell .sidebar.is-open .app-context-links button:not(.active):not([aria-current='page']),
+.business-shell .sidebar.is-open .workspace-admin-group summary,
+.business-shell .sidebar.is-open .workspace-admin-links button:not(.active) {
+  color: #e2e8f0 !important;
+}
+
+.business-shell .sidebar.is-open .workspace-primary-nav button:hover,
+.business-shell .sidebar.is-open .app-context-links button:hover,
+.business-shell .sidebar.is-open .workspace-admin-group summary:hover,
+.business-shell .sidebar.is-open .workspace-admin-links button:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #ffffff !important;
+}
+
+/* ==========================================================================
+ * Redesigned Switch App Launcher Modal (Fast, Crisp, Color-Coded)
+ * ========================================================================== */
+.workspace-launcher {
+  width: min(680px, 94vw) !important;
+  max-height: min(82vh, 660px) !important;
+  padding: 0 !important;
+  border-radius: 20px !important;
+  background: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.1) !important;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.2), 0 4px 14px rgba(15, 23, 42, 0.08) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  color: #111827 !important;
+}
+
+.wlaunch-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 12px;
+}
+
+.wlaunch-eyebrow {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: #6b7280;
+}
+
+.wlaunch-title-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 2px;
+}
+
+.wlaunch-title-row h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: #111827;
+}
+
+.wlaunch-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #166534;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.wlaunch-close {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid #e5e7eb;
+  background: #f9fafb;
+  color: #4b5563;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.wlaunch-close:hover {
+  background: #f3f4f6;
+  color: #111827;
+}
+
+.wlaunch-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 20px 14px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.wlaunch-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: #f3f4f6;
+  border: 1.5px solid transparent;
+  color: #6b7280;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.wlaunch-search:focus-within {
+  background: #ffffff;
+  border-color: #166534;
+  box-shadow: 0 0 0 3px rgba(22, 101, 52, 0.12);
+}
+
+.wlaunch-search input {
+  flex: 1;
+  width: 100%;
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  font-size: 14.5px;
+  color: #111827;
+}
+
+.wlaunch-clear {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 0;
+  background: #e5e7eb;
+  color: #4b5563;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.wlaunch-cats {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.wlaunch-cats::-webkit-scrollbar {
+  display: none;
+}
+
+.wlaunch-cat {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  color: #4b5563;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+
+.wlaunch-cat:hover {
+  background: #f9fafb;
+  color: #111827;
+}
+
+.wlaunch-cat.is-active {
+  background: #15342e;
+  border-color: #15342e;
+  color: #ffffff;
+}
+
+.wlaunch-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px;
+}
+
+.workspace-launcher .workspace-launcher-grid {
+  display: grid !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  gap: 10px !important;
+}
+
+@media (max-width: 640px) {
+  .workspace-launcher .workspace-launcher-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+}
+
+.workspace-launcher .workspace-launcher-app {
+  position: relative;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 9px !important;
+  padding: 14px 8px 12px !important;
+  border-radius: 14px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: #111827 !important;
+  text-align: center !important;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.workspace-launcher .workspace-launcher-app:hover {
+  background: #f8fafc !important;
+  border-color: #e2e8f0 !important;
+  transform: translateY(-1px);
+}
+
+.workspace-launcher .workspace-launcher-app.is-current {
+  background: #ecfdf5 !important;
+  border-color: rgba(22, 101, 52, 0.25) !important;
+}
+
+.wlaunch-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: transform 140ms ease;
+}
+
+.workspace-launcher .workspace-launcher-app:hover .wlaunch-icon {
+  transform: scale(1.05);
+}
+
+.wlaunch-icon.tone-green {
+  background: #dcfce7;
+  color: #166534;
+}
+.wlaunch-icon.tone-emerald {
+  background: #d1fae5;
+  color: #065f46;
+}
+.wlaunch-icon.tone-teal {
+  background: #ccfbf1;
+  color: #115e59;
+}
+.wlaunch-icon.tone-amber {
+  background: #fef3c7;
+  color: #b45309;
+}
+.wlaunch-icon.tone-indigo {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+.wlaunch-icon.tone-violet {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+.wlaunch-icon.tone-sky {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+.wlaunch-icon.tone-rose {
+  background: #ffe4e6;
+  color: #be123c;
+}
+.wlaunch-icon.tone-slate {
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.wlaunch-app-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #111827;
+  max-width: 100%;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.wlaunch-active-dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #16a34a;
+}
+
+.wlaunch-skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.wlaunch-skeleton {
+  height: 92px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, #f3f4f6 25%, #e5e7eb 50%, #f3f4f6 75%);
+  background-size: 200% 100%;
+  animation: wlaunchShimmer 1.2s ease infinite;
+}
+
+@keyframes wlaunchShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.wlaunch-empty {
+  padding: 32px 16px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #6b7280;
+  font-size: 13.5px;
+}
+
+.wlaunch-empty strong {
+  color: #111827;
+  font-size: 15px;
+}
+
+.wlaunch-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  background: #f9fafb;
+  border-top: 1px solid #f1f5f9;
+}
+
+.wlaunch-hint {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.wlaunch-browse {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #111827;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.wlaunch-browse:hover {
+  background: #ecfdf5;
+  border-color: #86efac;
+  color: #166534;
 }

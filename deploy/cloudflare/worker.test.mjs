@@ -457,7 +457,7 @@ test('public managed-provider discovery remains available during backend sleep a
   assert.equal(calls, 1);
 });
 
-test('mobile app SPA routes resolve to /mobile/index.html with full security headers', async () => {
+test('mobile app SPA routes resolve to /mobile/ without redirect loops and keep full security headers', async () => {
   const seen = [];
   const mobileEnv = {
     ...env,
@@ -466,6 +466,9 @@ test('mobile app SPA routes resolve to /mobile/index.html with full security hea
         const u = new URL(req.url);
         seen.push(u.pathname);
         if (u.pathname === '/mobile/index.html') {
+          return new Response(null, { status: 307, headers: { Location: '/mobile/' } });
+        }
+        if (u.pathname === '/mobile/') {
           return new Response('<!doctype html><html><body>AfriCore Mobile</body></html>', {
             headers: { 'Content-Type': 'text/html' },
           });
@@ -482,7 +485,7 @@ test('mobile app SPA routes resolve to /mobile/index.html with full security hea
     },
   };
 
-  for (const path of ['/mobile', '/mobile/app', '/mobile/app/business/org_1', '/mobile/login']) {
+  for (const path of ['/mobile', '/mobile/', '/mobile/app', '/mobile/app/business/org_1', '/mobile/login']) {
     const res = await handle(new Request('https://africore.example' + path), mobileEnv);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('X-Frame-Options'), 'DENY');
@@ -490,10 +493,11 @@ test('mobile app SPA routes resolve to /mobile/index.html with full security hea
     assert.match(await res.text(), /AfriCore Mobile/);
   }
   assert.deepEqual(seen, [
-    '/mobile/index.html',
-    '/mobile/index.html',
-    '/mobile/index.html',
-    '/mobile/index.html',
+    '/mobile/',
+    '/mobile/',
+    '/mobile/',
+    '/mobile/',
+    '/mobile/',
   ]);
 
   const manifest = await handle(

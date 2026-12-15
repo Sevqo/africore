@@ -239,11 +239,29 @@ export async function handle(request, env, upstreamFetch = fetch) {
       return unavailable();
     }
   }
+  // Cloudflare Static Assets canonicalizes `/mobile/index.html` with a 307 redirect
+  // to `/mobile/`, which would trigger a redirect loop if rewritten to `.html`.
+  // Always resolve mobile SPA routes against `/mobile/` and follow any internal
+  // asset canonicalization redirect within `env.ASSETS` instead of leaking it.
   const assetRequest =
     mobileRoute && !asset
-      ? new Request(new URL('/mobile/index.html', url.origin), request)
+      ? new Request(new URL('/mobile/', url.origin), {
+          method: request.method,
+          headers: request.headers,
+        })
       : request;
-  const response = await env.ASSETS.fetch(assetRequest);
+  let response = await env.ASSETS.fetch(assetRequest);
+  if (mobileRoute && !asset && response.status >= 300 && response.status < 400) {
+    const location = response.headers.get('Location');
+    if (location) {
+      response = await env.ASSETS.fetch(
+        new Request(new URL(location, url.origin), {
+          method: request.method,
+          headers: request.headers,
+        }),
+      );
+    }
+  }
   if (asset && (response.headers.get('Content-Type') || '').includes('text/html'))
     return secured(new Response('Asset not found', { status: 404 }));
   return secured(response, {

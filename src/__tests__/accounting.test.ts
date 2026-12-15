@@ -541,6 +541,7 @@ test('canonical issued invoices, partial confirmed allocations and credits post 
     status: 'succeeded',
     amount_minor: 40000,
     currency: 'KES',
+    occurred_at: '2026-11-04T10:00:00.000Z',
   });
   const allocation = await dbGet('SELECT id FROM ac_allocations WHERE org_id=? AND document_id=?', [
     org,

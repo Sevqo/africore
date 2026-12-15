@@ -5,6 +5,7 @@ import { managedSignOut } from '../lib/auth';
 import { navigateMobile } from '../lib/router';
 import { SUPPORTED_CURRENCIES } from '../lib/format';
 import { BottomSheet } from '../components/BottomSheet';
+import { BrandLogo } from '../components/BrandLogo';
 
 export function WorkspaceHub({
   account,
@@ -77,10 +78,7 @@ export function WorkspaceHub({
   return (
     <main className="m-auth-page" style={{ justifyContent: 'flex-start' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div className="m-brand-mark">
-          <span className="m-brand-badge">A</span>
-          <span>Workspaces</span>
-        </div>
+        <BrandLogo label="Workspaces" />
         <button type="button" className="m-btn m-btn-secondary m-btn-sm" onClick={signOut}>
           <LogOut size={14} /> Sign out
         </button>
