@@ -42,7 +42,11 @@ FROM base AS website-build
 WORKDIR /app/website
 COPY website/package.json website/package-lock.json ./
 RUN npm ci
+COPY mobile/package.json mobile/package-lock.json /app/mobile/
+RUN npm --prefix /app/mobile ci
 COPY website ./
+COPY mobile /app/mobile
+COPY scripts/sync-mobile-dist.cjs /app/scripts/sync-mobile-dist.cjs
 COPY dashboard/shared /app/dashboard/shared
 # Keep source contracts available to the website's source-level content tests.
 COPY src /app/src

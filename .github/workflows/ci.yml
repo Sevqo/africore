@@ -97,8 +97,11 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: website/package-lock.json
+          cache-dependency-path: |
+            website/package-lock.json
+            mobile/package-lock.json
       - run: npm ci
+      - run: npm --prefix ../mobile ci
       - run: npm run build
 
   trust-chain:

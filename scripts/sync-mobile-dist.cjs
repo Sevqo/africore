@@ -15,20 +15,35 @@ if (!fs.existsSync(path.join(mobileDir, 'package.json'))) {
 const tscBin = path.join(mobileDir, 'node_modules', 'typescript', 'bin', 'tsc');
 const viteBin = path.join(mobileDir, 'node_modules', 'vite', 'bin', 'vite.js');
 
-if (fs.existsSync(tscBin) && fs.existsSync(viteBin)) {
-  execFileSync(process.execPath, [tscBin, '-b'], {
-    cwd: mobileDir,
-    stdio: 'inherit',
-  });
-  execFileSync(process.execPath, [viteBin, 'build', '--configLoader', 'runner'], {
-    cwd: mobileDir,
-    stdio: 'inherit',
-  });
+if (!fs.existsSync(tscBin) || !fs.existsSync(viteBin)) {
+  console.log('Installing mobile app dependencies (npm ci)...');
+  const installArgs = fs.existsSync(path.join(mobileDir, 'package-lock.json'))
+    ? ['ci', '--no-audit', '--no-fund']
+    : ['install', '--no-audit', '--no-fund'];
+  if (process.platform === 'win32') {
+    execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npm ' + installArgs.join(' ')], {
+      cwd: mobileDir,
+      stdio: 'inherit',
+    });
+  } else {
+    execFileSync('npm', installArgs, {
+      cwd: mobileDir,
+      stdio: 'inherit',
+    });
+  }
 }
 
-if (!fs.existsSync(mobileDist)) {
-  console.warn('mobile/dist was not found; skipping copy into website/dist/mobile.');
-  process.exit(0);
+execFileSync(process.execPath, [tscBin, '-b'], {
+  cwd: mobileDir,
+  stdio: 'inherit',
+});
+execFileSync(process.execPath, [viteBin, 'build', '--configLoader', 'runner'], {
+  cwd: mobileDir,
+  stdio: 'inherit',
+});
+
+if (!fs.existsSync(path.join(mobileDist, 'index.html'))) {
+  throw new Error('Mobile build succeeded without producing mobile/dist/index.html.');
 }
 
 fs.rmSync(websiteMobileDist, { recursive: true, force: true });

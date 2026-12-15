@@ -29,9 +29,12 @@ test-*.db-wal
 # Not needed by the API image
 website/node_modules/
 website/dist/
+mobile/node_modules/
+mobile/dist/
 reviews/
 scripts/*
 !scripts/clean-build.cjs
+!scripts/sync-mobile-dist.cjs
 deploy/
 openapi.json
 README.md

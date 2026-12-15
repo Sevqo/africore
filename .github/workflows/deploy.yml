@@ -37,8 +37,9 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             website/package-lock.json
+            mobile/package-lock.json
             deploy/cloudflare/package-lock.json
-      - run: npm ci && npm --prefix website ci && npm --prefix deploy/cloudflare ci
+      - run: npm ci && npm --prefix website ci && npm --prefix mobile ci && npm --prefix deploy/cloudflare ci
       - run: npm run typecheck && npm run lint && npm run test:dev && npm run test:render-deploy
       - run: npm test && npm run validate:openapi && npm run validate:platform
       - run: npm --prefix website run build && npm --prefix deploy/cloudflare test && npm --prefix deploy/cloudflare run check
