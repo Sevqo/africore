@@ -1386,7 +1386,7 @@
     .sv-root
   )
   :is(
-    button:not(.cal-slot-hit):not(.cal-event-block):not(.sv-metric-hit):not(.dc-channel-btn),
+    button:not(.cal-slot-hit):not(.cal-event-block):not(.sv-metric-hit):not(.dc-channel-btn):not(.nav-scrim),
     .button,
     .secondary-button,
     .quiet-button,
@@ -1849,7 +1849,13 @@
 /* ==========================================================================
  * Fix: Immersive Desktop Sidebar Drawer & Scrim (never white-on-white!)
  * ========================================================================== */
-:is(.business-shell, .focused-account) .nav-scrim {
+:is(
+    .business-shell,
+    .business-shell[data-platform-density],
+    .focused-account,
+    .focused-account[data-platform-density]
+  )
+  .nav-scrim {
   background: rgba(15, 23, 42, 0.42) !important;
   backdrop-filter: blur(2px) !important;
   -webkit-backdrop-filter: blur(2px) !important;

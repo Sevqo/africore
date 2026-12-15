@@ -159,7 +159,14 @@ export function AppsTab({
         if (!alive) return;
         const list = res?.apps || res?.data || [];
         const active = new Set<string>(
-          list.filter((a: any) => a.installed || a.status === 'installed').map((a: any) => a.id),
+          list
+            .filter(
+              (a: any) =>
+                a.installation?.status === 'installed' ||
+                a.installed === true ||
+                a.status === 'installed',
+            )
+            .map((a: any) => a.id),
         );
         setInstalledIds(active);
       })
@@ -780,7 +787,10 @@ function ModuleSubView({
       ) : module === 'services' ? (
         <div className="m-list">
           {(data?.services || data?.data || []).map((svc: any) => {
-            const active = svc.status === 'active' || svc.active === true;
+            const active =
+              svc.selection?.status === 'active' ||
+              svc.status === 'active' ||
+              svc.active === true;
             return (
               <div key={svc.id || svc.service_id} className="m-list-row">
                 <div className="m-row-main">

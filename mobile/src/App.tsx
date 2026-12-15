@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { appCatalog } from '../../src/apps/catalog';
 import { isDemo, startDemo } from '../../website/src/demo/transport';
-import { api, createOrgApi } from './lib/api';
+import { api, createOrgApi, retryAccountBootstrap } from './lib/api';
 import { managedSignOut } from './lib/auth';
 import { navigateMobile, useMobileRoute } from './lib/router';
 import { useTheme } from './lib/theme';
@@ -51,22 +51,27 @@ export function App() {
     );
   }
 
-  if (path === '/' || path === '/login' || path === '/signin') {
-    if (path === '/' && isDemo()) {
-      navigateMobile('/app', true);
-      return null;
-    }
-    return <AuthScreen mode="signin" />;
+  if (path === '/login' || path === '/signin') {
+    window.location.replace('/login' + route.search);
+    return (
+      <main className="m-auth-page" role="status">
+        <BrandLogo />
+        <p style={{ color: 'var(--fg-secondary)' }}>Opening sign-in…</p>
+      </main>
+    );
   }
   if (path === '/get-started' || path === '/signup') {
-    return <AuthScreen mode="chooser" />;
+    window.location.replace('/get-started' + route.search);
+    return (
+      <main className="m-auth-page" role="status">
+        <BrandLogo />
+        <p style={{ color: 'var(--fg-secondary)' }}>Opening account setup…</p>
+      </main>
+    );
   }
   if (path.startsWith('/sign-up/')) {
-    const kind = path.split('/')[2];
-    if (kind === 'business' || kind === 'personal' || kind === 'developer') {
-      return <AuthScreen mode="signup" kind={kind} />;
-    }
-    return <AuthScreen mode="chooser" />;
+    window.location.replace(path + route.search);
+    return null;
   }
   if (path === '/forgot-password' || path === '/recover') {
     return <AuthScreen mode="recover" />;
@@ -78,7 +83,7 @@ export function App() {
     return <AuthScreen mode="reset" />;
   }
 
-  return <AuthenticatedMobileApp routePath={path} theme={theme} />;
+  return <AuthenticatedMobileApp routePath={path === '/' ? '/app' : path} theme={theme} />;
 }
 
 function AuthenticatedMobileApp({
@@ -136,7 +141,8 @@ function AuthenticatedMobileApp({
       };
     }
 
-    api('/api/auth/account')
+    const controller = new AbortController();
+    retryAccountBootstrap(() => api('/api/auth/account'), controller.signal)
       .then((acc) => {
         if (!alive) return;
         setAccount(acc);
@@ -147,7 +153,7 @@ function AuthenticatedMobileApp({
       .catch((err) => {
         if (!alive) return;
         if (err?.status === 401) {
-          navigateMobile('/login', true);
+          window.location.replace('/login');
           return;
         }
         setError((err as Error).message || 'Could not load your account.');
@@ -156,12 +162,13 @@ function AuthenticatedMobileApp({
 
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [demo, reloadTick]);
 
   useEffect(() => {
     const onAccessChanged = () => {
-      if (!isDemo()) navigateMobile('/login', true);
+      if (!isDemo()) window.location.replace('/login');
     };
     window.addEventListener('africore:access-changed', onAccessChanged);
     return () => window.removeEventListener('africore:access-changed', onAccessChanged);
@@ -326,7 +333,7 @@ function AuthenticatedMobileApp({
 
   async function handleSignOut() {
     await managedSignOut();
-    navigateMobile('/login', true);
+    window.location.replace('/login');
   }
 
   function handleQuickAction(target: QuickActionTarget) {
@@ -396,7 +403,7 @@ function AuthenticatedMobileApp({
         <button
           type="button"
           className="m-btn m-btn-secondary m-btn-block"
-          onClick={() => navigateMobile('/login', true)}
+          onClick={() => window.location.replace('/login')}
         >
           Go to Sign in
         </button>

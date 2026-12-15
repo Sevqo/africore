@@ -1,24 +1,15 @@
 const VIEW_MODE_KEY = 'africore:view-mode';
 
-const PLATFORM_MOBILE_EXACT = new Set([
-  '/app',
-  '/login',
-  '/signin',
-  '/signup',
-  '/get-started',
-  '/forgot-password',
-  '/recover',
-  '/verify',
-  '/reset',
-  '/auth/callback',
-  '/demo',
-]);
+const PLATFORM_MOBILE_EXACT = new Set(['/app', '/demo']);
 
 export function isPlatformMobileRoute(pathname: string): boolean {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   if (normalized === '/mobile' || normalized.startsWith('/mobile/')) return false;
   if (PLATFORM_MOBILE_EXACT.has(normalized)) return true;
-  if (normalized.startsWith('/app/') || normalized.startsWith('/sign-up/')) return true;
+  // Keep /login, /signup, /get-started, /sign-up/*, /forgot-password, /auth/callback
+  // on the canonical sign-in & onboarding pages; once signed in, /app and /app/*
+  // automatically open in the dedicated mobile app.
+  if (normalized.startsWith('/app/')) return true;
   return false;
 }
 

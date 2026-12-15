@@ -11,14 +11,26 @@ let identityFlight: Promise<Record<string, string>> | undefined;
 let cachedIdentity: { headers: Record<string, string>; until: number; epoch: number } | undefined;
 let identityEpoch = 0;
 
+function currentJWT(token: string | undefined): boolean {
+  if (!token) return false;
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts.some((part) => !part)) return false;
+  try {
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof payload.exp === 'number' && payload.exp * 1000 > Date.now() + 10_000;
+  } catch {
+    return false;
+  }
+}
+
 export async function loadAuthConfiguration(): Promise<AuthConfig> {
   if (!configPromise) {
     configPromise = (async () => {
-      for (let attempt = 0; attempt < 2; attempt++) {
+      for (let attempt = 0; attempt < 3; attempt++) {
         try {
           const res = await fetch('/api/auth/config', {
             credentials: 'same-origin',
-            signal: AbortSignal.timeout(12000),
+            signal: AbortSignal.timeout(15_000),
           });
           if (res.ok) {
             const json = await res.json();
@@ -29,14 +41,14 @@ export async function loadAuthConfiguration(): Promise<AuthConfig> {
               return { provider: 'legacy' };
             }
           }
-          if (res.status >= 500 && attempt === 0) {
-            await new Promise((r) => setTimeout(r, 700));
+          if (res.status >= 500 && attempt < 2) {
+            await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
             continue;
           }
           return { provider: 'legacy' };
         } catch {
-          if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 700));
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
             continue;
           }
           return { provider: 'legacy' };
@@ -78,17 +90,26 @@ export async function managedClient(): Promise<any | null> {
   return clientPromise;
 }
 
-async function resolveNeonToken(client: any): Promise<Record<string, string>> {
-  const session = await client.getSession();
-  const token = session?.data?.session?.token;
-  if (!token) return {};
-  if (typeof client.token === 'function') {
-    const jwtRes = await client.token();
-    if (jwtRes?.data?.token) {
-      return { Authorization: 'Bearer ' + jwtRes.data.token };
+// Mirrors website/src/accounts/session-identity.ts:
+// The Neon Auth SDK injects set-auth-jwt into session.token. Never call the cached /token endpoint
+// or send an opaque cookie token.
+async function resolveNeonIdentity(client: any): Promise<Record<string, string>> {
+  let result = await client.getSession({ fetchOptions: { credentials: 'include' } });
+  if (result?.error) {
+    throw new Error('Unable to restore your sign-in session. Please retry.');
+  }
+  if (!result?.data?.user) {
+    return {};
+  }
+  if (!currentJWT(result.data.session?.token)) {
+    result = await client.getSession({
+      fetchOptions: { credentials: 'include', headers: { 'X-Force-Fetch': 'true' } },
+    });
+    if (result?.error || !result?.data?.user || !currentJWT(result.data.session?.token)) {
+      throw new Error('Your sign-in session could not be restored. Please sign in again.');
     }
   }
-  return {};
+  return { Authorization: 'Bearer ' + result.data.session.token };
 }
 
 export async function identityHeaders(): Promise<Record<string, string>> {
@@ -104,7 +125,7 @@ export async function identityHeaders(): Promise<Record<string, string>> {
       cachedIdentity = { headers: {}, until: Date.now() + 20_000, epoch };
       return {};
     }
-    const headers = await resolveNeonToken(client);
+    const headers = await resolveNeonIdentity(client);
     if (epoch !== identityEpoch) throw new Error('Your session changed. Please sign in again.');
     cachedIdentity = { headers, until: Date.now() + 20_000, epoch };
     return headers;

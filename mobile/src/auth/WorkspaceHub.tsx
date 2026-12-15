@@ -72,7 +72,7 @@ export function WorkspaceHub({
 
   async function signOut() {
     await managedSignOut();
-    navigateMobile('/login', true);
+    window.location.replace('/login');
   }
 
   return (

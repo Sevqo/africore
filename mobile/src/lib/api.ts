@@ -4,10 +4,20 @@ import { identityHeaders } from './auth';
 export class MobileApiError extends Error {
   status: number;
   code: string;
-  constructor(status: number, code: string, message: string) {
+  retryable: boolean;
+  retryAfterMs?: number;
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    retryable = false,
+    retryAfterMs?: number,
+  ) {
     super(message);
     this.status = status;
     this.code = code;
+    this.retryable = retryable;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -27,6 +37,27 @@ function isTransientError(error: unknown): boolean {
     error.name === 'TypeError' ||
     /failed to fetch|networkerror|load failed|network request failed/i.test(error.message)
   );
+}
+
+export async function retryAccountBootstrap<T>(
+  read: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    signal?.throwIfAborted();
+    try {
+      return await read();
+    } catch (err) {
+      signal?.throwIfAborted();
+      const e = err as Partial<MobileApiError>;
+      if (attempt === 3 || e?.retryable !== true || (e.retryAfterMs || 0) > 20_000) {
+        throw err;
+      }
+      const delay = Math.max([1000, 3000, 6000][attempt], e.retryAfterMs || 0);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  throw new Error('Could not reach AfriCore. Please retry.');
 }
 
 export async function api(
@@ -78,6 +109,7 @@ export async function api(
           0,
           'network_error',
           'Could not reach AfriCore. Check your connection and retry.',
+          true,
         );
       }
     } else if (isTransientError(err)) {
@@ -85,6 +117,7 @@ export async function api(
         0,
         'network_error',
         'Could not reach AfriCore. Check your connection and retry.',
+        true,
       );
     } else {
       throw err;
@@ -104,12 +137,23 @@ export async function api(
     if (response.status === 401 && !anonymous && !extraHeaders.Authorization) {
       window.dispatchEvent(new CustomEvent('africore:access-changed'));
     }
+    const retryAfterSec = Number(response.headers.get('Retry-After') || 0);
+    const retryable =
+      response.status === 503 ||
+      data?.error === 'backend_starting' ||
+      data?.error === 'backend_unavailable';
     const msg =
       data?.message ||
       (Array.isArray(data?.issues) && data.issues[0]?.message) ||
       data?.error ||
       `Request failed (${response.status})`;
-    throw new MobileApiError(response.status, data?.error || 'request_failed', msg);
+    throw new MobileApiError(
+      response.status,
+      data?.error || 'request_failed',
+      msg,
+      retryable,
+      Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec * 1000 : undefined,
+    );
   }
 
   return data;

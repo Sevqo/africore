@@ -6,20 +6,14 @@ import {
   mobileRedirectTarget,
 } from '../src/lib/mobile-redirect.ts';
 
-test('recognizes platform and auth routes eligible for mobile app routing', () => {
+test('recognizes authenticated workspace routes eligible for mobile app routing while keeping canonical auth pages', () => {
   for (const path of [
     '/app',
     '/app/business/org_123',
     '/app/personal',
     '/app/developer',
     '/app/workspaces',
-    '/login',
-    '/signup',
-    '/get-started',
-    '/sign-up/business',
-    '/forgot-password',
     '/demo',
-    '/auth/callback',
   ]) {
     assert.equal(isPlatformMobileRoute(path), true, `Expected ${path} to be mobile-routed`);
   }
@@ -29,6 +23,12 @@ test('recognizes platform and auth routes eligible for mobile app routing', () =
     '/pricing',
     '/apps',
     '/docs',
+    '/login',
+    '/signup',
+    '/get-started',
+    '/sign-up/business',
+    '/forgot-password',
+    '/auth/callback',
     '/mobile',
     '/mobile/app',
     '/s/sandbox/my-shop',
@@ -48,8 +48,9 @@ test('redirects mobile phones to /mobile while preserving path, query, and hash'
     mobileRedirectTarget('/app/business/org_1', '?app=pos', '#Orders', iphone),
     '/mobile/app/business/org_1?app=pos#Orders',
   );
-  assert.equal(mobileRedirectTarget('/login', '', '', iphone), '/mobile/login');
+  assert.equal(mobileRedirectTarget('/app', '', '', iphone), '/mobile/app');
   assert.equal(mobileRedirectTarget('/demo', '', '', iphone), '/mobile/demo');
+  assert.equal(mobileRedirectTarget('/login', '', '', iphone), null);
 });
 
 test('respects explicit desktop override and keeps desktop browsers on desktop app', () => {
