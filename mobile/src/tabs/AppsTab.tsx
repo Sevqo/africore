@@ -26,10 +26,25 @@ import {
   todayISO,
 } from '../lib/format';
 import type { ThemeMode } from '../lib/theme';
+import type { FontSizeMode } from '../lib/font-size';
 import { switchToDesktop } from '../lib/router';
 import { AppIcon } from '../components/AppIcon';
 import { BottomSheet } from '../components/BottomSheet';
 import { StatusPill } from '../components/StatusPill';
+import {
+  AccountingMobileView,
+  CalendarMobileView,
+  DocumentsMobileView,
+  PeopleMobileView,
+  WorkMobileView,
+} from '../modules/CoreAppWorkspaces';
+import {
+  CommerceMobileView,
+  PassportMobileView,
+  ProcurementMobileView,
+  SmartExtendedAppView,
+  WebsiteMobileView,
+} from '../modules/ExtendedAppWorkspaces';
 
 export type ModuleView =
   | null
@@ -60,38 +75,56 @@ export type ModuleView =
   | 'website'
   | 'analytics';
 
-const EXTENDED_ENDPOINT_MAP: Record<string, { title: string; getPath: string }> = {
-  marketing: { title: 'Marketing Campaigns', getPath: '/marketing/campaigns' },
-  support: { title: 'Support & Helpdesk', getPath: '/support/tickets' },
-  subscriptions: { title: 'Subscriptions', getPath: '/subscriptions/contracts' },
-  manufacturing: { title: 'Manufacturing Orders', getPath: '/mrp/orders' },
-  field_operations: { title: 'Field Operations', getPath: '/field-ops/dispatches' },
-  logistics: { title: 'Logistics & Shipments', getPath: '/logistics/shipments' },
-  property_hospitality: { title: 'Property & Hospitality', getPath: '/property/units' },
-  knowledge_learning: { title: 'Knowledge & Learning', getPath: '/learning/articles' },
-  studio: { title: 'AfriCore Studio', getPath: '/studio/apps' },
-  integrations_hub: { title: 'Integrations Hub', getPath: '/integrations-hub/events' },
-  website: { title: 'Website Pages', getPath: '/website/pages' },
-  analytics: { title: 'Business Analytics', getPath: '/business/analytics' },
-};
+const DEDICATED_MODULES = new Set<string>([
+  'calendar',
+  'accounting',
+  'work',
+  'people',
+  'documents',
+  'commerce',
+  'procurement',
+  'website',
+  'business_id',
+  'marketing',
+  'support',
+  'subscriptions',
+  'manufacturing',
+  'field_operations',
+  'logistics',
+  'property_hospitality',
+  'knowledge_learning',
+  'studio',
+  'integrations_hub',
+  'analytics',
+]);
 
-const APP_TONE: Record<string, string> = {
-  pos: 'amber',
-  commerce: 'green',
-  sales: 'green',
-  finance: 'green',
-  accounting: 'green',
-  crm: 'purple',
-  inventory: 'blue',
-  procurement: 'amber',
-  work: 'blue',
-  people: 'purple',
-  calendar: 'blue',
-  documents: 'blue',
-  business_id: 'green',
-  automations: 'purple',
-  analytics: 'purple',
-  website: 'blue',
+const MODULE_TITLES: Record<string, string> = {
+  expenses: 'Expenses & Cash Flow',
+  accounting: 'Accounting',
+  work: 'Work & Projects',
+  people: 'People & HR',
+  calendar: 'Calendar',
+  documents: 'Documents',
+  commerce: 'Online Commerce',
+  procurement: 'Procurement',
+  business_id: 'Business Passport',
+  automations: 'Approvals & Automations',
+  notifications: 'Notifications',
+  services: 'Services & Usage',
+  team: 'Team & Roles',
+  settings: 'Settings',
+  marketing: 'Marketing',
+  support: 'Support & Helpdesk',
+  subscriptions: 'Subscriptions',
+  manufacturing: 'Manufacturing',
+  field_operations: 'Field Operations',
+  logistics: 'Logistics',
+  property_hospitality: 'Property & Hospitality',
+  knowledge_learning: 'Knowledge & Learning',
+  studio: 'AfriCore Studio',
+  integrations_hub: 'Integrations Hub',
+  website: 'Website',
+  analytics: 'Analytics',
 };
 
 export function AppsTab({
@@ -102,6 +135,8 @@ export function AppsTab({
   onEnvironmentChange,
   themeMode,
   onThemeChange,
+  fontSize,
+  onFontSizeChange,
   workspaceApps,
   appsError,
   onRefreshApps,
@@ -120,6 +155,8 @@ export function AppsTab({
   onEnvironmentChange: (env: 'sandbox' | 'production') => void;
   themeMode: ThemeMode;
   onThemeChange: (m: ThemeMode) => void;
+  fontSize: FontSizeMode;
+  onFontSizeChange: (s: FontSizeMode) => void;
   workspaceApps: any[] | null;
   appsError: string;
   onRefreshApps: () => void;
@@ -210,6 +247,8 @@ export function AppsTab({
         onEnvironmentChange={onEnvironmentChange}
         themeMode={themeMode}
         onThemeChange={onThemeChange}
+        fontSize={fontSize}
+        onFontSizeChange={onFontSizeChange}
         onBack={() => onSelectModule(null)}
         onSignOut={onSignOut}
         onOpenWorkspaces={onOpenWorkspaces}
@@ -280,8 +319,8 @@ export function AppsTab({
                 className="m-flat-row"
                 onClick={() => openApp(app.id)}
               >
-                <span className={`m-row-icon tone-${APP_TONE[app.id] || 'green'}`}>
-                  <AppIcon name={app.id} size={17} />
+                <span className="m-row-icon">
+                  <AppIcon name={app.id} size={15} />
                 </span>
                 <span className="m-row-main">
                   <span className="m-row-title">{String(app.name).replace(/^AfriCore\s+/, '')}</span>
@@ -303,22 +342,22 @@ export function AppsTab({
           <div className="m-flat-list">
             {(
               [
-                ['expenses', 'Expenses & Cash Flow', 'Log costs and inspect outflows', Wallet, 'amber'],
-                ['notifications', 'Notifications', 'Workspace alerts & activity', Bell, 'blue'],
-                ['automations', 'Approvals & Automations', 'Pending reviews and workflow runs', Shield, 'purple'],
-                ['team', 'Team & Roles', 'Members, usernames, and RBAC invites', Users, 'green'],
-                ['services', 'Services & Usage', 'Manage modular services & limits', Plus, 'blue'],
-                ['settings', 'Settings & Appearance', 'Theme, account & desktop view', Moon, ''],
+                ['expenses', 'Expenses & Cash Flow', 'Log costs and inspect outflows', Wallet],
+                ['notifications', 'Notifications', 'Workspace alerts & activity', Bell],
+                ['automations', 'Approvals & Automations', 'Pending reviews and workflow runs', Shield],
+                ['team', 'Team & Roles', 'Members, usernames, and RBAC invites', Users],
+                ['services', 'Services & Usage', 'Manage modular services & limits', Plus],
+                ['settings', 'Settings & Appearance', 'Theme, text size & desktop view', Moon],
               ] as const
-            ).map(([id, label, sub, IconComp, tone]) => (
+            ).map(([id, label, sub, IconComp]) => (
               <button
                 key={id}
                 type="button"
                 className="m-flat-row"
                 onClick={() => onSelectModule(id)}
               >
-                <span className={`m-row-icon${tone ? ` tone-${tone}` : ''}`}>
-                  <IconComp size={16} />
+                <span className="m-row-icon">
+                  <IconComp size={15} />
                 </span>
                 <span className="m-row-main">
                   <span className="m-row-title">{label}</span>
@@ -378,6 +417,8 @@ function ModuleSubView({
   onEnvironmentChange,
   themeMode,
   onThemeChange,
+  fontSize,
+  onFontSizeChange,
   onBack,
   onSignOut,
   onOpenWorkspaces,
@@ -392,14 +433,17 @@ function ModuleSubView({
   onEnvironmentChange: (env: 'sandbox' | 'production') => void;
   themeMode: ThemeMode;
   onThemeChange: (m: ThemeMode) => void;
+  fontSize: FontSizeMode;
+  onFontSizeChange: (s: FontSizeMode) => void;
   onBack: () => void;
   onSignOut: () => void;
   onOpenWorkspaces: () => void;
   workspaceName: string;
   userEmail: string;
 }) {
+  const isDedicated = DEDICATED_MODULES.has(module);
   const [data, setData] = useState<any>(null);
-  const [loading, setLoading] = useState(module !== 'settings');
+  const [loading, setLoading] = useState(module !== 'settings' && !isDedicated);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -407,7 +451,7 @@ function ModuleSubView({
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
-    if (module === 'settings') return;
+    if (module === 'settings' || isDedicated) return;
     let alive = true;
     setLoading(true);
     setError('');
@@ -415,41 +459,6 @@ function ModuleSubView({
     const fetchModule = async () => {
       try {
         if (module === 'expenses') return await api('/expenses');
-        if (module === 'accounting') {
-          const [accounts, entries] = await Promise.allSettled([
-            api('/accounting/accounts'),
-            api('/accounting/entries'),
-          ]);
-          return {
-            accounts: accounts.status === 'fulfilled' ? accounts.value?.data || accounts.value?.accounts || [] : [],
-            entries: entries.status === 'fulfilled' ? entries.value?.data || entries.value?.entries || [] : [],
-          };
-        }
-        if (module === 'work') {
-          const [projects, tasks] = await Promise.allSettled([
-            api('/work/projects'),
-            api('/work/tasks'),
-          ]);
-          return {
-            projects: projects.status === 'fulfilled' ? projects.value?.data || projects.value?.projects || [] : [],
-            tasks: tasks.status === 'fulfilled' ? tasks.value?.data || tasks.value?.tasks || [] : [],
-          };
-        }
-        if (module === 'people') {
-          const [emps, leave] = await Promise.allSettled([
-            api('/people/employees'),
-            api('/people/leave'),
-          ]);
-          return {
-            employees: emps.status === 'fulfilled' ? emps.value?.data || [] : [],
-            leave: leave.status === 'fulfilled' ? leave.value?.data || [] : [],
-          };
-        }
-        if (module === 'calendar') return await api('/calendar/events');
-        if (module === 'documents') return await api('/documents');
-        if (module === 'commerce') return await api('/commerce/stores');
-        if (module === 'procurement') return await api('/procurement');
-        if (module === 'business_id') return await api('/passport');
         if (module === 'automations') {
           const [approvals, rules] = await Promise.allSettled([
             api('/approvals'),
@@ -463,9 +472,6 @@ function ModuleSubView({
         if (module === 'notifications') return await api('/notifications');
         if (module === 'services') return await api('/services');
         if (module === 'team') return await api('/team');
-
-        const ext = EXTENDED_ENDPOINT_MAP[module];
-        if (ext) return await api(ext.getPath);
         return null;
       } catch (err) {
         if (alive) setError((err as Error).message);
@@ -482,7 +488,7 @@ function ModuleSubView({
     return () => {
       alive = false;
     };
-  }, [module, scope, revision]);
+  }, [module, isDedicated, scope, revision]);
 
   async function submitExpense(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -501,29 +507,6 @@ function ModuleSubView({
       });
       setCreateOpen(false);
       setNotice('Expense recorded.');
-      setRevision((n) => n + 1);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function submitCalendarEvent(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    const fd = Object.fromEntries(new FormData(e.currentTarget));
-    const day = String(fd.date || todayISO());
-    try {
-      await api('/calendar/events', 'POST', {
-        title: String(fd.title || '').trim(),
-        starts_at: `${day}T${String(fd.start_time || '09:00')}:00.000Z`,
-        ends_at: `${day}T${String(fd.end_time || '10:00')}:00.000Z`,
-        description: String(fd.description || '').trim(),
-      });
-      setCreateOpen(false);
-      setNotice('Event scheduled.');
       setRevision((n) => n + 1);
     } catch (err) {
       setError((err as Error).message);
@@ -580,32 +563,16 @@ function ModuleSubView({
     }
   }
 
-  const titleMap: Record<string, string> = {
-    expenses: 'Expenses & Cash Flow',
-    accounting: 'Accounting',
-    work: 'Work & Projects',
-    people: 'People & HR',
-    calendar: 'Calendar',
-    documents: 'Documents',
-    commerce: 'Online Commerce',
-    procurement: 'Procurement',
-    business_id: 'Business Passport',
-    automations: 'Approvals & Automations',
-    notifications: 'Notifications',
-    services: 'Services & Billing',
-    team: 'Team & Roles',
-    settings: 'Settings',
-  };
-  const headerTitle = titleMap[module] || EXTENDED_ENDPOINT_MAP[module]?.title || module;
+  const headerTitle = MODULE_TITLES[module] || module;
 
   return (
     <>
       <div className="m-subbar">
         <button type="button" className="m-back-btn" aria-label="Back" onClick={onBack}>
-          <ChevronLeft size={18} />
+          <ChevronLeft size={17} />
         </button>
         <h2 className="m-subbar-title">{headerTitle}</h2>
-        {['expenses', 'calendar', 'team'].includes(module) && (
+        {['expenses', 'team'].includes(module) && (
           <button
             type="button"
             className="m-btn m-btn-primary m-btn-sm"
@@ -639,7 +606,33 @@ function ModuleSubView({
                   className={`m-action-pill${themeMode === m ? ' is-active' : ''}`}
                   onClick={() => onThemeChange(m)}
                 >
-                  <IconComp size={14} /> {label}
+                  <IconComp size={13} /> {label}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="m-section">
+            <h3 className="m-section-title" style={{ marginBottom: 6 }}>
+              Text size
+            </h3>
+            <div className="m-pill-row" role="radiogroup" aria-label="Text size">
+              {(
+                [
+                  ['compact', 'Compact'],
+                  ['default', 'Default'],
+                  ['large', 'Large'],
+                ] as const
+              ).map(([sizeId, label]) => (
+                <button
+                  key={sizeId}
+                  type="button"
+                  role="radio"
+                  aria-checked={fontSize === sizeId}
+                  className={`m-action-pill${fontSize === sizeId ? ' is-active' : ''}`}
+                  onClick={() => onFontSizeChange(sizeId)}
+                >
+                  {label}
                 </button>
               ))}
             </div>
@@ -688,6 +681,26 @@ function ModuleSubView({
             </div>
           </section>
         </div>
+      ) : module === 'calendar' ? (
+        <CalendarMobileView api={api} scope={scope} />
+      ) : module === 'accounting' ? (
+        <AccountingMobileView api={api} scope={scope} currency={currency} />
+      ) : module === 'work' ? (
+        <WorkMobileView api={api} scope={scope} />
+      ) : module === 'people' ? (
+        <PeopleMobileView api={api} scope={scope} />
+      ) : module === 'documents' ? (
+        <DocumentsMobileView api={api} scope={scope} />
+      ) : module === 'commerce' ? (
+        <CommerceMobileView api={api} scope={scope} currency={currency} />
+      ) : module === 'procurement' ? (
+        <ProcurementMobileView api={api} scope={scope} currency={currency} />
+      ) : module === 'website' ? (
+        <WebsiteMobileView api={api} scope={scope} />
+      ) : module === 'business_id' ? (
+        <PassportMobileView api={api} scope={scope} />
+      ) : isDedicated ? (
+        <SmartExtendedAppView module={module} api={api} scope={scope} currency={currency} />
       ) : loading ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div className="m-skeleton" />
@@ -853,20 +866,12 @@ function ModuleSubView({
             </div>
           ))}
         </div>
-      ) : (
-        <GenericModuleList data={data} module={module} currency={currency} />
-      )}
+      ) : null}
 
       {/* Module Create Sheets */}
       <BottomSheet
         open={createOpen}
-        title={
-          module === 'expenses'
-            ? 'Record Expense'
-            : module === 'calendar'
-              ? 'New Calendar Event'
-              : 'Invite Team Member'
-        }
+        title={module === 'expenses' ? 'Record Expense' : 'Invite Team Member'}
         onClose={() => setCreateOpen(false)}
       >
         {module === 'expenses' && (
@@ -901,34 +906,8 @@ function ModuleSubView({
                 <input className="m-input" name="occurred_on" type="date" defaultValue={todayISO()} />
               </label>
             </div>
-            <button type="submit" className="m-btn m-btn-accent m-btn-block" disabled={busy}>
+            <button type="submit" className="m-btn m-btn-primary m-btn-block" disabled={busy}>
               {busy ? 'Saving…' : 'Save Expense'}
-            </button>
-          </form>
-        )}
-
-        {module === 'calendar' && (
-          <form onSubmit={submitCalendarEvent} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
-            <label className="m-field">
-              <span className="m-field-label">Event title</span>
-              <input className="m-input" name="title" placeholder="e.g. Supplier review call" required />
-            </label>
-            <label className="m-field">
-              <span className="m-field-label">Date</span>
-              <input className="m-input" name="date" type="date" defaultValue={todayISO()} required />
-            </label>
-            <div className="m-form-row">
-              <label className="m-field">
-                <span className="m-field-label">Start</span>
-                <input className="m-input" name="start_time" type="time" defaultValue="09:00" />
-              </label>
-              <label className="m-field">
-                <span className="m-field-label">End</span>
-                <input className="m-input" name="end_time" type="time" defaultValue="10:00" />
-              </label>
-            </div>
-            <button type="submit" className="m-btn m-btn-accent m-btn-block" disabled={busy}>
-              {busy ? 'Scheduling…' : 'Schedule Event'}
             </button>
           </form>
         )}
@@ -951,94 +930,12 @@ function ModuleSubView({
                 <option value="viewer">Viewer</option>
               </select>
             </label>
-            <button type="submit" className="m-btn m-btn-accent m-btn-block" disabled={busy}>
+            <button type="submit" className="m-btn m-btn-primary m-btn-block" disabled={busy}>
               {busy ? 'Sending…' : 'Send Invite'}
             </button>
           </form>
         )}
       </BottomSheet>
     </>
-  );
-}
-
-function GenericModuleList({
-  data,
-  module,
-  currency,
-}: {
-  data: any;
-  module: string;
-  currency: string;
-}) {
-  const rows: any[] = Array.isArray(data)
-    ? data
-    : data?.data ||
-      data?.entries ||
-      data?.accounts ||
-      data?.projects ||
-      data?.tasks ||
-      data?.employees ||
-      data?.events ||
-      data?.stores ||
-      data?.documents ||
-      data?.orders ||
-      data?.tickets ||
-      data?.campaigns ||
-      data?.shipments ||
-      data?.units ||
-      data?.articles ||
-      data?.apps ||
-      [];
-
-  if (!data || rows.length === 0) {
-    return (
-      <div className="m-empty">
-        <p className="m-empty-title">
-          {data?.profile?.legal_name || `No ${module.replaceAll('_', ' ')} records yet`}
-        </p>
-        <span>Records created on mobile or desktop sync here automatically.</span>
-      </div>
-    );
-  }
-
-  return (
-    <div className="m-flat-list">
-      {rows.slice(0, 50).map((row: any, idx: number) => (
-        <div key={row.id || idx} className="m-flat-row">
-          <div className="m-row-main">
-            <div className="m-row-title">
-              {row.name ||
-                row.title ||
-                row.number ||
-                row.subject ||
-                row.code ||
-                row.filename ||
-                row.slug ||
-                `Record #${idx + 1}`}
-            </div>
-            <div className="m-row-sub">
-              {row.description ||
-                row.email ||
-                row.department ||
-                row.starts_at ||
-                formatShortDate(row.created_at)}
-            </div>
-          </div>
-          <div className="m-row-end">
-            {typeof (row.total_minor ?? row.amount_minor ?? row.balance_minor) === 'number' && (
-              <span className="m-row-amount">
-                {formatMoney(
-                  row.total_minor ?? row.amount_minor ?? row.balance_minor,
-                  row.currency || currency,
-                )}
-              </span>
-            )}
-            {(row.status || row.stage || row.type) && (
-              <StatusPill status={row.status || row.stage || row.type} />
-            )}
-          </div>
-        </div>
-      ))}
-    </div>
   );
 }

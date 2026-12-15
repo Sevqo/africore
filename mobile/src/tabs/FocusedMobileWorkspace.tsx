@@ -23,6 +23,7 @@ import {
   todayISO,
 } from '../lib/format';
 import type { ThemeMode } from '../lib/theme';
+import type { FontSizeMode } from '../lib/font-size';
 import { switchToDesktop } from '../lib/router';
 import { BottomSheet } from '../components/BottomSheet';
 import { StatusPill } from '../components/StatusPill';
@@ -40,6 +41,8 @@ export function FocusedMobileWorkspace({
   onEnvironmentChange,
   themeMode,
   onThemeChange,
+  fontSize,
+  onFontSizeChange,
   onSignOut,
   onOpenWorkspaces,
   userEmail,
@@ -52,6 +55,8 @@ export function FocusedMobileWorkspace({
   onEnvironmentChange: (env: 'sandbox' | 'production') => void;
   themeMode: ThemeMode;
   onThemeChange: (m: ThemeMode) => void;
+  fontSize: FontSizeMode;
+  onFontSizeChange: (s: FontSizeMode) => void;
   onSignOut: () => void;
   onOpenWorkspaces: () => void;
   userEmail: string;
@@ -190,17 +195,17 @@ export function FocusedMobileWorkspace({
             <div className="m-pill-row">
               <button
                 type="button"
-                className="m-action-pill is-accent"
+                className="m-action-pill"
                 onClick={() => setCreateOpen('income')}
               >
-                <Plus size={14} /> Log Income
+                <Plus size={13} /> Log Income
               </button>
               <button
                 type="button"
                 className="m-action-pill"
                 onClick={() => setCreateOpen('expense')}
               >
-                <Plus size={14} /> Log Expense
+                <Plus size={13} /> Log Expense
               </button>
             </div>
           </>
@@ -209,11 +214,11 @@ export function FocusedMobileWorkspace({
         {tab === 'money' && isPersonal && (
           <>
             <div className="m-pill-row">
-              <button type="button" className="m-action-pill is-accent" onClick={() => setCreateOpen('income')}>
-                <Plus size={14} /> Income
+              <button type="button" className="m-action-pill" onClick={() => setCreateOpen('income')}>
+                <Plus size={13} /> Income
               </button>
               <button type="button" className="m-action-pill" onClick={() => setCreateOpen('expense')}>
-                <Plus size={14} /> Expense
+                <Plus size={13} /> Expense
               </button>
             </div>
             <h3 className="m-section-title">Recent income</h3>
@@ -362,15 +367,45 @@ export function FocusedMobileWorkspace({
                   className={`m-action-pill${themeMode === 'dark' ? ' is-active' : ''}`}
                   onClick={() => onThemeChange('dark')}
                 >
-                  <Moon size={14} /> Dark
+                  <Moon size={13} /> Dark
                 </button>
                 <button
                   type="button"
                   className={`m-action-pill${themeMode === 'light' ? ' is-active' : ''}`}
                   onClick={() => onThemeChange('light')}
                 >
-                  <Sun size={14} /> Light
+                  <Sun size={13} /> Light
                 </button>
+                <button
+                  type="button"
+                  className={`m-action-pill${themeMode === 'system' ? ' is-active' : ''}`}
+                  onClick={() => onThemeChange('system')}
+                >
+                  <Monitor size={13} /> System
+                </button>
+              </div>
+            </section>
+            <section className="m-section">
+              <h3 className="m-section-title" style={{ marginBottom: 6 }}>Text size</h3>
+              <div className="m-pill-row" role="radiogroup" aria-label="Text size">
+                {(
+                  [
+                    ['compact', 'Compact'],
+                    ['default', 'Default'],
+                    ['large', 'Large'],
+                  ] as const
+                ).map(([sizeId, label]) => (
+                  <button
+                    key={sizeId}
+                    type="button"
+                    role="radio"
+                    aria-checked={fontSize === sizeId}
+                    className={`m-action-pill${fontSize === sizeId ? ' is-active' : ''}`}
+                    onClick={() => onFontSizeChange(sizeId)}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             </section>
             <div className="m-flat-list">
@@ -412,42 +447,45 @@ export function FocusedMobileWorkspace({
       </main>
 
       {tab !== 'agent' && (
-        <div className="m-dock-wrap">
-          <nav className="m-dock-pill" aria-label="Workspace navigation">
-            {(isPersonal
-              ? [
-                  ['home', 'Home', Home],
-                  ['money', 'Money', Wallet],
-                  ['clients', 'Invoices', Receipt],
-                  ['settings', 'More', Settings],
-                ]
-              : [
-                  ['home', 'Home', Home],
-                  ['api', 'API Keys', KeyRound],
-                  ['events', 'Events', Webhook],
-                  ['settings', 'More', Code2],
-                ]
-            ).map(([id, label, IconComp]: any) => (
-              <button
-                key={id}
-                type="button"
-                className={`m-dock-btn${tab === id ? ' is-active' : ''}`}
-                aria-label={label}
-                onClick={() => setTab(id)}
-              >
-                <IconComp size={20} strokeWidth={tab === id ? 2.2 : 1.85} />
-              </button>
-            ))}
-          </nav>
-          <button
-            type="button"
-            className="m-dock-fab"
-            aria-label="Open AfriCore AI Agent"
-            onClick={() => setTab('agent')}
-          >
-            <Bot size={21} strokeWidth={1.9} />
-          </button>
-        </div>
+        <>
+          <div className="m-dock-fade" aria-hidden="true" />
+          <div className="m-dock-wrap">
+            <nav className="m-dock-pill" aria-label="Workspace navigation">
+              {(isPersonal
+                ? [
+                    ['home', 'Home', Home],
+                    ['money', 'Money', Wallet],
+                    ['clients', 'Invoices', Receipt],
+                    ['settings', 'More', Settings],
+                  ]
+                : [
+                    ['home', 'Home', Home],
+                    ['api', 'API Keys', KeyRound],
+                    ['events', 'Events', Webhook],
+                    ['settings', 'More', Code2],
+                  ]
+              ).map(([id, label, IconComp]: any) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`m-dock-btn${tab === id ? ' is-active' : ''}`}
+                  aria-label={label}
+                  onClick={() => setTab(id)}
+                >
+                  <IconComp size={18} strokeWidth={tab === id ? 2.15 : 1.75} />
+                </button>
+              ))}
+            </nav>
+            <button
+              type="button"
+              className="m-dock-fab"
+              aria-label="Open AfriCore AI Agent"
+              onClick={() => setTab('agent')}
+            >
+              <Bot size={18.5} strokeWidth={1.85} />
+            </button>
+          </div>
+        </>
       )}
 
       <BottomSheet

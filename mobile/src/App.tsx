@@ -17,6 +17,7 @@ import { api, createOrgApi, retryAccountBootstrap } from './lib/api';
 import { managedSignOut } from './lib/auth';
 import { navigateMobile, useMobileRoute } from './lib/router';
 import { useTheme } from './lib/theme';
+import { useFontSize } from './lib/font-size';
 import { AuthScreen } from './auth/AuthScreen';
 import { WorkspaceHub } from './auth/WorkspaceHub';
 import { BrandLogo, BrandMark } from './components/BrandLogo';
@@ -33,6 +34,7 @@ type BusinessTab = 'home' | 'orders' | 'catalog' | 'agent' | 'apps';
 export function App() {
   const route = useMobileRoute();
   const theme = useTheme();
+  const fontSize = useFontSize();
   const path = route.path;
 
   useEffect(() => {
@@ -83,15 +85,23 @@ export function App() {
     return <AuthScreen mode="reset" />;
   }
 
-  return <AuthenticatedMobileApp routePath={path === '/' ? '/app' : path} theme={theme} />;
+  return (
+    <AuthenticatedMobileApp
+      routePath={path === '/' ? '/app' : path}
+      theme={theme}
+      fontSize={fontSize}
+    />
+  );
 }
 
 function AuthenticatedMobileApp({
   routePath,
   theme,
+  fontSize,
 }: {
   routePath: string;
   theme: ReturnType<typeof useTheme>;
+  fontSize: ReturnType<typeof useFontSize>;
 }) {
   const [account, setAccount] = useState<any>(null);
   const [demoOrg, setDemoOrg] = useState<any>(null);
@@ -475,12 +485,12 @@ function AuthenticatedMobileApp({
           onClick={() => navigateMobile('/app/workspaces')}
           aria-label="Switch workspace"
         >
-          <BrandMark size={28} />
+          <BrandMark size={24} />
           <span className="m-ws-meta">
             <span className="m-ws-name">{wsName}</span>
             <span className="m-ws-sub">{demo ? 'Interactive Demo' : wsRole}</span>
           </span>
-          <ChevronDown size={14} color="var(--fg-muted)" />
+          <ChevronDown size={13} color="var(--fg-muted)" />
         </button>
 
         <div className="m-glass-cluster" role="group" aria-label="Workspace tools">
@@ -491,7 +501,7 @@ function AuthenticatedMobileApp({
               aria-label="Quick search"
               onClick={() => setCommandOpen(true)}
             >
-              <Search size={17} />
+              <Search size={15.5} />
             </button>
           )}
           <button
@@ -503,7 +513,7 @@ function AuthenticatedMobileApp({
               setActiveModule('notifications');
             }}
           >
-            <Bell size={17} />
+            <Bell size={15.5} />
             {unreadCount > 0 && (
               <span className="m-badge-dot">{unreadCount > 9 ? '9+' : unreadCount}</span>
             )}
@@ -514,7 +524,7 @@ function AuthenticatedMobileApp({
             aria-label="Toggle dark or light mode"
             onClick={theme.toggle}
           >
-            {theme.resolved === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+            {theme.resolved === 'dark' ? <Sun size={15.5} /> : <Moon size={15.5} />}
           </button>
         </div>
       </header>
@@ -529,6 +539,8 @@ function AuthenticatedMobileApp({
           onEnvironmentChange={setEnvironment}
           themeMode={theme.mode}
           onThemeChange={theme.setMode}
+          fontSize={fontSize.size}
+          onFontSizeChange={fontSize.setSize}
           onSignOut={handleSignOut}
           onOpenWorkspaces={() => navigateMobile('/app/workspaces')}
           userEmail={userEmail}
@@ -544,7 +556,6 @@ function AuthenticatedMobileApp({
                   currency={currency}
                   onCurrencyChange={setCurrency}
                   onNavigateAction={handleQuickAction}
-                  unreadCount={unreadCount}
                 />
               )}
 
@@ -590,6 +601,8 @@ function AuthenticatedMobileApp({
                   onEnvironmentChange={setEnvironment}
                   themeMode={theme.mode}
                   onThemeChange={theme.setMode}
+                  fontSize={fontSize.size}
+                  onFontSizeChange={fontSize.setSize}
                   workspaceApps={workspaceApps}
                   appsError={appsError}
                   onRefreshApps={refreshApps}
@@ -609,40 +622,43 @@ function AuthenticatedMobileApp({
               )}
             </main>
 
-            {/* Exact T3 Code iOS Floating Liquid Glass Navigation Pill + Detached Agent Circle */}
+            {/* Compact (-20%) T3 Code iOS Floating Glass Dock + Detached Agent Circle */}
             {tab !== 'agent' && (
-              <div className="m-dock-wrap">
-                <nav className="m-dock-pill" aria-label="Primary navigation">
-                  {(
-                    [
-                      ['home', 'Home', Home],
-                      ['orders', 'Orders', ShoppingBag],
-                      ['catalog', 'Catalog', Package],
-                      ['apps', 'Apps', Grid2x2],
-                    ] as [Exclude<BusinessTab, 'agent'>, string, typeof Home][]
-                  ).map(([id, label, IconComp]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`m-dock-btn${tab === id ? ' is-active' : ''}`}
-                      aria-label={label}
-                      aria-current={tab === id ? 'page' : undefined}
-                      onClick={() => openTab(id)}
-                    >
-                      <IconComp size={20} strokeWidth={tab === id ? 2.2 : 1.85} />
-                    </button>
-                  ))}
-                </nav>
+              <>
+                <div className="m-dock-fade" aria-hidden="true" />
+                <div className="m-dock-wrap">
+                  <nav className="m-dock-pill" aria-label="Primary navigation">
+                    {(
+                      [
+                        ['home', 'Home', Home],
+                        ['orders', 'Orders', ShoppingBag],
+                        ['catalog', 'Catalog', Package],
+                        ['apps', 'Apps', Grid2x2],
+                      ] as [Exclude<BusinessTab, 'agent'>, string, typeof Home][]
+                    ).map(([id, label, IconComp]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`m-dock-btn${tab === id ? ' is-active' : ''}`}
+                        aria-label={label}
+                        aria-current={tab === id ? 'page' : undefined}
+                        onClick={() => openTab(id)}
+                      >
+                        <IconComp size={18} strokeWidth={tab === id ? 2.15 : 1.75} />
+                      </button>
+                    ))}
+                  </nav>
 
-                <button
-                  type="button"
-                  className="m-dock-fab"
-                  aria-label="Open AfriCore AI Agent"
-                  onClick={() => openTab('agent')}
-                >
-                  <Bot size={21} strokeWidth={1.9} />
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    className="m-dock-fab"
+                    aria-label="Open AfriCore AI Agent"
+                    onClick={() => openTab('agent')}
+                  >
+                    <Bot size={18.5} strokeWidth={1.85} />
+                  </button>
+                </div>
+              </>
             )}
 
             <CommandPalette

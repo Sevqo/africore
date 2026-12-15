@@ -1,0 +1,829 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  ChevronRight,
+  ExternalLink,
+  Globe,
+  Plus,
+  Shield,
+  Store,
+} from 'lucide-react';
+import type { OrgApi } from '../lib/api';
+import { formatMoney, formatShortDate } from '../lib/format';
+import { BottomSheet } from '../components/BottomSheet';
+import { StatusPill } from '../components/StatusPill';
+
+function unwrap(row: any): any {
+  if (!row || typeof row !== 'object') return {};
+  return row.data && typeof row.data === 'object' ? { ...row.data, ...row } : row;
+}
+
+function rowTitle(row: any, fallback: string): string {
+  const d = unwrap(row);
+  return (
+    d.title ||
+    d.name ||
+    d.subject ||
+    d.number ||
+    d.reference ||
+    d.code ||
+    d.slug ||
+    d.legal_name ||
+    d.customer_name ||
+    d.supplier_name ||
+    d.event_type ||
+    d.canonical_product?.name ||
+    fallback
+  );
+}
+
+function rowSubtitle(row: any): string {
+  const d = unwrap(row);
+  const parts: string[] = [];
+  if (d.supplier_name && d.supplier_name !== rowTitle(row, '')) parts.push(d.supplier_name);
+  if (d.customer_name && d.customer_name !== rowTitle(row, '')) parts.push(d.customer_name);
+  if (d.channel) parts.push(String(d.channel));
+  if (d.priority) parts.push(String(d.priority));
+  if (d.category) parts.push(String(d.category));
+  if (d.slug && d.slug !== rowTitle(row, '')) parts.push(`/${d.slug}`);
+  if (d.description && parts.length === 0) parts.push(String(d.description));
+  if (d.email && parts.length === 0) parts.push(String(d.email));
+  const dateStr = d.due_date || d.scheduled_for || d.start_date || d.created_at;
+  if (dateStr) parts.push(formatShortDate(dateStr));
+  return parts.filter(Boolean).join(' · ') || 'Synced with workspace';
+}
+
+/* ============================================================================
+ * 1. COMMERCE STOREFRONT MOBILE WORKSPACE
+ * ============================================================================ */
+export function CommerceMobileView({
+  api,
+  scope,
+  currency,
+}: {
+  api: OrgApi;
+  scope: string;
+  currency: string;
+}) {
+  const [stores, setStores] = useState<any[]>([]);
+  const [selectedStore, setSelectedStore] = useState<any>(null);
+  const [storeTab, setStoreTab] = useState<'listings' | 'orders'>('listings');
+  const [listings, setListings] = useState<any[]>([]);
+  const [orders, setOrders] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError('');
+    api('/commerce/stores')
+      .then((res) => {
+        if (!alive) return;
+        const list = res?.data || res?.stores || [];
+        setStores(list);
+        if (list[0]) setSelectedStore(list[0]);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!alive) return;
+        setError((err as Error).message);
+        setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [scope]);
+
+  useEffect(() => {
+    if (!selectedStore?.id) return;
+    let alive = true;
+    Promise.allSettled([
+      api(`/commerce/stores/${selectedStore.id}/listings`),
+      api(`/commerce/stores/${selectedStore.id}/orders`),
+    ]).then(([lRes, oRes]) => {
+      if (!alive) return;
+      if (lRes.status === 'fulfilled') setListings(lRes.value?.data || []);
+      if (oRes.status === 'fulfilled') setOrders(oRes.value?.data || []);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [api, selectedStore?.id]);
+
+  if (loading) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div className="m-skeleton" />
+        <div className="m-skeleton" />
+      </div>
+    );
+  }
+
+  if (error) return <div className="m-alert is-error">{error}</div>;
+
+  if (stores.length === 0) {
+    return (
+      <div className="m-empty">
+        <Store size={20} />
+        <p className="m-empty-title">No online stores yet</p>
+        <span>Create your storefront in AfriCore Commerce to sell online.</span>
+      </div>
+    );
+  }
+
+  const sd = selectedStore?.data || selectedStore || {};
+
+  return (
+    <>
+      {stores.length > 1 && (
+        <div className="m-pill-row">
+          {stores.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              className={`m-action-pill${selectedStore?.id === s.id ? ' is-primary' : ''}`}
+              onClick={() => setSelectedStore(s)}
+            >
+              {s.data?.name || s.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="m-kv-list">
+        <div className="m-kv-row">
+          <span className="m-kv-label">Storefront</span>
+          <span className="m-kv-value">{sd.name || 'Store'}</span>
+        </div>
+        <div className="m-kv-row">
+          <span className="m-kv-label">Status</span>
+          <StatusPill status={selectedStore?.status || sd.status || 'draft'} />
+        </div>
+        {sd.slug && (
+          <div className="m-kv-row">
+            <span className="m-kv-label">Public URL</span>
+            <a
+              href={`/s/sandbox/${sd.slug}`}
+              target="_blank"
+              rel="noreferrer"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--brand-blue)' }}
+            >
+              /{sd.slug} <ExternalLink size={12} />
+            </a>
+          </div>
+        )}
+      </div>
+
+      <div className="m-pill-row">
+        <button
+          type="button"
+          className={`m-action-pill${storeTab === 'listings' ? ' is-primary' : ''}`}
+          onClick={() => setStoreTab('listings')}
+        >
+          Listings ({listings.length})
+        </button>
+        <button
+          type="button"
+          className={`m-action-pill${storeTab === 'orders' ? ' is-primary' : ''}`}
+          onClick={() => setStoreTab('orders')}
+        >
+          Store Orders ({orders.length})
+        </button>
+      </div>
+
+      {storeTab === 'listings' ? (
+        <div className="m-flat-list">
+          {listings.map((item) => (
+            <div key={item.id} className="m-flat-row">
+              <div className="m-row-main">
+                <div className="m-row-title">
+                  {item.data?.title || item.canonical_product?.name || 'Listing'}
+                </div>
+                <div className="m-row-sub">{item.canonical_product?.sku || item.status}</div>
+              </div>
+              <span className="m-row-amount">
+                {formatMoney(
+                  item.data?.price_minor ?? item.canonical_product?.sale_price_minor ?? 0,
+                  sd.currency || currency,
+                )}
+              </span>
+            </div>
+          ))}
+          {listings.length === 0 && <div className="m-empty">No published product listings yet.</div>}
+        </div>
+      ) : (
+        <div className="m-flat-list">
+          {orders.map((ord) => {
+            const d = unwrap(ord);
+            return (
+              <div key={ord.id} className="m-flat-row">
+                <div className="m-row-main">
+                  <div className="m-row-title">{d.number || d.buyer_name || 'Store order'}</div>
+                  <div className="m-row-sub">{formatShortDate(ord.created_at)}</div>
+                </div>
+                <div className="m-row-end">
+                  <span className="m-row-amount">
+                    {formatMoney(d.total_minor ?? 0, d.currency || currency)}
+                  </span>
+                  <StatusPill status={ord.status || d.status} />
+                </div>
+              </div>
+            );
+          })}
+          {orders.length === 0 && <div className="m-empty">No online store orders yet.</div>}
+        </div>
+      )}
+    </>
+  );
+}
+
+/* ============================================================================
+ * 2. PROCUREMENT MOBILE WORKSPACE
+ * ============================================================================ */
+export function ProcurementMobileView({
+  api,
+  scope,
+  currency,
+}: {
+  api: OrgApi;
+  scope: string;
+  currency: string;
+}) {
+  const [type, setType] = useState<'order' | 'request' | 'bill' | 'supplier'>('order');
+  const [rows, setRows] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError('');
+    api(`/procurement?type=${type}`)
+      .then((res) => {
+        if (!alive) return;
+        setRows(res?.data || []);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!alive) return;
+        setError((err as Error).message);
+        setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [scope, type]);
+
+  return (
+    <>
+      <div className="m-pill-row">
+        {(
+          [
+            ['order', 'POs'],
+            ['request', 'Requests'],
+            ['bill', 'Bills'],
+            ['supplier', 'Suppliers'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className={`m-action-pill${type === id ? ' is-primary' : ''}`}
+            onClick={() => setType(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {error && <div className="m-alert is-error">{error}</div>}
+
+      {loading ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="m-skeleton" />
+          <div className="m-skeleton" />
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="m-empty">No procurement {type}s recorded yet.</div>
+      ) : (
+        <div className="m-flat-list">
+          {rows.map((r) => {
+            const d = unwrap(r);
+            return (
+              <div key={r.id} className="m-flat-row">
+                <div className="m-row-main">
+                  <div className="m-row-title">{rowTitle(r, `${type.toUpperCase()} ${String(r.id).slice(0, 6)}`)}</div>
+                  <div className="m-row-sub">{rowSubtitle(r)}</div>
+                </div>
+                <div className="m-row-end">
+                  {typeof (d.total_minor ?? d.amount_minor) === 'number' && (
+                    <span className="m-row-amount">
+                      {formatMoney(d.total_minor ?? d.amount_minor, d.currency || currency)}
+                    </span>
+                  )}
+                  <StatusPill status={r.status || d.status} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
+/* ============================================================================
+ * 3. WEBSITE MOBILE WORKSPACE
+ * ============================================================================ */
+export function WebsiteMobileView({
+  api,
+  scope,
+}: {
+  api: OrgApi;
+  scope: string;
+}) {
+  const [segment, setSegment] = useState<'pages' | 'forms'>('pages');
+  const [pages, setPages] = useState<any[]>([]);
+  const [forms, setForms] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError('');
+    Promise.allSettled([api('/website/pages'), api('/website/forms')]).then(([pRes, fRes]) => {
+      if (!alive) return;
+      if (pRes.status === 'fulfilled') setPages(pRes.value?.data || []);
+      if (fRes.status === 'fulfilled') setForms(fRes.value?.data || []);
+      if (pRes.status === 'rejected') setError(pRes.reason?.message || 'Unable to load Website.');
+      setLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [scope]);
+
+  return (
+    <>
+      <div className="m-pill-row">
+        <button
+          type="button"
+          className={`m-action-pill${segment === 'pages' ? ' is-primary' : ''}`}
+          onClick={() => setSegment('pages')}
+        >
+          Pages ({pages.length})
+        </button>
+        <button
+          type="button"
+          className={`m-action-pill${segment === 'forms' ? ' is-primary' : ''}`}
+          onClick={() => setSegment('forms')}
+        >
+          Form Leads ({forms.length})
+        </button>
+      </div>
+
+      {error && <div className="m-alert is-error">{error}</div>}
+
+      {loading ? (
+        <div className="m-skeleton" />
+      ) : segment === 'pages' ? (
+        pages.length === 0 ? (
+          <div className="m-empty">
+            <Globe size={20} />
+            <p className="m-empty-title">No website pages yet</p>
+          </div>
+        ) : (
+          <div className="m-flat-list">
+            {pages.map((p) => {
+              const d = unwrap(p);
+              return (
+                <div key={p.id} className="m-flat-row">
+                  <div className="m-row-main">
+                    <div className="m-row-title">{d.title || d.name || 'Page'}</div>
+                    <div className="m-row-sub">/{d.slug || ''}</div>
+                  </div>
+                  <StatusPill status={p.status || d.status} />
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : forms.length === 0 ? (
+        <div className="m-empty">No website form submissions yet.</div>
+      ) : (
+        <div className="m-flat-list">
+          {forms.map((f) => {
+            const d = unwrap(f);
+            return (
+              <div key={f.id} className="m-flat-row">
+                <div className="m-row-main">
+                  <div className="m-row-title">{d.name || d.email || 'Lead submission'}</div>
+                  <div className="m-row-sub">{d.message || d.email || formatShortDate(f.created_at)}</div>
+                </div>
+                <StatusPill status={f.status || 'new'} />
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
+/* ============================================================================
+ * 4. BUSINESS PASSPORT / TRUST MOBILE WORKSPACE
+ * ============================================================================ */
+export function PassportMobileView({
+  api,
+  scope,
+}: {
+  api: OrgApi;
+  scope: string;
+}) {
+  const [passport, setPassport] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError('');
+    api('/passport')
+      .then((res) => {
+        if (!alive) return;
+        setPassport(res);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!alive) return;
+        setError((err as Error).message);
+        setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [scope]);
+
+  if (loading) return <div className="m-skeleton" />;
+  if (error) return <div className="m-alert is-error">{error}</div>;
+
+  const profile = passport?.profile || passport?.passport || passport || {};
+  const credentials: any[] = passport?.credentials || [];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="m-kv-list">
+        <div className="m-kv-row">
+          <span className="m-kv-label">Business name</span>
+          <span className="m-kv-value">{profile.legal_name || profile.name || 'Not set'}</span>
+        </div>
+        <div className="m-kv-row">
+          <span className="m-kv-label">Country</span>
+          <span className="m-kv-value">{profile.country || 'KE'}</span>
+        </div>
+        <div className="m-kv-row">
+          <span className="m-kv-label">Verification</span>
+          <StatusPill status={profile.verification_status || passport?.status || 'draft'} />
+        </div>
+        {profile.registration_number && (
+          <div className="m-kv-row">
+            <span className="m-kv-label">Registration</span>
+            <span className="m-kv-value mono">{profile.registration_number}</span>
+          </div>
+        )}
+      </div>
+
+      <section className="m-section">
+        <h3 className="m-section-title">Issued credentials · {credentials.length}</h3>
+        {credentials.length === 0 ? (
+          <div className="m-empty">
+            <Shield size={20} />
+            <p className="m-empty-title">No credentials issued yet</p>
+          </div>
+        ) : (
+          <div className="m-flat-list">
+            {credentials.map((cred) => (
+              <div key={cred.id} className="m-flat-row">
+                <div className="m-row-main">
+                  <div className="m-row-title">{cred.credential_type || cred.type || 'Credential'}</div>
+                  <div className="m-row-sub">{formatShortDate(cred.issued_at || cred.created_at)}</div>
+                </div>
+                <StatusPill status={cred.status || 'active'} />
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 5. SMART EXTENDED ERP WORKSPACE (Unwraps row.data cleanly + supports tabs & create!)
+ * ============================================================================ */
+const EXTENDED_CONFIG: Record<
+  string,
+  {
+    tabs: { id: string; label: string; path: string }[];
+    create?: {
+      label: string;
+      path: string;
+      fields: { name: string; label: string; placeholder?: string; required?: boolean }[];
+      buildPayload: (fd: Record<string, string>) => Record<string, unknown>;
+    };
+  }
+> = {
+  marketing: {
+    tabs: [
+      { id: 'campaigns', label: 'Campaigns', path: '/marketing/campaigns' },
+      { id: 'funnel', label: 'Funnel', path: '/marketing/funnel' },
+    ],
+    create: {
+      label: 'Campaign',
+      path: '/marketing/campaigns',
+      fields: [
+        { name: 'name', label: 'Campaign name', placeholder: 'e.g. Holiday SMS Offer', required: true },
+        { name: 'channel', label: 'Channel (email, sms, whatsapp, social)', placeholder: 'whatsapp', required: true },
+      ],
+      buildPayload: (fd) => ({ name: fd.name, channel: fd.channel || 'whatsapp', status: 'draft' }),
+    },
+  },
+  support: {
+    tabs: [
+      { id: 'tickets', label: 'Tickets', path: '/support/tickets' },
+      { id: 'kb', label: 'Knowledge Base', path: '/support/kb-articles' },
+    ],
+    create: {
+      label: 'Ticket',
+      path: '/support/tickets',
+      fields: [
+        { name: 'subject', label: 'Ticket subject', placeholder: 'e.g. Delivery delay inquiry', required: true },
+        { name: 'priority', label: 'Priority (low, normal, high, urgent)', placeholder: 'normal' },
+      ],
+      buildPayload: (fd) => ({ subject: fd.subject, priority: fd.priority || 'normal' }),
+    },
+  },
+  subscriptions: {
+    tabs: [
+      { id: 'contracts', label: 'Contracts', path: '/subscriptions/contracts' },
+      { id: 'plans', label: 'Plans', path: '/subscriptions/plans' },
+    ],
+  },
+  manufacturing: {
+    tabs: [
+      { id: 'orders', label: 'Production', path: '/mrp/orders' },
+      { id: 'boms', label: 'BOMs', path: '/mrp/boms' },
+    ],
+  },
+  field_operations: {
+    tabs: [
+      { id: 'dispatches', label: 'Dispatches', path: '/field-ops/dispatches' },
+      { id: 'fleet', label: 'Fleet', path: '/fleet/vehicles' },
+      { id: 'maintenance', label: 'Maintenance', path: '/maintenance/requests' },
+    ],
+  },
+  logistics: {
+    tabs: [{ id: 'shipments', label: 'Shipments', path: '/logistics/shipments' }],
+  },
+  property_hospitality: {
+    tabs: [
+      { id: 'units', label: 'Units', path: '/property/units' },
+      { id: 'leases', label: 'Leases', path: '/property/leases' },
+      { id: 'reservations', label: 'Reservations', path: '/property/reservations' },
+    ],
+  },
+  knowledge_learning: {
+    tabs: [
+      { id: 'articles', label: 'Wiki', path: '/learning/articles' },
+      { id: 'courses', label: 'Courses', path: '/learning/courses' },
+    ],
+  },
+  studio: {
+    tabs: [{ id: 'apps', label: 'Custom Apps', path: '/studio/apps' }],
+  },
+  integrations_hub: {
+    tabs: [
+      { id: 'events', label: 'Event Bus', path: '/integrations-hub/events' },
+      { id: 'pipelines', label: 'Pipelines', path: '/integrations-hub/pipelines' },
+      { id: 'connectors', label: 'Connectors', path: '/integrations-hub/connectors' },
+    ],
+  },
+  analytics: {
+    tabs: [
+      { id: 'summary', label: 'Analytics', path: '/business/analytics' },
+      { id: 'reports', label: 'Saved Reports', path: '/business/saved-reports' },
+    ],
+  },
+};
+
+export function SmartExtendedAppView({
+  module,
+  api,
+  scope,
+  currency,
+}: {
+  module: string;
+  api: OrgApi;
+  scope: string;
+  currency: string;
+}) {
+  const cfg = EXTENDED_CONFIG[module] || {
+    tabs: [{ id: 'main', label: 'Records', path: `/${module}` }],
+  };
+  const [activeTab, setActiveTab] = useState(cfg.tabs[0].id);
+  const [payload, setPayload] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [selected, setSelected] = useState<any>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
+
+  const currentTab = cfg.tabs.find((t) => t.id === activeTab) || cfg.tabs[0];
+
+  useEffect(() => {
+    setActiveTab(cfg.tabs[0].id);
+  }, [module]);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError('');
+    api(currentTab.path)
+      .then((res) => {
+        if (!alive) return;
+        setPayload(res);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!alive) return;
+        setError((err as Error).message);
+        setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [scope, currentTab.path, revision]);
+
+  async function submitCreate(e: FormEvent<HTMLFormElement>) {
+    if (!cfg.create) return;
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    const fd: Record<string, string> = {};
+    for (const [k, v] of new FormData(e.currentTarget).entries()) fd[k] = String(v).trim();
+    try {
+      await api(cfg.create.path, 'POST', cfg.create.buildPayload(fd));
+      setCreateOpen(false);
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const rows: any[] = Array.isArray(payload)
+    ? payload
+    : payload?.data ||
+      payload?.items ||
+      payload?.events ||
+      payload?.pipelines ||
+      payload?.connectors ||
+      payload?.apps ||
+      payload?.reports ||
+      [];
+
+  return (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        {cfg.tabs.length > 1 ? (
+          <div className="m-pill-row" style={{ margin: 0, padding: 0 }}>
+            {cfg.tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={`m-action-pill${activeTab === t.id ? ' is-primary' : ''}`}
+                onClick={() => setActiveTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="m-section-title">{currentTab.label}</span>
+        )}
+        {cfg.create && (
+          <button
+            type="button"
+            className="m-btn m-btn-primary m-btn-sm"
+            onClick={() => setCreateOpen(true)}
+          >
+            <Plus size={14} /> {cfg.create.label}
+          </button>
+        )}
+      </div>
+
+      {error && <div className="m-alert is-error">{error}</div>}
+
+      {loading ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="m-skeleton" />
+          <div className="m-skeleton" />
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="m-empty">
+          <p className="m-empty-title">No {currentTab.label.toLowerCase()} yet</p>
+          <span>Entries created on mobile or desktop sync here automatically.</span>
+        </div>
+      ) : (
+        <div className="m-flat-list">
+          {rows.slice(0, 50).map((row, idx) => {
+            const d = unwrap(row);
+            const moneyVal = d.total_minor ?? d.amount_minor ?? d.price_minor ?? d.mrr_minor;
+            return (
+              <button
+                key={row.id || idx}
+                type="button"
+                className="m-flat-row"
+                onClick={() => setSelected(row)}
+              >
+                <div className="m-row-main">
+                  <div className="m-row-title">{rowTitle(row, `${currentTab.label} item`)}</div>
+                  <div className="m-row-sub">{rowSubtitle(row)}</div>
+                </div>
+                <div className="m-row-end">
+                  {typeof moneyVal === 'number' && (
+                    <span className="m-row-amount">{formatMoney(moneyVal, d.currency || currency)}</span>
+                  )}
+                  {(row.status || d.status) ? (
+                    <StatusPill status={row.status || d.status} />
+                  ) : (
+                    <ChevronRight size={14} color="var(--fg-muted)" />
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <BottomSheet
+        open={Boolean(selected)}
+        title={selected ? rowTitle(selected, currentTab.label) : ''}
+        onClose={() => setSelected(null)}
+      >
+        {selected && (
+          <div className="m-kv-list">
+            {Object.entries(unwrap(selected))
+              .filter(
+                ([k, v]) =>
+                  !['id', 'org_id', 'environment', 'data', '_data', 'version'].includes(k) &&
+                  v !== null &&
+                  v !== undefined &&
+                  typeof v !== 'object' &&
+                  String(v).length > 0,
+              )
+              .slice(0, 12)
+              .map(([k, v]) => (
+                <div key={k} className="m-kv-row">
+                  <span className="m-kv-label">{k.replaceAll('_', ' ')}</span>
+                  <span className="m-kv-value">
+                    {k.endsWith('_minor') && typeof v === 'number'
+                      ? formatMoney(v, currency)
+                      : String(v)}
+                  </span>
+                </div>
+              ))}
+          </div>
+        )}
+      </BottomSheet>
+
+      {cfg.create && (
+        <BottomSheet
+          open={createOpen}
+          title={`New ${cfg.create.label}`}
+          onClose={() => setCreateOpen(false)}
+        >
+          <form onSubmit={submitCreate} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {cfg.create.fields.map((f) => (
+              <label key={f.name} className="m-field">
+                <span className="m-field-label">{f.label}</span>
+                <input
+                  className="m-input"
+                  name={f.name}
+                  placeholder={f.placeholder}
+                  required={f.required}
+                />
+              </label>
+            ))}
+            <button type="submit" className="m-btn m-btn-primary m-btn-block" disabled={busy}>
+              {busy ? 'Creating…' : `Create ${cfg.create.label}`}
+            </button>
+          </form>
+        </BottomSheet>
+      )}
+    </>
+  );
+}

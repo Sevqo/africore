@@ -103,6 +103,21 @@ export function OrdersTab({
     };
   }, [scope, segment, query, revision]);
 
+  const customerMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of customers) {
+      if (c?.id && c?.name) map.set(String(c.id), String(c.name));
+    }
+    return map;
+  }, [customers]);
+
+  const resolveCustomer = (row: any) =>
+    row?.customer_name ||
+    (row?.customer_id ? customerMap.get(String(row.customer_id)) : undefined) ||
+    row?.customer?.name ||
+    row?.provider ||
+    '';
+
   const filtered = useMemo(() => {
     let list = rows;
     if (query && (segment === 'quotations' || segment === 'payments')) {
@@ -137,7 +152,7 @@ export function OrdersTab({
       const res = await api('/payment-requests', 'POST', { document_id: inv.id });
       const href = res?.checkout_url || (res?.token ? `${window.location.origin}/checkout/${res.token}` : '');
       setCheckoutLink(href);
-      setNotice('Sandbox payment link created.');
+      setNotice('Payment link created.');
       setRevision((n) => n + 1);
     } catch (err) {
       setError((err as Error).message);
@@ -341,7 +356,7 @@ export function OrdersTab({
                         `${segment.slice(0, -1)} ${String(row.id).slice(0, 8)}`}
                     </div>
                     <div className="m-row-sub">
-                      {row.customer_name || row.provider || 'Workspace record'} ·{' '}
+                      {resolveCustomer(row) ? `${resolveCustomer(row)} · ` : ''}
                       {formatShortDate(row.due_date || row.issue_date || row.created_at)}
                     </div>
                   </div>
@@ -382,7 +397,7 @@ export function OrdersTab({
             <div className="m-kv-list">
               <div className="m-kv-row">
                 <span className="m-kv-label">Customer</span>
-                <span className="m-kv-value">{selected.customer_name || '—'}</span>
+                <span className="m-kv-value">{resolveCustomer(selected) || '—'}</span>
               </div>
               <div className="m-kv-row">
                 <span className="m-kv-label">Date</span>
@@ -476,7 +491,7 @@ export function OrdersTab({
                   disabled={busy}
                   onClick={() => createPaymentLink(selected)}
                 >
-                  <CreditCard size={16} /> Generate Sandbox Payment Link
+                  <CreditCard size={15} /> Generate Payment Link
                 </button>
               )}
               {segment === 'orders' && selected.status === 'draft' && (
@@ -825,11 +840,11 @@ function MobilePOSCounter({
                 onClick={() => addItem(p)}
               >
                 {inCart && <span className="m-pos-qty-badge">{inCart.qty}</span>}
-                <div style={{ fontWeight: 650, fontSize: 14, lineHeight: 1.25, paddingRight: 22 }}>
+                <div style={{ fontWeight: 600, fontSize: 'var(--fs-title)', lineHeight: 1.25, paddingRight: 22 }}>
                   {p.name}
                 </div>
-                <div style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>{p.sku || 'Standard'}</div>
-                <div className="mono" style={{ fontSize: 14, fontWeight: 700, color: 'var(--accent-fg)', marginTop: 2 }}>
+                <div style={{ fontSize: 'var(--fs-sub)', color: 'var(--fg-muted)' }}>{p.sku || 'Standard'}</div>
+                <div className="tabular" style={{ fontSize: 'var(--fs-title)', fontWeight: 650, color: 'var(--fg)', marginTop: 2 }}>
                   {formatMoney(p.sale_price_minor ?? p.price_minor ?? 0, p.currency || currency)}
                 </div>
               </button>

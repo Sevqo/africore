@@ -6,10 +6,10 @@ import {
   Check,
   ChevronLeft,
   Clock,
+  MessageSquare,
   Play,
   Plus,
   ShieldAlert,
-  Sparkles,
   Wrench,
   X,
 } from 'lucide-react';
@@ -177,7 +177,7 @@ export function AgentTab({
           className={`m-action-pill${section === 'chat' ? ' is-primary' : ''}`}
           onClick={() => setSection('chat')}
         >
-          <Sparkles size={13} /> Thread
+          <MessageSquare size={13} /> Thread
         </button>
         <button
           type="button"

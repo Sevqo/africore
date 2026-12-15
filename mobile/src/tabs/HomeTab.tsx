@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowUpRight,
   BarChart2,
-  Bot,
+  ChevronRight,
   CreditCard,
   FilePlus2,
   Package,
@@ -42,14 +41,12 @@ export function HomeTab({
   currency,
   onCurrencyChange,
   onNavigateAction,
-  unreadCount,
 }: {
   api: OrgApi;
   scope: string;
   currency: string;
   onCurrencyChange: (c: string) => void;
   onNavigateAction: (target: QuickActionTarget) => void;
-  unreadCount: number;
 }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -57,6 +54,7 @@ export function HomeTab({
   const [intel, setIntel] = useState<any>(null);
   const [invoices, setInvoices] = useState<any[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
+  const [customers, setCustomers] = useState<any[]>([]);
   const [approvalsCount, setApprovalsCount] = useState(0);
   const [lowStockCount, setLowStockCount] = useState(0);
   const [chartMode, setChartMode] = useState<'line' | 'bar'>('line');
@@ -72,14 +70,16 @@ export function HomeTab({
       api(`/intelligence?currency=${encodeURIComponent(currency)}`),
       api('/records/invoices?limit=12'),
       api('/records/orders?limit=8'),
+      api('/records/customers?limit=100'),
       api('/approvals'),
       api('/inventory'),
-    ]).then(([ov, it, inv, ord, app, invy]) => {
+    ]).then(([ov, it, inv, ord, cust, app, invy]) => {
       if (!alive) return;
       if (ov.status === 'fulfilled') setOverview(ov.value);
       if (it.status === 'fulfilled') setIntel(it.value);
       if (inv.status === 'fulfilled') setInvoices(inv.value?.data || []);
       if (ord.status === 'fulfilled') setOrders(ord.value?.data || []);
+      if (cust.status === 'fulfilled') setCustomers(cust.value?.data || []);
       if (app.status === 'fulfilled') {
         const list = app.value?.data || app.value?.approvals || [];
         setApprovalsCount(list.filter((a: any) => a.status === 'pending').length);
@@ -100,6 +100,20 @@ export function HomeTab({
       alive = false;
     };
   }, [scope, currency, refreshTick]);
+
+  const customerMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of customers) {
+      if (c?.id && c?.name) map.set(String(c.id), String(c.name));
+    }
+    return map;
+  }, [customers]);
+
+  const resolveCustomer = (row: any) =>
+    row?.customer_name ||
+    (row?.customer_id ? customerMap.get(String(row.customer_id)) : undefined) ||
+    row?.customer?.name ||
+    '';
 
   const totals = intel?.totals || overview?.totals || {};
   const inflows = totals.confirmed_inflows_minor ?? overview?.confirmed_inflows_minor ?? 0;
@@ -143,22 +157,19 @@ export function HomeTab({
         </div>
       )}
 
-      {/* THE ONLY CARD ON HOME: Hero Revenue & Shopify Smooth Line/Bar Chart */}
+      {/* Hero Revenue & Chart Panel */}
       <section className="m-hero-card">
         <div className="m-hero-top">
-          <span className="m-hero-label">
-            <TrendingUp size={14} color="var(--accent-fg)" />
-            Confirmed inflows
-          </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span className="m-hero-label">Confirmed inflows</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
             <button
               type="button"
               className="m-icon-btn"
-              style={{ width: 28, height: 28 }}
+              style={{ width: 26, height: 26 }}
               aria-label={chartMode === 'line' ? 'Switch to bar chart' : 'Switch to line chart'}
               onClick={() => setChartMode((m) => (m === 'line' ? 'bar' : 'line'))}
             >
-              {chartMode === 'line' ? <BarChart2 size={13} /> : <TrendingUp size={13} />}
+              {chartMode === 'line' ? <BarChart2 size={12} /> : <TrendingUp size={12} />}
             </button>
             <select
               aria-label="Display currency"
@@ -169,9 +180,9 @@ export function HomeTab({
                 border: '1px solid var(--border)',
                 borderRadius: 999,
                 padding: '0 8px',
-                fontSize: 12,
+                fontSize: 11.5,
                 fontWeight: 600,
-                height: 28,
+                height: 26,
               }}
             >
               {SUPPORTED_CURRENCIES.map((c) => (
@@ -183,11 +194,11 @@ export function HomeTab({
             <button
               type="button"
               className="m-icon-btn"
-              style={{ width: 28, height: 28 }}
+              style={{ width: 26, height: 26 }}
               aria-label="Refresh dashboard"
               onClick={() => setRefreshTick((n) => n + 1)}
             >
-              <RefreshCw size={12} />
+              <RefreshCw size={11.5} />
             </button>
           </div>
         </div>
@@ -197,11 +208,14 @@ export function HomeTab({
             {loading && !intel && !overview ? '···' : formatMoney(inflows, currency)}
           </div>
           <div className="m-hero-delta">
-            <span className={`m-pill ${net >= 0 ? 'tone-success' : 'tone-danger'}`}>
+            <span
+              className="tabular"
+              style={{ color: net >= 0 ? 'var(--fg-secondary)' : 'var(--danger)' }}
+            >
               Net {net >= 0 ? '+' : ''}
               {formatMoney(net, currency)}
             </span>
-            {intel?.as_of && <span>As of {formatShortDate(intel.as_of)}</span>}
+            {intel?.as_of && <span>· {formatShortDate(intel.as_of)}</span>}
           </div>
         </div>
 
@@ -236,54 +250,47 @@ export function HomeTab({
         </div>
       </section>
 
-      {/* T3 Code Style Quick Action Pills (Zero Cards!) */}
+      {/* Monochrome T3 Code Quick Action Pills */}
       <div className="m-pill-row" aria-label="Quick actions">
         <button
           type="button"
-          className="m-action-pill is-accent"
+          className="m-action-pill"
           onClick={() => onNavigateAction('new-invoice')}
         >
-          <FilePlus2 size={14} /> Invoice
+          <FilePlus2 size={13} /> Invoice
         </button>
         <button
           type="button"
           className="m-action-pill"
           onClick={() => onNavigateAction('pos')}
         >
-          <CreditCard size={14} /> POS
+          <CreditCard size={13} /> POS
         </button>
         <button
           type="button"
           className="m-action-pill"
           onClick={() => onNavigateAction('new-order')}
         >
-          <ShoppingBag size={14} /> Order
+          <ShoppingBag size={13} /> Order
         </button>
         <button
           type="button"
           className="m-action-pill"
           onClick={() => onNavigateAction('new-expense')}
         >
-          <Wallet size={14} /> Expense
+          <Wallet size={13} /> Expense
         </button>
         <button
           type="button"
           className="m-action-pill"
           onClick={() => onNavigateAction('new-customer')}
         >
-          <UserPlus size={14} /> Customer
-        </button>
-        <button
-          type="button"
-          className="m-action-pill"
-          onClick={() => onNavigateAction('agent')}
-        >
-          <Bot size={14} /> AI Agent
+          <UserPlus size={13} /> Customer
         </button>
       </div>
 
-      {/* Attention Pills (Only shown if items need action) */}
-      {(overdue > 0 || approvalsCount > 0 || lowStockCount > 0 || unreadCount > 0) && (
+      {/* Subtle Attention Pills (Only when overdue / approvals / low stock exist) */}
+      {(overdue > 0 || approvalsCount > 0 || lowStockCount > 0) && (
         <div className="m-pill-row" aria-label="Needs attention">
           {overdue > 0 && (
             <button
@@ -291,13 +298,13 @@ export function HomeTab({
               className="m-action-pill is-danger"
               onClick={() => onNavigateAction('overdue')}
             >
-              <AlertTriangle size={13} /> Overdue {formatMoney(overdue, currency)}
+              <AlertTriangle size={12} /> Overdue {formatMoney(overdue, currency)}
             </button>
           )}
           {approvalsCount > 0 && (
             <button
               type="button"
-              className="m-action-pill is-primary"
+              className="m-action-pill"
               onClick={() => onNavigateAction('approvals')}
             >
               {approvalsCount} pending approval{approvalsCount === 1 ? '' : 's'}
@@ -309,16 +316,7 @@ export function HomeTab({
               className="m-action-pill is-warn"
               onClick={() => onNavigateAction('inventory')}
             >
-              <Package size={13} /> {lowStockCount} low stock
-            </button>
-          )}
-          {unreadCount > 0 && (
-            <button
-              type="button"
-              className="m-action-pill"
-              onClick={() => onNavigateAction('notifications')}
-            >
-              {unreadCount} unread alert{unreadCount === 1 ? '' : 's'}
+              <Package size={12} /> {lowStockCount} low stock
             </button>
           )}
         </div>
@@ -333,7 +331,7 @@ export function HomeTab({
             className="m-section-link"
             onClick={() => onNavigateAction('invoices')}
           >
-            See all <ArrowUpRight size={13} />
+            All <ChevronRight size={13} />
           </button>
         </div>
 
@@ -351,6 +349,7 @@ export function HomeTab({
           <div className="m-flat-list">
             {invoices.slice(0, 5).map((inv) => {
               const tone = statusTone(inv.status);
+              const customerLabel = resolveCustomer(inv);
               return (
                 <button
                   key={inv.id}
@@ -363,7 +362,7 @@ export function HomeTab({
                       {inv.number || inv.reference || `Invoice ${String(inv.id).slice(0, 6)}`}
                     </div>
                     <div className="m-row-sub">
-                      {inv.customer_name || 'Customer'} · Due {formatShortDate(inv.due_date)}
+                      {customerLabel ? `${customerLabel} · ` : ''}Due {formatShortDate(inv.due_date)}
                     </div>
                   </div>
                   <div className="m-row-end">
@@ -392,12 +391,13 @@ export function HomeTab({
               className="m-section-link"
               onClick={() => onNavigateAction('orders')}
             >
-              See all <ArrowUpRight size={13} />
+              All <ChevronRight size={13} />
             </button>
           </div>
           <div className="m-flat-list">
             {orders.slice(0, 5).map((ord) => {
               const tone = statusTone(ord.status);
+              const customerLabel = resolveCustomer(ord);
               return (
                 <button
                   key={ord.id}
@@ -410,7 +410,7 @@ export function HomeTab({
                       {ord.number || `Order ${String(ord.id).slice(0, 6)}`}
                     </div>
                     <div className="m-row-sub">
-                      {ord.customer_name || 'Customer'} ·{' '}
+                      {customerLabel ? `${customerLabel} · ` : ''}
                       {formatShortDate(ord.issue_date || ord.created_at)}
                     </div>
                   </div>

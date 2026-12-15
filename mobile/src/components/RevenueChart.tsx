@@ -6,19 +6,76 @@ export type ChartPoint = {
   value: number;
 };
 
-function buildSmoothPath(points: { x: number; y: number }[]): string {
-  if (points.length === 0) return '';
-  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+/**
+ * Fritsch–Carlson monotone cubic Hermite spline.
+ * Never overshoots flat zeros or dips below the horizontal baseline.
+ */
+function buildMonotonePath(
+  points: { x: number; y: number }[],
+  minY: number,
+  maxY: number,
+): string {
+  const n = points.length;
+  if (n === 0) return '';
+  if (n === 1) return `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)}`;
+  if (n === 2) {
+    return `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)} L ${points[1].x.toFixed(2)} ${points[1].y.toFixed(2)}`;
+  }
+
+  const dx: number[] = [];
+  const dy: number[] = [];
+  const slopes: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const xDiff = Math.max(0.0001, points[i + 1].x - points[i].x);
+    const yDiff = points[i + 1].y - points[i].y;
+    dx.push(xDiff);
+    dy.push(yDiff);
+    slopes.push(yDiff / xDiff);
+  }
+
+  const m: number[] = new Array(n).fill(0);
+  m[0] = slopes[0];
+  m[n - 1] = slopes[n - 2];
+
+  for (let i = 1; i < n - 1; i++) {
+    const s0 = slopes[i - 1];
+    const s1 = slopes[i];
+    if (s0 * s1 <= 0) {
+      m[i] = 0;
+    } else {
+      const w1 = 2 * dx[i] + dx[i - 1];
+      const w2 = dx[i] + 2 * dx[i - 1];
+      m[i] = (w1 + w2) / (w1 / s0 + w2 / s1);
+    }
+  }
+
+  // Clamp tangents to prevent overshoot at flat segments
+  for (let i = 0; i < n - 1; i++) {
+    if (slopes[i] === 0) {
+      m[i] = 0;
+      m[i + 1] = 0;
+    } else {
+      const alpha = m[i] / slopes[i];
+      const beta = m[i + 1] / slopes[i];
+      const dist = alpha * alpha + beta * beta;
+      if (dist > 9) {
+        const tau = 3 / Math.sqrt(dist);
+        m[i] = tau * alpha * slopes[i];
+        m[i + 1] = tau * beta * slopes[i];
+      }
+    }
+  }
+
+  const clampY = (val: number) => Math.max(minY, Math.min(maxY, val));
   let d = `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)}`;
-  for (let i = 0; i < points.length - 1; i++) {
-    const p0 = points[i === 0 ? i : i - 1];
+  for (let i = 0; i < n - 1; i++) {
     const p1 = points[i];
     const p2 = points[i + 1];
-    const p3 = points[i + 2 < points.length ? i + 2 : i + 1];
-    const cp1x = p1.x + (p2.x - p0.x) / 6;
-    const cp1y = p1.y + (p2.y - p0.y) / 6;
-    const cp2x = p2.x - (p3.x - p1.x) / 6;
-    const cp2y = p2.y - (p3.y - p1.y) / 6;
+    const h = dx[i];
+    const cp1x = p1.x + h / 3;
+    const cp1y = clampY(p1.y + (m[i] * h) / 3);
+    const cp2x = p2.x - h / 3;
+    const cp2y = clampY(p2.y - (m[i + 1] * h) / 3);
     d += ` C ${cp1x.toFixed(2)} ${cp1y.toFixed(2)}, ${cp2x.toFixed(2)} ${cp2y.toFixed(2)}, ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
   }
   return d;
@@ -66,7 +123,7 @@ export function RevenueChart({
     return { x, y, ...p };
   });
 
-  const linePath = buildSmoothPath(coords);
+  const linePath = buildMonotonePath(coords, padTop, H - padBottom);
   const areaPath =
     coords.length > 0
       ? `${linePath} L ${coords[coords.length - 1].x.toFixed(2)} ${(H - padBottom).toFixed(2)} L ${coords[0].x.toFixed(2)} ${(H - padBottom).toFixed(2)} Z`
@@ -106,7 +163,7 @@ export function RevenueChart({
       >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.28" />
+            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.16" />
             <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.0" />
           </linearGradient>
         </defs>
@@ -135,7 +192,7 @@ export function RevenueChart({
               d={linePath}
               fill="none"
               stroke="var(--accent)"
-              strokeWidth="2.2"
+              strokeWidth="1.8"
               strokeLinecap="round"
               strokeLinejoin="round"
             />
@@ -148,10 +205,10 @@ export function RevenueChart({
                     <circle
                       cx={pt.x}
                       cy={pt.y}
-                      r={isActive ? 4.5 : 3.5}
+                      r={isActive ? 4 : 3}
                       fill="var(--accent)"
                       stroke="var(--bg-hero)"
-                      strokeWidth="2"
+                      strokeWidth="1.75"
                     />
                   )}
                   <rect

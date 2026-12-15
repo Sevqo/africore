@@ -14,8 +14,8 @@ body,
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
-  font-size: 14.5px;
-  line-height: 1.42;
+  font-size: var(--fs-base);
+  line-height: 1.4;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overscroll-behavior-y: contain;
@@ -126,9 +126,9 @@ button:disabled {
 }
 
 .m-ws-name {
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
+  font-size: var(--fs-nav);
+  font-weight: 650;
+  letter-spacing: -0.02em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -136,8 +136,8 @@ button:disabled {
 }
 
 .m-ws-sub {
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: var(--fs-sub);
+  font-weight: 450;
   color: var(--fg-muted);
 }
 
@@ -145,9 +145,9 @@ button:disabled {
 .m-glass-cluster {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px;
-  height: 40px;
+  gap: 1px;
+  padding: 2px;
+  height: 36px;
   border-radius: var(--radius-pill);
   background: var(--bg-glass);
   backdrop-filter: blur(24px) saturate(180%);
@@ -158,8 +158,8 @@ button:disabled {
 
 .m-cluster-btn {
   position: relative;
-  width: 36px;
-  height: 32px;
+  width: 34px;
+  height: 30px;
   border-radius: var(--radius-pill);
   display: grid;
   place-items: center;
@@ -248,9 +248,9 @@ button:disabled {
 }
 
 .m-subbar-title {
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
+  font-size: calc(var(--fs-nav) + 1px);
+  font-weight: 650;
+  letter-spacing: -0.02em;
   margin: 0;
   flex: 1;
   min-width: 0;
@@ -260,28 +260,41 @@ button:disabled {
 }
 
 /* ==========================================================================
- * Floating Bottom Navigation — Exact T3 Code iOS Glass Pill + Action Circle
+ * Floating Bottom Navigation — Compact (-20%) T3 Code iOS Glass Pill + Circle
  * ========================================================================== */
+.m-dock-fade {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 0;
+  width: 100%;
+  max-width: 540px;
+  height: calc(74px + var(--safe-bottom));
+  z-index: 30;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--bg) 88%, transparent) 62%, var(--bg) 100%);
+}
+
 .m-dock-wrap {
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(14px + var(--safe-bottom));
+  bottom: calc(10px + var(--safe-bottom));
   z-index: 35;
-  width: min(calc(100% - 28px), 440px);
+  width: min(calc(100% - 32px), 340px);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
   pointer-events: none;
 }
 
 .m-dock-pill {
   pointer-events: auto;
   flex: 1;
-  max-width: 312px;
-  height: 56px;
-  padding: 5px;
+  max-width: 248px;
+  height: 44px;
+  padding: 4px;
   border-radius: var(--radius-pill);
   background: var(--bg-glass);
   backdrop-filter: blur(28px) saturate(190%);
@@ -295,7 +308,7 @@ button:disabled {
 }
 
 .m-dock-btn {
-  height: 44px;
+  height: 36px;
   border-radius: var(--radius-pill);
   display: grid;
   place-items: center;
@@ -309,13 +322,13 @@ button:disabled {
 
 .m-dock-btn.is-active {
   background: var(--bg-glass-active);
-  color: var(--accent-fg);
+  color: var(--fg);
 }
 
 .m-dock-fab {
   pointer-events: auto;
-  width: 56px;
-  height: 56px;
+  width: 44px;
+  height: 44px;
   border-radius: var(--radius-pill);
   background: var(--bg-glass);
   backdrop-filter: blur(28px) saturate(190%);
@@ -334,9 +347,9 @@ button:disabled {
 }
 
 .m-dock-fab.is-active {
-  background: var(--brand-blue);
+  background: var(--primary-btn-bg);
   border-color: transparent;
-  color: #ffffff;
+  color: var(--primary-btn-fg);
 }
 
 /* ==========================================================================
@@ -361,19 +374,19 @@ button:disabled {
 }
 
 .m-hero-label {
-  font-size: 13px;
+  font-size: var(--fs-sub);
   font-weight: 500;
   color: var(--fg-secondary);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .m-hero-amount {
-  font-size: 30px;
-  font-weight: 700;
-  letter-spacing: -0.035em;
-  line-height: 1.08;
+  font-size: var(--fs-hero);
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
 
@@ -382,8 +395,9 @@ button:disabled {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12.5px;
-  color: var(--fg-secondary);
+  font-size: var(--fs-sub);
+  color: var(--fg-muted);
+  margin-top: 3px;
 }
 
 .m-chart-wrap {
@@ -393,7 +407,7 @@ button:disabled {
 
 .m-chart-svg {
   width: 100%;
-  height: 126px;
+  height: 104px;
   display: block;
   overflow: visible;
 }
@@ -401,7 +415,7 @@ button:disabled {
 .m-chart-axis {
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--fg-muted);
   margin-top: 4px;
   font-variant-numeric: tabular-nums;
@@ -411,35 +425,35 @@ button:disabled {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
-  padding-top: 12px;
+  padding-top: 10px;
   border-top: 0.5px solid var(--hairline);
 }
 
 .m-hero-stat {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   text-align: left;
 }
 
 .m-hero-stat-label {
-  font-size: 11.5px;
+  font-size: var(--fs-sub);
   color: var(--fg-muted);
 }
 
 .m-hero-stat-val {
-  font-size: 13.5px;
-  font-weight: 650;
+  font-size: var(--fs-title);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.015em;
 }
 
 /* ==========================================================================
- * T3 Code Pill Buttons & Filter Chips (Zero Boxed Cards!)
+ * T3 Code Pill Buttons & Filter Chips (Monochrome, Zero AI Slop!)
  * ========================================================================== */
 .m-pill-row {
   display: flex;
-  gap: 7px;
+  gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
   margin: 0 -16px;
@@ -454,34 +468,35 @@ button:disabled {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 13px;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
   border-radius: var(--radius-pill);
   background: var(--bg-surface);
   border: 1px solid var(--border);
-  color: var(--fg);
-  font-size: 13px;
-  font-weight: 550;
+  color: var(--fg-secondary);
+  font-size: var(--fs-pill);
+  font-weight: 500;
   white-space: nowrap;
-  transition: background 130ms ease, border-color 130ms ease, transform 100ms ease;
+  transition: background 130ms ease, border-color 130ms ease, color 130ms ease, transform 100ms ease;
 }
 
 .m-action-pill:active {
   transform: scale(0.95);
   background: var(--bg-surface-hover);
+  color: var(--fg);
 }
 
 .m-action-pill.is-primary {
-  background: var(--brand-blue);
+  background: var(--primary-btn-bg);
   border-color: transparent;
-  color: #ffffff;
+  color: var(--primary-btn-fg);
 }
 
 .m-action-pill.is-accent {
-  background: var(--accent);
+  background: var(--primary-btn-bg);
   border-color: transparent;
-  color: #ffffff;
+  color: var(--primary-btn-fg);
 }
 
 .m-action-pill.is-active {
@@ -520,20 +535,20 @@ button:disabled {
 }
 
 .m-section-title {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: var(--fs-section);
+  font-weight: 550;
   color: var(--fg-muted);
   margin: 0;
-  letter-spacing: -0.005em;
+  letter-spacing: 0.01em;
 }
 
 .m-section-link {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--accent-fg);
+  gap: 2px;
+  font-size: var(--fs-section);
+  font-weight: 500;
+  color: var(--fg-muted);
 }
 
 .m-flat-list {
@@ -546,9 +561,9 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  min-height: 54px;
+  gap: 11px;
+  padding: 10px 16px;
+  min-height: 48px;
   width: 100%;
   text-align: left;
   border-bottom: 0.5px solid var(--hairline);
@@ -564,9 +579,9 @@ button:disabled {
 }
 
 .m-row-icon {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
   display: grid;
   place-items: center;
   background: var(--bg-surface);
@@ -574,25 +589,13 @@ button:disabled {
   flex-shrink: 0;
 }
 
-.m-row-icon.tone-green {
-  background: var(--accent-soft);
-  color: var(--accent-fg);
-}
-.m-row-icon.tone-blue {
-  background: var(--brand-blue-soft);
-  color: var(--brand-blue);
-}
-.m-row-icon.tone-amber {
-  background: var(--warning-soft);
-  color: var(--warning);
-}
-.m-row-icon.tone-purple {
-  background: var(--agent-soft);
-  color: var(--agent-fg);
-}
+.m-row-icon.tone-green,
+.m-row-icon.tone-blue,
+.m-row-icon.tone-amber,
+.m-row-icon.tone-purple,
 .m-row-icon.tone-danger {
-  background: var(--danger-soft);
-  color: var(--danger);
+  background: var(--bg-surface);
+  color: var(--fg-secondary);
 }
 
 .m-row-main {
@@ -604,9 +607,9 @@ button:disabled {
 }
 
 .m-row-title {
-  font-size: 14.5px;
-  font-weight: 550;
-  letter-spacing: -0.015em;
+  font-size: var(--fs-title);
+  font-weight: 500;
+  letter-spacing: -0.01em;
   color: var(--fg);
   white-space: nowrap;
   overflow: hidden;
@@ -614,7 +617,7 @@ button:disabled {
 }
 
 .m-row-sub {
-  font-size: 12.5px;
+  font-size: var(--fs-sub);
   color: var(--fg-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -625,13 +628,13 @@ button:disabled {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 3px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
 .m-row-amount {
-  font-size: 14px;
-  font-weight: 650;
+  font-size: var(--fs-title);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.015em;
 }
@@ -748,10 +751,10 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 42px;
-  padding: 0 16px;
+  min-height: 40px;
+  padding: 0 15px;
   border-radius: var(--radius-pill);
-  font-size: 14px;
+  font-size: var(--fs-btn);
   font-weight: 600;
   letter-spacing: -0.01em;
   transition: transform 100ms ease, opacity 140ms ease, background 140ms ease;
@@ -767,8 +770,8 @@ button:disabled {
 }
 
 .m-btn-accent {
-  background: var(--accent);
-  color: #ffffff;
+  background: var(--primary-btn-bg);
+  color: var(--primary-btn-fg);
 }
 
 .m-btn-secondary {
@@ -783,9 +786,9 @@ button:disabled {
 }
 
 .m-btn-sm {
-  min-height: 32px;
-  padding: 0 12px;
-  font-size: 12.5px;
+  min-height: 30px;
+  padding: 0 11px;
+  font-size: var(--fs-pill);
 }
 
 .m-btn-block {
@@ -816,18 +819,18 @@ button:disabled {
 
 /* Empty & Skeleton States (Flat, No Card Box) */
 .m-empty {
-  padding: 36px 16px;
+  padding: 32px 16px;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   color: var(--fg-muted);
-  font-size: 13.5px;
+  font-size: var(--fs-sub);
 }
 
 .m-empty-title {
-  font-size: 15px;
+  font-size: var(--fs-title);
   font-weight: 600;
   color: var(--fg);
   margin: 0;
@@ -870,19 +873,19 @@ button:disabled {
 .m-agent-user-bubble {
   align-self: flex-end;
   max-width: 86%;
-  padding: 9px 14px;
+  padding: 9px 13px;
   border-radius: 18px 18px 4px 18px;
   background: var(--bg-surface);
-  font-size: 14.5px;
+  font-size: var(--fs-base);
   line-height: 1.42;
   color: var(--fg);
 }
 
 .m-agent-answer {
-  font-size: 14.5px;
+  font-size: var(--fs-base);
   color: var(--fg);
   white-space: pre-wrap;
-  line-height: 1.52;
+  line-height: 1.5;
 }
 
 .m-tool-pills {

@@ -8,6 +8,11 @@ export function StatusPill({
   label?: string;
 }) {
   const tone = statusTone(status);
-  const toneClass = tone === 'neutral' ? '' : ` tone-${tone}`;
-  return <span className={`m-pill${toneClass}`}>{label || humanize(status)}</span>;
+  const dotClass = tone === 'neutral' ? '' : ` tone-${tone}`;
+  return (
+    <span className="m-status-inline">
+      <span className={`m-status-dot${dotClass}`} aria-hidden="true" />
+      {label || humanize(status)}
+    </span>
+  );
 }

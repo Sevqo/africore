@@ -2,13 +2,13 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
   Box,
+  Briefcase,
   CheckCircle2,
   Mail,
   Package,
   Phone,
   Plus,
   Search,
-  Sparkles,
   Users,
 } from 'lucide-react';
 import type { OrgApi } from '../lib/api';
@@ -41,6 +41,7 @@ export function CatalogTab({
   const [segment, setSegment] = useState<CatalogSegment>(initialSegment);
   const [query, setQuery] = useState('');
   const [items, setItems] = useState<any[]>([]);
+  const [allProducts, setAllProducts] = useState<any[]>([]);
   const [inventorySummary, setInventorySummary] = useState<any>(null);
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -74,7 +75,11 @@ export function CatalogTab({
           const res = await api(`/products?limit=80${query ? '&q=' + encodeURIComponent(query) : ''}`);
           if (alive) setItems(res?.data || []);
         } else if (segment === 'inventory') {
-          const [inv, wh] = await Promise.allSettled([api('/inventory'), api('/inventory/warehouses')]);
+          const [inv, wh, prods] = await Promise.allSettled([
+            api('/inventory'),
+            api('/inventory/warehouses'),
+            api('/products?limit=100'),
+          ]);
           if (!alive) return;
           if (inv.status === 'fulfilled') {
             setInventorySummary(inv.value);
@@ -84,6 +89,7 @@ export function CatalogTab({
             setItems([]);
           }
           if (wh.status === 'fulfilled') setWarehouses(wh.value?.data || wh.value?.warehouses || []);
+          if (prods.status === 'fulfilled') setAllProducts(prods.value?.data || []);
         } else if (segment === 'customers') {
           const res = await api(
             `/records/customers?limit=80${query ? '&q=' + encodeURIComponent(query) : ''}`,
@@ -283,7 +289,7 @@ export function CatalogTab({
           {segment === 'customers' ? (
             <Users size={22} />
           ) : segment === 'crm' ? (
-            <Sparkles size={22} />
+            <Briefcase size={22} />
           ) : (
             <Package size={22} />
           )}
@@ -539,8 +545,22 @@ export function CatalogTab({
           {segment === 'inventory' && (
             <>
               <label className="m-field">
-                <span className="m-field-label">Product ID</span>
-                <input className="m-input mono" name="product_id" placeholder="Select or paste product ID" required />
+                <span className="m-field-label">Product</span>
+                <select
+                  className="m-select"
+                  name="product_id"
+                  required
+                  defaultValue={allProducts[0]?.id || items[0]?.product_id || items[0]?.id || ''}
+                >
+                  {allProducts.length === 0 && items.length === 0 && (
+                    <option value="">Add a product first</option>
+                  )}
+                  {(allProducts.length > 0 ? allProducts : items).map((p: any) => (
+                    <option key={p.id || p.product_id} value={p.id || p.product_id}>
+                      {p.name || p.product_name} {p.sku ? `(${p.sku})` : ''}
+                    </option>
+                  ))}
+                </select>
               </label>
               <div className="m-form-row">
                 <label className="m-field">
