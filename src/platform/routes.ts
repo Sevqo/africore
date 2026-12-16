@@ -591,6 +591,7 @@ platform.get(
           extra_apps: ov?.extra_apps || [],
           revoked_apps: ov?.revoked_apps || [],
           floating_agent_access: ov?.floating_agent_access || 'default',
+          monthly_credit_limit: ov?.monthly_credit_limit ?? null,
           can_use_floating_agent: memberCanUseFloatingAgent(r.role, ov, policyFloatingRoles),
           default_apps: roleDefaultApps(r.role, kind),
           effective_apps: memberAllowedAppIds(r.role, kind, ov),
@@ -693,6 +694,7 @@ platform.patch(
         extra_apps: z.array(z.string().trim().min(1).max(60)).max(40).optional(),
         revoked_apps: z.array(z.string().trim().min(1).max(60)).max(40).optional(),
         floating_agent_access: z.enum(['default', 'allow', 'deny']).optional(),
+        monthly_credit_limit: z.number().int().min(0).max(100_000).nullable().optional(),
       })
       .strict()
       .parse(req.body || {});
@@ -703,7 +705,8 @@ platform.patch(
       body.role === undefined &&
       body.extra_apps === undefined &&
       body.revoked_apps === undefined &&
-      body.floating_agent_access === undefined;
+      body.floating_agent_access === undefined &&
+      body.monthly_credit_limit === undefined;
 
     if (!isSelfUsernameOnly && !['owner', 'admin'].includes(a.role)) {
       fail(403, 'Workspace owner or administrator required');
@@ -769,7 +772,8 @@ platform.patch(
         validatedUsername !== undefined ||
         body.extra_apps !== undefined ||
         body.revoked_apps !== undefined ||
-        body.floating_agent_access !== undefined
+        body.floating_agent_access !== undefined ||
+        body.monthly_credit_limit !== undefined
       ) {
         await saveMemberAccessOverride(a.org, memberId, {
           ...(validatedUsername !== undefined ? { username: validatedUsername } : {}),
@@ -777,6 +781,9 @@ platform.patch(
           ...(body.revoked_apps !== undefined ? { revoked_apps: body.revoked_apps } : {}),
           ...(body.floating_agent_access !== undefined
             ? { floating_agent_access: body.floating_agent_access }
+            : {}),
+          ...(body.monthly_credit_limit !== undefined
+            ? { monthly_credit_limit: body.monthly_credit_limit }
             : {}),
         });
         await audit(a.org, a.actor, 'membership.access_updated', memberId);
@@ -794,6 +801,7 @@ platform.patch(
       extra_apps: override.extra_apps,
       revoked_apps: override.revoked_apps,
       floating_agent_access: override.floating_agent_access,
+      monthly_credit_limit: override.monthly_credit_limit,
       can_use_floating_agent: memberCanUseFloatingAgent(finalRole, override, policyFloatingRoles),
       effective_apps: memberAllowedAppIds(finalRole, kind, override),
     });

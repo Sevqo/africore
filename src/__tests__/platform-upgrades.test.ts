@@ -227,7 +227,7 @@ test('Workspace-scoped unique usernames and mandatory -agent handle enforcement'
   assert.equal(goodAgent.data.agent_handle, 'continua-agent');
 });
 
-test('Role defaults + Admin extra app overrides + Floating Agent RBAC with open Work Discussions @agent', async () => {
+test('Role defaults + Admin overrides + per-member credit cap + Work Discussions @agent, DMs, reactions & pins', async () => {
   // Finance member does NOT have 'marketing' app by default
   const appsBefore = await api(`/api/v1/organizations/${bizOrgA}/apps`, 'GET', undefined, memberCookie);
   assert.equal(appsBefore.status, 200);
@@ -236,7 +236,17 @@ test('Role defaults + Admin extra app overrides + Floating Agent RBAC with open 
     false,
   );
 
-  // Finance member is blocked from Floating Agent runs by default (403)
+  // Finance member IS allowed direct Agent access by default under role defaults,
+  // and owner can explicitly deny Floating Agent access for a specific member
+  const deny = await api(
+    `/api/v1/organizations/${bizOrgA}/team/${memberUserId}`,
+    'PATCH',
+    { floating_agent_access: 'deny' },
+    ownerCookie,
+  );
+  assert.equal(deny.status, 200);
+  assert.equal(deny.data.can_use_floating_agent, false);
+
   const floatBlocked = await api(
     `/api/v1/organizations/${bizOrgA}/agent/runs`,
     'POST',
@@ -245,7 +255,7 @@ test('Role defaults + Admin extra app overrides + Floating Agent RBAC with open 
   );
   assert.equal(floatBlocked.status, 403);
 
-  // BUT Finance member CAN mention @continua-agent inside Work Discussions!
+  // BUT denied member CAN still mention @continua-agent inside Work Discussions!
   const channels = await api(
     `/api/v1/organizations/${bizOrgA}/work/channels`,
     'GET',
@@ -255,6 +265,9 @@ test('Role defaults + Admin extra app overrides + Floating Agent RBAC with open 
   assert.equal(channels.status, 200);
   const general = channels.data.channels.find((c: any) => c.slug === 'general-questions');
   assert.ok(general);
+  // Direct Message channel with owner is automatically surfaced
+  const dmChan = channels.data.channels.find((c: any) => String(c.id).startsWith('dm:'));
+  assert.ok(dmChan, '1:1 Direct Message channel with workspace teammate should be listed');
 
   const mention = await api(
     `/api/v1/organizations/${bizOrgA}/work/channels/${general.id}/messages`,
@@ -265,15 +278,47 @@ test('Role defaults + Admin extra app overrides + Floating Agent RBAC with open 
   assert.equal(mention.status, 201);
   assert.ok(mention.data.agent_reply, 'Every workspace member must get @agent replies in Work Discussions');
 
-  // Owner grants Finance member extra app ('marketing') AND Floating Agent access ('allow')
+  // Toggle emoji reaction + pin message in channel
+  const msgId = mention.data.message.id;
+  const rx = await api(
+    `/api/v1/organizations/${bizOrgA}/work/channels/${general.id}/messages/${msgId}/reactions`,
+    'POST',
+    { emoji: '👍' },
+    ownerCookie,
+  );
+  assert.equal(rx.status, 200);
+  assert.equal(rx.data.reactions[0]?.emoji, '👍');
+  assert.equal(rx.data.reactions[0]?.count, 1);
+
+  const pinned = await api(
+    `/api/v1/organizations/${bizOrgA}/work/channels/${general.id}/messages/${msgId}`,
+    'PATCH',
+    { pinned: true },
+    ownerCookie,
+  );
+  assert.equal(pinned.status, 200);
+  assert.equal(pinned.data.pinned, true);
+
+  // Slash command (/recap) triggers @agent recap automatically
+  const slashRecap = await api(
+    `/api/v1/organizations/${bizOrgA}/work/channels/${general.id}/messages`,
+    'POST',
+    { body: '/recap', currency: 'KES' },
+    memberCookie,
+  );
+  assert.equal(slashRecap.status, 201);
+  assert.ok(slashRecap.data.agent_reply, '/recap slash command should produce an agent channel summary');
+
+  // Owner grants Finance member extra app ('marketing'), Floating Agent access ('allow'), AND sets monthly credit cap = 10
   const grant = await api(
     `/api/v1/organizations/${bizOrgA}/team/${memberUserId}`,
     'PATCH',
-    { extra_apps: ['marketing'], floating_agent_access: 'allow' },
+    { extra_apps: ['marketing'], floating_agent_access: 'allow', monthly_credit_limit: 10 },
     ownerCookie,
   );
   assert.equal(grant.status, 200);
   assert.equal(grant.data.can_use_floating_agent, true);
+  assert.equal(grant.data.monthly_credit_limit, 10);
   assert.ok(grant.data.effective_apps.includes('marketing'));
 
   const appsAfter = await api(`/api/v1/organizations/${bizOrgA}/apps`, 'GET', undefined, memberCookie);
@@ -290,6 +335,21 @@ test('Role defaults + Admin extra app overrides + Floating Agent RBAC with open 
     memberCookie,
   );
   assert.equal(floatAllowed.status, 201);
+
+  // If owner lowers member's monthly credit cap to 0, further direct runs are blocked with 429
+  await api(
+    `/api/v1/organizations/${bizOrgA}/team/${memberUserId}`,
+    'PATCH',
+    { monthly_credit_limit: 0 },
+    ownerCookie,
+  );
+  const quotaBlocked = await api(
+    `/api/v1/organizations/${bizOrgA}/agent/runs`,
+    'POST',
+    { prompt: 'Check overdue invoices', currency: 'KES' },
+    memberCookie,
+  );
+  assert.equal(quotaBlocked.status, 429);
 });
 
 test('Hermes continuous learning memory, privacy guardrails, voice transcribe, image attachments, and fetch_document', async () => {

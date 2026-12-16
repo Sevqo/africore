@@ -6,10 +6,12 @@ import {
   Check,
   ChevronLeft,
   Clock,
+  Lock,
   MessageSquare,
   Play,
   Plus,
   ShieldAlert,
+  Sliders,
   Wrench,
   X,
 } from 'lucide-react';
@@ -17,13 +19,27 @@ import type { OrgApi } from '../lib/api';
 import { formatRelativeTime } from '../lib/format';
 import { StatusPill } from '../components/StatusPill';
 
-type AgentSection = 'chat' | 'approvals' | 'routines' | 'memory';
+type AgentSection = 'chat' | 'approvals' | 'routines' | 'controls';
+
+const ALL_ROLES = [
+  'owner',
+  'admin',
+  'finance',
+  'accountant',
+  'hr',
+  'operations',
+  'sales',
+  'inventory_manager',
+  'support_agent',
+  'marketing_manager',
+  'viewer',
+];
 
 const STARTER_PROMPTS = [
-  'Summarize my cash flow and overdue invoices',
-  'Which customers have open balances?',
-  'Check low stock and pending orders',
-  'Draft a payment reminder for overdue invoices',
+  'Analyze my business performance and receivables',
+  'Which invoices are overdue and need follow-up?',
+  'Check inventory stock and low-stock items',
+  'Schedule a team review meeting tomorrow at 10am',
 ];
 
 export function AgentTab({
@@ -33,6 +49,7 @@ export function AgentTab({
   workspaceKind = 'business',
   workspaceName = 'AfriCore',
   onBack,
+  onOpenChat,
 }: {
   api: OrgApi;
   scope: string;
@@ -40,8 +57,10 @@ export function AgentTab({
   workspaceKind?: 'business' | 'personal' | 'developer';
   workspaceName?: string;
   onBack?: () => void;
+  onOpenChat?: () => void;
 }) {
   const [section, setSection] = useState<AgentSection>('chat');
+  const [overview, setOverview] = useState<any>(null);
   const [runs, setRuns] = useState<any[]>([]);
   const [approvals, setApprovals] = useState<any[]>([]);
   const [routines, setRoutines] = useState<any[]>([]);
@@ -50,6 +69,7 @@ export function AgentTab({
   const [showStarters, setShowStarters] = useState(false);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [savingPolicy, setSavingPolicy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [revision, setRevision] = useState(0);
@@ -59,24 +79,36 @@ export function AgentTab({
     setLoading(true);
     setError('');
 
-    Promise.allSettled([
-      api('/agent/runs?limit=25'),
-      api('/agent/approvals'),
-      api('/agent/routines'),
-      api('/agent/memory'),
-    ]).then(([rRes, aRes, rtRes, mRes]) => {
-      if (!alive) return;
-      if (rRes.status === 'fulfilled') setRuns(rRes.value?.data || []);
-      if (aRes.status === 'fulfilled') setApprovals(aRes.value?.data || []);
-      if (rtRes.status === 'fulfilled') setRoutines(rtRes.value?.data || []);
-      if (mRes.status === 'fulfilled') setMemories(mRes.value?.data || []);
-      setLoading(false);
-    });
+    api('/agent/overview')
+      .then((ov) => {
+        if (!alive) return;
+        setOverview(ov);
+        setRuns(Array.isArray(ov?.runs) ? ov.runs : []);
+        setApprovals(Array.isArray(ov?.approvals) ? ov.approvals : []);
+        setRoutines(Array.isArray(ov?.routines) ? ov.routines : []);
+        setMemories(Array.isArray(ov?.memory) ? ov.memory : []);
+        setLoading(false);
+      })
+      .catch(async () => {
+        // Fallback for minimal workspaces
+        const [rRes, aRes, rtRes, mRes] = await Promise.allSettled([
+          api('/agent/runs?limit=25'),
+          api('/agent/approvals'),
+          api('/agent/routines'),
+          api('/agent/memory'),
+        ]);
+        if (!alive) return;
+        if (rRes.status === 'fulfilled') setRuns(rRes.value?.data || []);
+        if (aRes.status === 'fulfilled') setApprovals(aRes.value?.data || []);
+        if (rtRes.status === 'fulfilled') setRoutines(rtRes.value?.data || []);
+        if (mRes.status === 'fulfilled') setMemories(mRes.value?.data || []);
+        setLoading(false);
+      });
 
     return () => {
       alive = false;
     };
-  }, [scope, revision]);
+  }, [api, scope, revision]);
 
   async function sendPrompt(textOverride?: string) {
     const message = (textOverride ?? prompt).trim();
@@ -88,38 +120,28 @@ export function AgentTab({
     setShowStarters(false);
 
     try {
-      let result: any;
-      try {
-        result = await api('/agent/runs', 'POST', {
-          goal: message,
-          prompt: message,
-          mode: 'interactive',
-          currency,
-        });
-      } catch {
-        result = await api('/assistant', 'POST', {
-          question: message,
-          currency,
-        });
-      }
+      const result = await api('/agent/runs', 'POST', {
+        prompt: message,
+        currency,
+        computer_use: true,
+        stage_in_sandbox: false,
+        input_modality: 'text',
+      });
 
-      const syntheticRun = {
-        id: result?.id || result?.run?.id || 'run-' + Date.now(),
-        goal: message,
-        status: result?.status || result?.run?.status || 'completed',
-        summary:
-          result?.summary ||
-          result?.answer ||
-          result?.run?.summary ||
-          result?.response ||
-          'Completed request.',
-        tools: result?.tools || result?.steps || [],
-        created_at: new Date().toISOString(),
+      const savedRun = {
+        id: result?.id || 'run-' + Date.now(),
+        prompt: result?.prompt || message,
+        status: result?.status || 'completed',
+        summary: result?.summary || 'Completed request.',
+        steps: result?.steps || [],
+        result: result?.result || {},
+        credits_used: result?.credits_used ?? 0,
+        created_at: result?.created_at || new Date().toISOString(),
       };
-      setRuns((prev) => [syntheticRun, ...prev.filter((r) => r.id !== syntheticRun.id)]);
+      setRuns((prev) => [savedRun, ...prev.filter((r) => r.id !== savedRun.id)]);
       setRevision((n) => n + 1);
     } catch (err) {
-      setError((err as Error).message || 'Unable to run assistant right now.');
+      setError((err as Error).message || 'Unable to run agent right now.');
     } finally {
       setSending(false);
     }
@@ -132,7 +154,7 @@ export function AgentTab({
         decision,
         note: `Decided from AfriCore Mobile (${decision})`,
       });
-      setNotice(decision === 'approve' ? 'Action approved.' : 'Action rejected.');
+      setNotice(decision === 'approve' ? 'Action approved & executed.' : 'Action rejected.');
       setRevision((n) => n + 1);
     } catch (err) {
       setError((err as Error).message);
@@ -143,10 +165,24 @@ export function AgentTab({
     setError('');
     try {
       await api(`/agent/routines/${id}/run`, 'POST', {});
-      setNotice('Routine triggered.');
+      setNotice('Routine executed.');
       setRevision((n) => n + 1);
     } catch (err) {
       setError((err as Error).message);
+    }
+  }
+
+  async function patchPolicy(patch: Record<string, unknown>) {
+    setSavingPolicy(true);
+    setError('');
+    try {
+      await api('/agent/permissions', 'PUT', patch);
+      setNotice('Agent permissions updated.');
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSavingPolicy(false);
     }
   }
 
@@ -156,17 +192,28 @@ export function AgentTab({
   }
 
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
+  const policy = overview?.policy;
+  const billing = overview?.billing;
+  const memberCredits = overview?.member_credit_usage;
+  const canUseDirect = overview ? overview.can_use_floating_agent !== false : true;
+  const canManagePolicy = Boolean(overview?.can_manage_policy);
+  const agentHandle = policy?.agent_handle || 'workspace-agent';
 
   return (
     <>
       {onBack && (
         <div className="m-subbar">
           <button type="button" className="m-back-btn" aria-label="Back" onClick={onBack}>
-            <ChevronLeft size={18} />
+            <ChevronLeft size={17} />
           </button>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <h2 className="m-subbar-title">AfriCore Agent</h2>
-            <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{workspaceName}</div>
+            <h2 className="m-subbar-title">{policy?.agent_display_name || 'AfriCore Agent'}</h2>
+            <div className="m-row-sub">
+              {workspaceName}
+              {billing && typeof billing.remaining_credits === 'number'
+                ? ` · ${billing.remaining_credits} credits left`
+                : ''}
+            </div>
           </div>
         </div>
       )}
@@ -197,10 +244,10 @@ export function AgentTab({
             </button>
             <button
               type="button"
-              className={`m-action-pill${section === 'memory' ? ' is-primary' : ''}`}
-              onClick={() => setSection('memory')}
+              className={`m-action-pill${section === 'controls' ? ' is-primary' : ''}`}
+              onClick={() => setSection('controls')}
             >
-              <Brain size={13} /> Memory
+              <Sliders size={13} /> Controls
             </button>
           </>
         )}
@@ -211,7 +258,28 @@ export function AgentTab({
 
       {section === 'chat' && (
         <div className="m-agent-feed">
-          {pendingApprovals.length > 0 && (
+          {!canUseDirect && !loading && (
+            <div className="m-empty" style={{ paddingTop: 24 }}>
+              <Lock size={22} />
+              <p className="m-empty-title">Direct Agent restricted for your role</p>
+              <span>
+                Your workspace owner controls direct Agent access to manage credits. You can still
+                tag <strong>@{agentHandle}</strong> inside Team Chat anytime.
+              </span>
+              {onOpenChat && (
+                <button
+                  type="button"
+                  className="m-btn m-btn-primary m-btn-sm"
+                  style={{ marginTop: 8 }}
+                  onClick={onOpenChat}
+                >
+                  Open Team Chat
+                </button>
+              )}
+            </div>
+          )}
+
+          {canUseDirect && pendingApprovals.length > 0 && (
             <button
               type="button"
               className="m-action-pill is-primary"
@@ -223,10 +291,10 @@ export function AgentTab({
             </button>
           )}
 
-          {(runs.length === 0 || showStarters) && !loading && (
+          {canUseDirect && (runs.length === 0 || showStarters) && !loading && (
             <div className="m-section">
               <div className="m-section-head">
-                <h3 className="m-section-title">Suggested prompts</h3>
+                <h3 className="m-section-title">Operator &amp; Analyst starters</h3>
               </div>
               <div className="m-flat-list">
                 {STARTER_PROMPTS.map((starter) => (
@@ -241,47 +309,92 @@ export function AgentTab({
                         {starter}
                       </span>
                     </span>
-                    <ArrowUp size={15} color="var(--fg-muted)" />
+                    <ArrowUp size={14} color="var(--fg-muted)" />
                   </button>
                 ))}
               </div>
             </div>
           )}
 
-          {runs.map((run) => (
-            <article key={run.id} className="m-agent-entry">
-              <div className="m-agent-user-bubble">{run.goal || run.prompt || 'Workspace task'}</div>
+          {runs.map((run) => {
+            const suggestions: string[] = Array.isArray(run.result?.suggestions)
+              ? run.result.suggestions
+              : [];
+            const approvalId: string | null = run.result?.approval_id || null;
+            return (
+              <article key={run.id} className="m-agent-entry">
+                <div className="m-agent-user-bubble">{run.prompt || 'Workspace task'}</div>
 
-              {Array.isArray(run.tools || run.steps) && (run.tools || run.steps).length > 0 && (
-                <div className="m-tool-pills">
-                  {(run.tools || run.steps).slice(0, 5).map((step: any, i: number) => (
-                    <span key={i} className="m-tool-pill">
-                      <Wrench size={10} />
-                      {typeof step === 'string' ? step : step.tool || step.name || `step_${i + 1}`}
-                    </span>
-                  ))}
+                {Array.isArray(run.steps) && run.steps.length > 0 && (
+                  <div className="m-tool-pills">
+                    {run.steps.slice(0, 4).map((step: any, i: number) => (
+                      <span key={i} className="m-tool-pill">
+                        <Wrench size={10} />
+                        {typeof step === 'string' ? step : step.label || step.phase || `step_${i + 1}`}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div className="m-agent-answer">
+                  {run.summary || 'Run recorded in workspace history.'}
                 </div>
-              )}
 
-              <div className="m-agent-answer">
-                {run.summary || run.final_answer || run.output || 'Run recorded in workspace history.'}
-              </div>
+                {run.status === 'needs_input' && suggestions.length > 0 && (
+                  <div className="m-pill-row" style={{ margin: '2px -16px 0' }}>
+                    {suggestions.map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        className="m-action-pill"
+                        onClick={() => void sendPrompt(s)}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  fontSize: 11.5,
-                  color: 'var(--fg-muted)',
-                }}
-              >
-                <Bot size={12} />
-                <span>{formatRelativeTime(run.created_at)}</span>
-                <StatusPill status={run.status || 'completed'} />
-              </div>
-            </article>
-          ))}
+                {run.status === 'awaiting_approval' && approvalId && (
+                  <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                    <button
+                      type="button"
+                      className="m-btn m-btn-primary m-btn-sm"
+                      style={{ flex: 1 }}
+                      onClick={() => void decideApproval(approvalId, 'approve')}
+                    >
+                      <Check size={13} /> Approve &amp; Run
+                    </button>
+                    <button
+                      type="button"
+                      className="m-btn m-btn-secondary m-btn-sm"
+                      style={{ flex: 1 }}
+                      onClick={() => void decideApproval(approvalId, 'reject')}
+                    >
+                      <X size={13} /> Reject
+                    </button>
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    fontSize: 'var(--fs-sub)',
+                    color: 'var(--fg-muted)',
+                  }}
+                >
+                  <Bot size={12} />
+                  <span>{formatRelativeTime(run.created_at)}</span>
+                  <StatusPill status={run.status || 'completed'} />
+                  {typeof run.credits_used === 'number' && run.credits_used > 0 && (
+                    <span className="tabular">{run.credits_used} cr</span>
+                  )}
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
 
@@ -297,32 +410,39 @@ export function AgentTab({
               <div
                 key={app.id}
                 className="m-flat-row"
-                style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}
+                style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <strong style={{ fontSize: 14.5 }}>{app.action || app.tool || 'Proposed action'}</strong>
+                  <strong style={{ fontSize: 'var(--fs-title)' }}>
+                    {app.action_summary || app.tool_name || 'Proposed action'}
+                  </strong>
                   <StatusPill status={app.status} />
                 </div>
-                <div style={{ fontSize: 13, color: 'var(--fg-secondary)' }}>
-                  {app.reason || app.summary || JSON.stringify(app.payload || {}).slice(0, 140)}
-                </div>
+                {app.payload?.params && (
+                  <div className="m-row-sub" style={{ whiteSpace: 'normal' }}>
+                    {Object.entries(app.payload.params)
+                      .slice(0, 4)
+                      .map(([k, v]) => `${k.replaceAll('_', ' ')}: ${String(v)}`)
+                      .join(' · ')}
+                  </div>
+                )}
                 {app.status === 'pending' && (
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button
                       type="button"
-                      className="m-btn m-btn-accent m-btn-sm"
+                      className="m-btn m-btn-primary m-btn-sm"
                       style={{ flex: 1 }}
-                      onClick={() => decideApproval(app.id, 'approve')}
+                      onClick={() => void decideApproval(app.id, 'approve')}
                     >
-                      <Check size={14} /> Approve
+                      <Check size={13} /> Approve
                     </button>
                     <button
                       type="button"
                       className="m-btn m-btn-danger m-btn-sm"
                       style={{ flex: 1 }}
-                      onClick={() => decideApproval(app.id, 'reject')}
+                      onClick={() => void decideApproval(app.id, 'reject')}
                     >
-                      <X size={14} /> Reject
+                      <X size={13} /> Reject
                     </button>
                   </div>
                 )}
@@ -337,19 +457,20 @@ export function AgentTab({
           {routines.length === 0 ? (
             <div className="m-empty">
               <p className="m-empty-title">No scheduled routines</p>
-              <span>Recurring AI routines configured in your workspace appear here.</span>
+              <span>Recurring Townie-style business briefings &amp; routines appear here.</span>
             </div>
           ) : (
             routines.map((rt) => (
               <div key={rt.id} className="m-flat-row">
                 <div className="m-row-main">
                   <div className="m-row-title">{rt.name || rt.title}</div>
-                  <div className="m-row-sub">{rt.schedule || rt.cron || 'On demand'}</div>
+                  <div className="m-row-sub">{rt.schedule_label || rt.schedule || 'On demand'}</div>
                 </div>
                 <button
                   type="button"
                   className="m-btn m-btn-secondary m-btn-sm"
-                  onClick={() => triggerRoutine(rt.id)}
+                  disabled={!canUseDirect}
+                  onClick={() => void triggerRoutine(rt.id)}
                 >
                   <Play size={12} /> Run
                 </button>
@@ -359,30 +480,156 @@ export function AgentTab({
         </div>
       )}
 
-      {section === 'memory' && (
-        <div className="m-flat-list">
-          {memories.length === 0 ? (
-            <div className="m-empty">
-              <p className="m-empty-title">No saved memory facts</p>
-              <span>Workspace preferences and durable notes appear here.</span>
-            </div>
-          ) : (
-            memories.map((m) => (
-              <div key={m.id} className="m-flat-row">
-                <div className="m-row-main">
-                  <div className="m-row-title">{m.key || m.category || 'Workspace note'}</div>
-                  <div className="m-row-sub" style={{ whiteSpace: 'normal' }}>
-                    {m.content || m.value}
-                  </div>
-                </div>
+      {section === 'controls' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <section className="m-section">
+            <h3 className="m-section-title">Credits &amp; quota</h3>
+            <div className="m-kv-list">
+              <div className="m-kv-row">
+                <span className="m-kv-label">Workspace credits left</span>
+                <span className="m-kv-value tabular">
+                  {billing?.remaining_credits ?? '—'} / {billing?.total_credits_available ?? '—'}
+                </span>
               </div>
-            ))
+              <div className="m-kv-row">
+                <span className="m-kv-label">Your monthly usage</span>
+                <span className="m-kv-value tabular">
+                  {memberCredits?.used ?? 0}
+                  {memberCredits?.limit !== null && memberCredits?.limit !== undefined
+                    ? ` / ${memberCredits.limit} cr`
+                    : ' cr (unlimited)'}
+                </span>
+              </div>
+              <div className="m-kv-row">
+                <span className="m-kv-label">Channel handle</span>
+                <span className="m-kv-value mono">@{agentHandle}</span>
+              </div>
+            </div>
+          </section>
+
+          {canManagePolicy && policy && (
+            <>
+              <section className="m-section">
+                <h3 className="m-section-title" style={{ marginBottom: 6 }}>
+                  Autonomy mode
+                </h3>
+                <div className="m-pill-row">
+                  {(['read_only', 'supervised', 'autonomous'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      disabled={savingPolicy}
+                      className={`m-action-pill${policy.autonomy_mode === mode ? ' is-active' : ''}`}
+                      onClick={() => void patchPolicy({ autonomy_mode: mode })}
+                    >
+                      {mode.replaceAll('_', ' ')}
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <section className="m-section">
+                <h3 className="m-section-title" style={{ marginBottom: 4 }}>
+                  Roles with direct Agent access
+                </h3>
+                <div className="m-row-sub" style={{ whiteSpace: 'normal', marginBottom: 6 }}>
+                  Unselected roles can still tag @{agentHandle} in Team Chat without burning direct
+                  Agent credits.
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {ALL_ROLES.map((r) => {
+                    const activeRoles: string[] = policy.floating_agent_roles || ['owner', 'admin'];
+                    const enabled = r === 'owner' || activeRoles.includes(r);
+                    return (
+                      <button
+                        key={r}
+                        type="button"
+                        disabled={savingPolicy || r === 'owner'}
+                        className={`m-action-pill${enabled ? ' is-active' : ''}`}
+                        onClick={() => {
+                          const next = enabled
+                            ? activeRoles.filter((x) => x !== r)
+                            : [...new Set([...activeRoles, r])];
+                          void patchPolicy({ floating_agent_roles: next });
+                        }}
+                      >
+                        {enabled ? '✓ ' : '+ '}
+                        {r.replaceAll('_', ' ')}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className="m-section">
+                <h3 className="m-section-title">Per-role monthly credit caps</h3>
+                <div className="m-flat-list">
+                  {ALL_ROLES.filter((r) => r !== 'owner').map((r) => {
+                    const currentCap = policy.role_credit_limits?.[r] ?? null;
+                    return (
+                      <div key={r} className="m-flat-row">
+                        <div className="m-row-main">
+                          <div className="m-row-title" style={{ textTransform: 'capitalize' }}>
+                            {r.replaceAll('_', ' ')}
+                          </div>
+                          <div className="m-row-sub">
+                            {currentCap === null ? 'Uses workspace pool' : `Capped at ${currentCap} credits/mo`}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          {[null, 20, 50, 100].map((cap) => (
+                            <button
+                              key={String(cap)}
+                              type="button"
+                              disabled={savingPolicy}
+                              className={`m-action-pill${currentCap === cap ? ' is-active' : ''}`}
+                              style={{ height: 26, padding: '0 8px', fontSize: 11 }}
+                              onClick={() =>
+                                void patchPolicy({
+                                  role_credit_limits: {
+                                    ...(policy.role_credit_limits || {}),
+                                    [r]: cap,
+                                  },
+                                })
+                              }
+                            >
+                              {cap === null ? '∞' : cap}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            </>
+          )}
+
+          {memories.length > 0 && (
+            <section className="m-section">
+              <h3 className="m-section-title">
+                <Brain size={12} style={{ verticalAlign: -1, marginRight: 4 }} />
+                Learned memory · {memories.length}
+              </h3>
+              <div className="m-flat-list">
+                {memories.slice(0, 8).map((m) => (
+                  <div key={m.id} className="m-flat-row">
+                    <div className="m-row-main">
+                      <div className="m-row-title">{m.category || 'Memory'}</div>
+                      <div className="m-row-sub" style={{ whiteSpace: 'normal' }}>
+                        {m.content}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
           )}
         </div>
       )}
 
-      {/* Exact T3 Code iOS Floating Glass Composer (Matches IMG_5555.png) */}
-      {section === 'chat' && (
+      {/* T3 Code iOS Floating Glass Composer */}
+      {section === 'chat' && canUseDirect && (
         <div className="m-composer-dock">
           <form className="m-composer-glass" onSubmit={handleSubmit}>
             <textarea
@@ -406,10 +653,10 @@ export function AgentTab({
                   aria-label="Quick prompts"
                   onClick={() => setShowStarters((v) => !v)}
                 >
-                  <Plus size={18} />
+                  <Plus size={17} />
                 </button>
-                <span style={{ fontSize: 12.5, color: 'var(--fg-secondary)', fontWeight: 550 }}>
-                  AfriCore AI · {currency}
+                <span style={{ fontSize: 'var(--fs-sub)', color: 'var(--fg-secondary)', fontWeight: 550 }}>
+                  @{agentHandle} · {currency}
                 </span>
               </div>
               <button
@@ -418,7 +665,7 @@ export function AgentTab({
                 disabled={sending || !prompt.trim()}
                 aria-label="Send message"
               >
-                <ArrowUp size={17} />
+                <ArrowUp size={16} />
               </button>
             </div>
           </form>

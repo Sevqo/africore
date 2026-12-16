@@ -44,7 +44,29 @@ export function CrmEntryDetails({
     [tab, setTab] = useState<'notes' | 'activities' | 'history'>('notes'),
     [quotes, setQuotes] = useState<any[]>([]),
     [customerMode, setCustomerMode] = useState<'existing' | 'new'>('existing'),
-    [quoteError, setQuoteError] = useState('');
+    [quoteError, setQuoteError] = useState(''),
+    [creatingQuote, setCreatingQuote] = useState(false);
+
+  async function generateQuotationFromDeal() {
+    setCreatingQuote(true);
+    setQuoteError('');
+    try {
+      const res = await api(
+        '/crm/entries/' + entry.id + '/quotation',
+        'POST',
+        { expected_version: entry.version },
+        { 'Idempotency-Key': crypto.randomUUID() },
+      );
+      refresh();
+      if (res?.quotation?.id) {
+        openQuotation(res.quotation.id);
+      }
+    } catch (e) {
+      setQuoteError((e as Error).message || 'Could not generate quotation from this opportunity.');
+    } finally {
+      setCreatingQuote(false);
+    }
+  }
   useEffect(() => {
     let current = true;
     setHistory(null);
@@ -159,9 +181,18 @@ export function CrmEntryDetails({
       </div>
       <div className="crm-document-actions">
         {entry.kind === 'opportunity' && salesEnabled && (
-          <button className="secondary-button" disabled={!writable} onClick={newQuotation}>
-            New quotation
-          </button>
+          <>
+            <button
+              className="button"
+              disabled={!writable || creatingQuote}
+              onClick={() => void generateQuotationFromDeal()}
+            >
+              {creatingQuote ? 'Creating quotation…' : 'Create quotation'}
+            </button>
+            <button className="secondary-button" disabled={!writable} onClick={newQuotation}>
+              Manual quotation
+            </button>
+          </>
         )}
         {entry.kind === 'opportunity' && entry.status === 'open' && (
           <>

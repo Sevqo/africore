@@ -163,6 +163,9 @@ for (const suffix of [
   'POST /work/channels',
   'GET /work/channels/:channelId/messages',
   'POST /work/channels/:channelId/messages',
+  'POST /work/channels/:channelId/messages/:messageId/reactions',
+  'PATCH /work/channels/:channelId/messages/:messageId',
+  'DELETE /work/channels/:channelId/messages/:messageId',
 ]) {
   const [method, path] = suffix.split(' '),
     key = method + ' /organizations/:org' + path;

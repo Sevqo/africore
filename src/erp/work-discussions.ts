@@ -4,10 +4,12 @@ import { dbAll, dbGet } from '../db/adapter';
 import { audit, fail, type Access } from '../platform/auth';
 import { deriveUsername, getUserAvatarProfiles } from '../platform/profile-avatar';
 import {
+  getMemberAccessOverride,
   getWorkspaceMemberOverrides,
+  memberCanUseApp,
   resolveWorkspaceUsernames,
 } from '../platform/member-access';
-import { all, create } from '../operations/store';
+import { all, change, create, get } from '../operations/store';
 import { financialSnapshot } from '../operations/intelligence';
 import { notify } from '../operations/automation';
 import { authorize, insert, read, visible } from './store';
@@ -216,6 +218,30 @@ export async function listWorkChannels(a: Access) {
 
   const projectChannels = await buildProjectChannels(a, countsByChannel);
 
+  // Build 1:1 Direct Message channels for teammates with active DM history or quick DM access
+  const dmChannels: any[] = [];
+  const otherMembers = members.filter((m) => m.id !== a.actor);
+  for (let idx = 0; idx < otherMembers.length; idx++) {
+    const peer = otherMembers[idx];
+    const pair = [a.actor, peer.id].sort();
+    const dmId = `dm:${pair[0]}:${pair[1]}`;
+    dmChannels.push({
+      id: dmId,
+      slug: `dm-${peer.username}`,
+      name: peer.display_name,
+      category: 'DIRECT MESSAGES',
+      topic: `Direct message with @${peer.username} (${peer.role})`,
+      icon: 'users',
+      peer_id: peer.id,
+      peer_username: peer.username,
+      peer_role: peer.role,
+      peer_avatar_url: peer.avatar_url || '',
+      message_count: countsByChannel.get(dmId) || 0,
+      position: 200 + idx,
+      created_at: new Date().toISOString(),
+    });
+  }
+
   const sortedChannels = [...channels]
     .sort(
       (x, y) =>
@@ -232,7 +258,8 @@ export async function listWorkChannels(a: Access) {
       message_count: countsByChannel.get(c.id) || 0,
       created_at: c.created_at,
     }))
-    .concat(projectChannels);
+    .concat(projectChannels)
+    .concat(dmChannels);
 
   const currentMember = members.find((m) => m.id === a.actor) || null;
 
@@ -286,6 +313,30 @@ export async function createWorkChannel(a: Access, input: unknown) {
 }
 
 async function resolveChannelOrProject(a: Access, channelId: string) {
+  if (channelId.startsWith('dm:')) {
+    const parts = channelId.split(':');
+    if (parts.length !== 3) return null;
+    const [, u1, u2] = parts;
+    const sorted = [u1, u2].sort();
+    if (!sorted.includes(a.actor) || u1 === u2) {
+      return fail(403, 'Direct message channel is private to its two participants');
+    }
+    const members = await loadWorkspaceMembersWithAvatars(a.org);
+    const peerId = sorted[0] === a.actor ? sorted[1] : sorted[0];
+    const peer = members.find((m) => m.id === peerId);
+    if (!peer) return fail(404, 'Direct message participant not found in this workspace');
+    return {
+      id: `dm:${sorted[0]}:${sorted[1]}`,
+      project_id: null as string | null,
+      project_obj: null as any,
+      dm_peer: peer,
+      slug: `dm-${peer.username}`,
+      name: peer.display_name,
+      category: 'DIRECT MESSAGES',
+      topic: `Direct message with @${peer.username} (${peer.role})`,
+      icon: 'users',
+    };
+  }
   if (channelId.startsWith('project:')) {
     const projectId = channelId.slice('project:'.length);
     const p = await read(a, projectId, 'work_project');
@@ -358,9 +409,11 @@ export async function listWorkChannelMessages(a: Access, channelId: string) {
   ]);
 
   const memberById = new Map(members.map((m) => [m.id, m]));
-  const channelMsgs = channelMsgsRaw.slice(-150);
+  const channelMsgs = channelMsgsRaw.filter((m: any) => !m.deleted).slice(-150);
   const byId = new Map(channelMsgs.map((m) => [m.id, m]));
-  const formatted = channelMsgs.map((m) => formatChannelMessage(m, memberById, byId, policy));
+  const formatted = channelMsgs.map((m) =>
+    formatChannelMessage(m, memberById, byId, policy, a.actor),
+  );
 
   return {
     channel: {
@@ -384,6 +437,7 @@ function formatChannelMessage(
   memberById: Map<string, any>,
   byId: Map<string, any>,
   policy: { agent_handle: string; agent_display_name: string },
+  viewerActorId = '',
 ) {
   const isAgent = !!m.is_agent;
   const member = !isAgent ? memberById.get(String(m.author_id || '')) : null;
@@ -392,6 +446,15 @@ function formatChannelMessage(
     replySource && !replySource.is_agent
       ? memberById.get(String(replySource.author_id || ''))
       : null;
+  const rawReactions: Record<string, string[]> =
+    m.reactions && typeof m.reactions === 'object' ? m.reactions : {};
+  const reactions = Object.entries(rawReactions)
+    .filter(([, users]) => Array.isArray(users) && users.length > 0)
+    .map(([emoji, users]) => ({
+      emoji,
+      count: users.length,
+      reacted: viewerActorId ? users.includes(viewerActorId) : false,
+    }));
 
   return {
     id: m.id,
@@ -423,9 +486,42 @@ function formatChannelMessage(
         }
       : null,
     mentions: Array.isArray(m.mentions) ? m.mentions : [],
+    reactions,
+    pinned: !!m.pinned,
+    edited_at: m.edited_at || null,
     agent_run: m.agent_run || null,
     created_at: m.created_at,
   };
+}
+
+function expandSlashCommand(rawBody: string, agentHandle: string): string {
+  const trimmed = rawBody.trim();
+  const match = trimmed.match(/^\/(recap|summary|meeting|task|lead|invoice|stock|brief)\b(.*)$/i);
+  if (!match) return rawBody;
+  const cmd = match[1].toLowerCase();
+  const rest = match[2].trim();
+  if (cmd === 'recap' || cmd === 'summary') {
+    return `@${agentHandle} summarize this channel${rest ? ` (${rest})` : ''}`;
+  }
+  if (cmd === 'brief') {
+    return `@${agentHandle} give me a business briefing${rest ? ` focused on ${rest}` : ''}`;
+  }
+  if (cmd === 'meeting') {
+    return `@${agentHandle} schedule a meeting ${rest || 'tomorrow at 10:00'}`;
+  }
+  if (cmd === 'task') {
+    return `@${agentHandle} create a task ${rest || 'follow up on team action items'}`;
+  }
+  if (cmd === 'lead') {
+    return `@${agentHandle} create a CRM lead ${rest || ''}`.trim();
+  }
+  if (cmd === 'invoice') {
+    return `@${agentHandle} draft an invoice ${rest || ''}`.trim();
+  }
+  if (cmd === 'stock') {
+    return `@${agentHandle} analyze inventory stock ${rest || ''}`.trim();
+  }
+  return rawBody;
 }
 
 function messageMentionsAgent(body: string, agentHandle: string): boolean {
@@ -510,12 +606,19 @@ export async function postWorkChannelMessage(a: Access, channelId: string, input
     });
   }
 
+  // Notify DM recipient automatically
+  if ((channel as any).dm_peer && (channel as any).dm_peer.id !== a.actor) {
+    mentionedMemberIds.add((channel as any).dm_peer.id);
+  }
+
   for (const uid of mentionedMemberIds) {
     if (uid === a.actor) continue;
     await notify(a, {
       category: 'work',
-      title: `Mentioned in #${channel.name}`,
-      body: `${author?.display_name || 'A teammate'} mentioned you in #${channel.name}: "${d.body.slice(0, 120)}"`,
+      title: (channel as any).dm_peer
+        ? `Direct message from ${author?.display_name || 'a teammate'}`
+        : `Mentioned in #${channel.name}`,
+      body: `${author?.display_name || 'A teammate'}: "${d.body.slice(0, 120)}"`,
       user_id: uid,
       resource_id: channel.project_id || channel.id,
       key: `work-channel-mention:${savedUserMsg.id}:${uid}`,
@@ -529,33 +632,55 @@ export async function postWorkChannelMessage(a: Access, channelId: string, input
   ]);
 
   let agentReplyRow: any = null;
+  const effectiveBody = expandSlashCommand(d.body, policy.agent_handle);
 
-  if (messageMentionsAgent(d.body, policy.agent_handle)) {
+  if (messageMentionsAgent(effectiveBody, policy.agent_handle)) {
     try {
+      // Strictly gate workspace context by caller's role & app access so @agent in channels never leaks restricted financials or CRM deals
+      const callerOverride = await getMemberAccessOverride(a.org, a.actor);
+      const canSeeFinance =
+        memberCanUseApp(a.role, 'finance', 'business', callerOverride) ||
+        memberCanUseApp(a.role, 'accounting', 'business', callerOverride);
+      const canSeeCrm = memberCanUseApp(a.role, 'crm', 'business', callerOverride);
+      const canSeeSalesOrInv =
+        memberCanUseApp(a.role, 'sales', 'business', callerOverride) ||
+        memberCanUseApp(a.role, 'inventory', 'business', callerOverride);
+      const canSeeCal = memberCanUseApp(a.role, 'calendar', 'business', callerOverride);
+
       const [snapshot, workList, calList, rawCrmRows, customerRowsRaw, productRowsRaw, quoteRowsRaw, orderRowsRaw, allAgentRuns] = await Promise.all([
-        financialSnapshot(a, { currency: d.currency }).catch(() => null),
+        canSeeFinance ? financialSnapshot(a, { currency: d.currency }).catch(() => null) : Promise.resolve(null),
         workProjects(a).catch(() => ({ data: [] })),
-        calendarEvents(a).catch(() => ({ data: [] })),
-        dbAll(
-          "SELECT id, kind, status, data FROM ac_crm_entries WHERE org_id=? AND environment=? AND status<>'archived'",
-          [a.org, a.environment],
-        ).catch(() => []),
-        dbAll(
-          "SELECT id, data FROM ac_records WHERE org_id=? AND environment=? AND kind='customers'",
-          [a.org, a.environment],
-        ).catch(() => []),
-        dbAll(
-          "SELECT id FROM ac_records WHERE org_id=? AND environment=? AND kind='products'",
-          [a.org, a.environment],
-        ).catch(() => []),
-        dbAll(
-          "SELECT id FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='sales_quotation'",
-          [a.org, a.environment],
-        ).catch(() => []),
-        dbAll(
-          "SELECT id FROM ac_records WHERE org_id=? AND environment=? AND kind='orders'",
-          [a.org, a.environment],
-        ).catch(() => []),
+        canSeeCal ? calendarEvents(a).catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
+        canSeeCrm
+          ? dbAll(
+              "SELECT id, kind, status, data FROM ac_crm_entries WHERE org_id=? AND environment=? AND status<>'archived'",
+              [a.org, a.environment],
+            ).catch(() => [])
+          : Promise.resolve([]),
+        canSeeFinance || canSeeCrm || canSeeSalesOrInv
+          ? dbAll(
+              "SELECT id, data FROM ac_records WHERE org_id=? AND environment=? AND kind='customers'",
+              [a.org, a.environment],
+            ).catch(() => [])
+          : Promise.resolve([]),
+        canSeeSalesOrInv
+          ? dbAll(
+              "SELECT id FROM ac_records WHERE org_id=? AND environment=? AND kind='products'",
+              [a.org, a.environment],
+            ).catch(() => [])
+          : Promise.resolve([]),
+        canSeeSalesOrInv
+          ? dbAll(
+              "SELECT id FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='sales_quotation'",
+              [a.org, a.environment],
+            ).catch(() => [])
+          : Promise.resolve([]),
+        canSeeSalesOrInv || canSeeFinance
+          ? dbAll(
+              "SELECT id FROM ac_records WHERE org_id=? AND environment=? AND kind='orders'",
+              [a.org, a.environment],
+            ).catch(() => [])
+          : Promise.resolve([]),
         all(a, 'agent_run').catch(() => []),
       ]);
       const customerRows = customerRowsRaw.map((c: any) => {
@@ -631,7 +756,7 @@ export async function postWorkChannelMessage(a: Access, channelId: string, input
         reply_body: string;
       }>({
         op: 'handle_discussion_mention',
-        message_body: d.body,
+        message_body: effectiveBody,
         agent_handle: policy.agent_handle,
         agent_display_name: policy.agent_display_name,
         channel_name: channel.name,
@@ -723,9 +848,104 @@ export async function postWorkChannelMessage(a: Access, channelId: string, input
   }
 
   return {
-    message: formatChannelMessage(savedUserMsg, memberById, byId, policy),
+    message: formatChannelMessage(savedUserMsg, memberById, byId, policy, a.actor),
     agent_reply: agentReplyRow
-      ? formatChannelMessage(agentReplyRow, memberById, byId, policy)
+      ? formatChannelMessage(agentReplyRow, memberById, byId, policy, a.actor)
       : null,
   };
+}
+
+export async function toggleWorkChannelReaction(
+  a: Access,
+  channelId: string,
+  messageId: string,
+  input: unknown,
+) {
+  await authorize(a, 'work', undefined, true);
+  if (a.api) return fail(403, 'Human workspace session required');
+  const d = z.object({ emoji: z.string().trim().min(1).max(16) }).strict().parse(input);
+  const channel = await resolveChannelOrProject(a, channelId);
+  if (!channel) return fail(404, 'Discussion channel not found');
+  const msg = await get(a, messageId, 'work_channel_message');
+  if (msg.channel_id !== channel.id || msg.deleted) {
+    return fail(404, 'Channel message not found');
+  }
+  const reactions: Record<string, string[]> =
+    msg.reactions && typeof msg.reactions === 'object' ? { ...msg.reactions } : {};
+  const list = Array.isArray(reactions[d.emoji]) ? [...reactions[d.emoji]] : [];
+  const idx = list.indexOf(a.actor);
+  if (idx >= 0) list.splice(idx, 1);
+  else list.push(a.actor);
+  if (list.length === 0) delete reactions[d.emoji];
+  else reactions[d.emoji] = list;
+
+  const updated = await change(a, msg, { reactions });
+  const [members, policy] = await Promise.all([
+    loadWorkspaceMembersWithAvatars(a.org),
+    getAgentPolicy(a),
+  ]);
+  const memberById = new Map(members.map((m) => [m.id, m]));
+  return formatChannelMessage(updated, memberById, new Map(), policy, a.actor);
+}
+
+export async function updateWorkChannelMessage(
+  a: Access,
+  channelId: string,
+  messageId: string,
+  input: unknown,
+) {
+  await authorize(a, 'work', undefined, true);
+  if (a.api) return fail(403, 'Human workspace session required');
+  const d = z
+    .object({
+      body: z.string().trim().min(1).max(6000).optional(),
+      pinned: z.boolean().optional(),
+    })
+    .strict()
+    .parse(input);
+  const channel = await resolveChannelOrProject(a, channelId);
+  if (!channel) return fail(404, 'Discussion channel not found');
+  const msg = await get(a, messageId, 'work_channel_message');
+  if (msg.channel_id !== channel.id || msg.deleted) {
+    return fail(404, 'Channel message not found');
+  }
+  const isAdmin = ['owner', 'admin'].includes(a.role);
+  if (d.body !== undefined && msg.author_id !== a.actor) {
+    return fail(403, 'Only the original author can edit a message');
+  }
+  if (d.pinned !== undefined && msg.author_id !== a.actor && !isAdmin) {
+    return fail(403, 'Author or workspace owner/admin required to pin messages');
+  }
+  const updated = await change(a, msg, {
+    ...(d.body !== undefined ? { body: d.body, edited_at: new Date().toISOString() } : {}),
+    ...(d.pinned !== undefined ? { pinned: d.pinned } : {}),
+  });
+  const [members, policy] = await Promise.all([
+    loadWorkspaceMembersWithAvatars(a.org),
+    getAgentPolicy(a),
+  ]);
+  const memberById = new Map(members.map((m) => [m.id, m]));
+  return formatChannelMessage(updated, memberById, new Map(), policy, a.actor);
+}
+
+export async function deleteWorkChannelMessage(
+  a: Access,
+  channelId: string,
+  messageId: string,
+) {
+  await authorize(a, 'work', undefined, true);
+  if (a.api) return fail(403, 'Human workspace session required');
+  const channel = await resolveChannelOrProject(a, channelId);
+  if (!channel) return fail(404, 'Discussion channel not found');
+  const msg = await get(a, messageId, 'work_channel_message');
+  if (msg.channel_id !== channel.id || msg.deleted) {
+    return fail(404, 'Channel message not found');
+  }
+  const isAdmin = ['owner', 'admin'].includes(a.role);
+  if (msg.author_id !== a.actor && !isAdmin) {
+    return fail(403, 'Author or workspace owner/admin required to delete a message');
+  }
+  await change(a, msg, { deleted: true, pinned: false });
+  await audit(a.org, a.actor, 'work.channel_message.deleted', messageId);
+  return { deleted: true, id: messageId };
 }

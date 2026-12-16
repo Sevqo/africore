@@ -192,6 +192,24 @@ export function CatalogTab({
     }
   }
 
+  async function createQuotationFromDeal(entry: any) {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api(`/crm/entries/${entry.id}/quotation`, 'POST', {
+        expected_version: entry.version,
+      });
+      const qRef = res?.quotation?.reference || res?.quotation?.id?.slice(0, 8) || 'Quotation';
+      setNotice(`Created Sales Quotation ${qRef} and linked to deal.`);
+      if (res?.entry) setSelected(res.entry);
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
       <div className="m-pill-row" role="tablist" aria-label="Catalog & customers">
@@ -408,7 +426,15 @@ export function CatalogTab({
             )}
 
             {segment === 'crm' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <button
+                  type="button"
+                  className="m-btn m-btn-primary m-btn-block"
+                  disabled={busy}
+                  onClick={() => void createQuotationFromDeal(selected)}
+                >
+                  {busy ? 'Creating quotation…' : 'Create Sales Quotation'}
+                </button>
                 <span className="m-field-label">Move stage</span>
                 <div className="m-pill-row">
                   {['new', 'qualified', 'proposal', 'negotiation', 'won', 'lost'].map((st) => (
@@ -562,13 +588,25 @@ export function CatalogTab({
                   ))}
                 </select>
               </label>
+              {warehouses.length > 0 && (
+                <label className="m-field">
+                  <span className="m-field-label">Warehouse</span>
+                  <select className="m-select" name="warehouse_id" defaultValue={warehouses[0]?.id || ''}>
+                    {warehouses.map((w: any) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name || w.data?.name || 'Main Warehouse'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <div className="m-form-row">
                 <label className="m-field">
                   <span className="m-field-label">Movement</span>
                   <select className="m-select" name="movement_type" defaultValue="stock_in">
-                    <option value="stock_in">Stock In</option>
-                    <option value="stock_out">Stock Out</option>
-                    <option value="adjustment">Adjustment</option>
+                    <option value="stock_in">Stock In (Receipt)</option>
+                    <option value="stock_out">Stock Out (Dispatch)</option>
+                    <option value="adjustment">Inventory Count Adjustment</option>
                   </select>
                 </label>
                 <label className="m-field">

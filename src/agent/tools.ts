@@ -3,6 +3,7 @@ import { dbAll, dbGet, dbRun } from '../db/adapter';
 import { audit, fail, type Access } from '../platform/auth';
 import { now } from '../platform/crypto';
 import { permitted } from '../platform/domain';
+import { getMemberAccessOverride, memberCanUseApp } from '../platform/member-access';
 import { save as saveRecord } from '../platform/payments';
 import { requireServices } from '../marketplace/engine';
 import type { WorkspaceKind } from '../marketplace/catalog';
@@ -562,6 +563,15 @@ export async function executeAgentTool(
       403,
       `Your workspace role (${targetAccess.role}) does not have '${tool.required_capability}' permission for ${tool.name}.`,
     );
+  }
+  if (targetKind === 'business' && tool.target_app && !['owner', 'admin'].includes(targetAccess.role)) {
+    const memberOverride = await getMemberAccessOverride(targetAccess.org, targetAccess.actor);
+    if (!memberCanUseApp(targetAccess.role, tool.target_app, targetKind, memberOverride)) {
+      fail(
+        403,
+        `Your workspace role (${targetAccess.role}) does not have access to the ${tool.target_app} app required for ${tool.name}.`,
+      );
+    }
   }
 
   const dest = (tab: string, app?: string, section?: string) => ({

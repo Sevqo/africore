@@ -22,6 +22,19 @@ import {
   financialOperation,
 } from './service';
 import { documentBalance } from './ledger';
+import {
+  createPayIntent,
+  createPayLink,
+  createRadarRule,
+  createSplitRule,
+  deleteRadarRule,
+  deleteSplitRule,
+  getPayOverview,
+  openPayDispute,
+  simulatePayIntentAction,
+  submitPayDisputeEvidence,
+  togglePayLink,
+} from './pay-orchestrator';
 import { financialSnapshot } from '../operations/intelligence';
 import { safeCSV } from '../operations/store';
 import { currencySchema } from '../platform/domain';
@@ -535,4 +548,90 @@ finance.get(
       ...q,
     });
   }),
+);
+
+// ---------------------------------------------------------------------------
+// AfriCore Pay v2 — Payment Intents, Links, Radar Risk, Split Payouts & Disputes
+// ---------------------------------------------------------------------------
+finance.get(
+  '/organizations/:org/pay/overview',
+  route(async (req, res) => {
+    const a = await access(req);
+    const cur = typeof req.query.currency === 'string' ? req.query.currency : 'KES';
+    res.json(await getPayOverview(a, cur));
+  }),
+);
+finance.post(
+  '/organizations/:org/pay/intents',
+  route(async (req, res) =>
+    res
+      .status(201)
+      .json(await createPayIntent(await access(req, 'finance'), req.body, key(req))),
+  ),
+);
+finance.post(
+  '/organizations/:org/pay/intents/:id/simulate',
+  route(async (req, res) =>
+    res.json(
+      await simulatePayIntentAction(
+        await access(req, 'finance'),
+        String(req.params.id),
+        req.body,
+      ),
+    ),
+  ),
+);
+finance.post(
+  '/organizations/:org/pay/links',
+  route(async (req, res) =>
+    res.status(201).json(await createPayLink(await access(req, 'finance'), req.body)),
+  ),
+);
+finance.patch(
+  '/organizations/:org/pay/links/:id',
+  route(async (req, res) =>
+    res.json(await togglePayLink(await access(req, 'finance'), String(req.params.id), req.body)),
+  ),
+);
+finance.post(
+  '/organizations/:org/pay/radar/rules',
+  route(async (req, res) =>
+    res.status(201).json(await createRadarRule(await access(req, 'finance'), req.body)),
+  ),
+);
+finance.delete(
+  '/organizations/:org/pay/radar/rules/:id',
+  route(async (req, res) =>
+    res.json(await deleteRadarRule(await access(req, 'finance'), String(req.params.id))),
+  ),
+);
+finance.post(
+  '/organizations/:org/pay/splits',
+  route(async (req, res) =>
+    res.status(201).json(await createSplitRule(await access(req, 'finance'), req.body)),
+  ),
+);
+finance.delete(
+  '/organizations/:org/pay/splits/:id',
+  route(async (req, res) =>
+    res.json(await deleteSplitRule(await access(req, 'finance'), String(req.params.id))),
+  ),
+);
+finance.post(
+  '/organizations/:org/pay/disputes',
+  route(async (req, res) =>
+    res.status(201).json(await openPayDispute(await access(req, 'finance'), req.body)),
+  ),
+);
+finance.post(
+  '/organizations/:org/pay/disputes/:id/evidence',
+  route(async (req, res) =>
+    res.json(
+      await submitPayDisputeEvidence(
+        await access(req, 'finance'),
+        String(req.params.id),
+        req.body,
+      ),
+    ),
+  ),
 );

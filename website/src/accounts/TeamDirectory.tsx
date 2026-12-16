@@ -10,6 +10,7 @@ type Member = {
   extra_apps?: string[];
   revoked_apps?: string[];
   floating_agent_access?: 'default' | 'allow' | 'deny';
+  monthly_credit_limit?: number | null;
   can_use_floating_agent?: boolean;
   default_apps?: string[];
   effective_apps?: string[];
@@ -272,25 +273,57 @@ export function TeamDirectory({
                       </button>
 
                       {admin && m.role !== 'owner' && (
-                        <label className="field" style={{ flex: '1 1 200px' }}>
-                          <span>Floating Agent access</span>
-                          <select
-                            aria-label={'Floating Agent access for ' + m.email}
-                            value={m.floating_agent_access || 'default'}
-                            disabled={pending}
-                            onChange={(e) =>
-                              run(() =>
-                                call('/team/' + m.id, 'PATCH', {
-                                  floating_agent_access: e.target.value,
-                                }),
-                              )
-                            }
-                          >
-                            <option value="default">Role default ({m.role === 'admin' ? 'Allowed' : 'Discussions only'})</option>
-                            <option value="allow">Allow Floating Agent</option>
-                            <option value="deny">Restrict (Work Discussions @agent only)</option>
-                          </select>
-                        </label>
+                        <>
+                          <label className="field" style={{ flex: '1 1 200px' }}>
+                            <span>Floating Agent access</span>
+                            <select
+                              aria-label={'Floating Agent access for ' + m.email}
+                              value={m.floating_agent_access || 'default'}
+                              disabled={pending}
+                              onChange={(e) =>
+                                run(() =>
+                                  call('/team/' + m.id, 'PATCH', {
+                                    floating_agent_access: e.target.value,
+                                  }),
+                                )
+                              }
+                            >
+                              <option value="default">
+                                Role default ({m.can_use_floating_agent ? 'Allowed' : 'Discussions only'})
+                              </option>
+                              <option value="allow">Allow Floating Agent</option>
+                              <option value="deny">Restrict (Work Discussions @agent only)</option>
+                            </select>
+                          </label>
+                          <label className="field" style={{ flex: '0 1 160px' }}>
+                            <span>Monthly credit cap</span>
+                            <select
+                              aria-label={'Monthly Agent credit cap for ' + m.email}
+                              value={
+                                m.monthly_credit_limit === null || m.monthly_credit_limit === undefined
+                                  ? ''
+                                  : String(m.monthly_credit_limit)
+                              }
+                              disabled={pending}
+                              onChange={(e) =>
+                                run(() =>
+                                  call('/team/' + m.id, 'PATCH', {
+                                    monthly_credit_limit:
+                                      e.target.value === '' ? null : Number(e.target.value),
+                                  }),
+                                )
+                              }
+                            >
+                              <option value="">Role default</option>
+                              <option value="0">0 (blocked)</option>
+                              <option value="15">15 credits / mo</option>
+                              <option value="30">30 credits / mo</option>
+                              <option value="50">50 credits / mo</option>
+                              <option value="100">100 credits / mo</option>
+                              <option value="250">250 credits / mo</option>
+                            </select>
+                          </label>
+                        </>
                       )}
                     </div>
 

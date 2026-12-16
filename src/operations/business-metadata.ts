@@ -77,6 +77,7 @@ bind(
     'PATCH /crm/entries/:id',
     'POST /crm/entries/:id/convert',
     'POST /crm/entries/:id/qualify',
+    'POST /crm/entries/:id/quotation',
     'GET /crm/companies',
     'GET /crm/customers/:id',
     'PUT /crm/customers/:id',

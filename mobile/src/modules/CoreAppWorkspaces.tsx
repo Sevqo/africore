@@ -1,11 +1,16 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Calendar,
+  Check,
   ChevronRight,
   Clock,
+  Copy,
   FileText,
   Folder,
   FolderKanban,
+  Link2,
+  LogIn,
+  LogOut,
   Mail,
   MapPin,
   Phone,
@@ -60,6 +65,7 @@ export function CalendarMobileView({
   scope: string;
 }) {
   const [segment, setSegment] = useState<'agenda' | 'appointments'>('agenda');
+  const [timeFilter, setTimeFilter] = useState<'upcoming' | 'today' | 'all'>('upcoming');
   const [events, setEvents] = useState<any[]>([]);
   const [types, setTypes] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -131,6 +137,57 @@ export function CalendarMobileView({
     }
   }
 
+  async function respondEvent(ev: any, response: 'accepted' | 'tentative' | 'declined') {
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/calendar/events/${ev.series_id || ev.id}/respond`, 'POST', { response });
+      setNotice(`RSVP updated to ${response}.`);
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sharePublicLink(type: any) {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api(`/calendar/appointment-types/${type.id}/public-link`, 'POST', {});
+      const token = res?.token || res?.public_token || type.public_token;
+      const url = res?.url || (token ? `${window.location.origin}/book/${token}` : '');
+      if (url && navigator.clipboard) {
+        await navigator.clipboard.writeText(url).catch(() => {});
+        setNotice(`Booking link copied: ${url}`);
+      } else if (url) {
+        setNotice(`Booking link active: ${url}`);
+      } else {
+        setNotice('Public booking link generated.');
+      }
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const visibleEvents = useMemo(() => {
+    const nowMs = Date.now();
+    const todayStr = todayISO();
+    return events.filter((ev) => {
+      const start = String(ev?.data?.start || ev?.starts_at || '');
+      if (timeFilter === 'today') return start.slice(0, 10) === todayStr;
+      if (timeFilter === 'upcoming') {
+        const ms = Date.parse(start);
+        return !Number.isFinite(ms) || ms >= nowMs - 3600_000;
+      }
+      return true;
+    });
+  }, [events, timeFilter]);
+
   async function cancelEvent(ev: any) {
     setBusy(true);
     setError('');
@@ -177,6 +234,27 @@ export function CalendarMobileView({
       {notice && <div className="m-alert is-success">{notice}</div>}
       {error && <div className="m-alert is-error">{error}</div>}
 
+      {segment === 'agenda' && !loading && (
+        <div className="m-pill-row">
+          {(
+            [
+              ['upcoming', 'Upcoming'],
+              ['today', 'Today'],
+              ['all', 'All'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={`m-action-pill${timeFilter === id ? ' is-primary' : ''}`}
+              onClick={() => setTimeFilter(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {loading ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div className="m-skeleton" />
@@ -184,15 +262,15 @@ export function CalendarMobileView({
           <div className="m-skeleton" />
         </div>
       ) : segment === 'agenda' ? (
-        events.length === 0 ? (
+        visibleEvents.length === 0 ? (
           <div className="m-empty">
             <Calendar size={20} />
-            <p className="m-empty-title">No scheduled events</p>
-            <span>Tap + Event to schedule a meeting or reminder.</span>
+            <p className="m-empty-title">No {timeFilter === 'all' ? 'scheduled' : timeFilter} events</p>
+            <span>Tap + Event to schedule a meeting or switch to All.</span>
           </div>
         ) : (
           <div className="m-flat-list">
-            {events.map((ev) => {
+            {visibleEvents.map((ev) => {
               const d = ev.data || ev;
               const title = d.title || d.name || 'Untitled event';
               const start = d.start || ev.starts_at;
@@ -242,7 +320,17 @@ export function CalendarMobileView({
                     {t.public_link_active ? ' · Public link active' : ''}
                   </div>
                 </div>
-                <StatusPill status={d.active ? 'active' : 'draft'} label={d.active ? 'Active' : 'Paused'} />
+                <div className="m-row-end" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="m-btn m-btn-secondary m-btn-sm"
+                    disabled={busy}
+                    onClick={() => void sharePublicLink(t)}
+                  >
+                    {t.public_link_active ? <Copy size={12} /> : <Link2 size={12} />}
+                    {t.public_link_active ? 'Copy link' : 'Share'}
+                  </button>
+                </div>
               </div>
             );
           })}
@@ -292,14 +380,42 @@ export function CalendarMobileView({
               </p>
             )}
             {selected.status !== 'cancelled' && (
-              <button
-                type="button"
-                className="m-btn m-btn-danger m-btn-block"
-                disabled={busy}
-                onClick={() => void cancelEvent(selected)}
-              >
-                Cancel Event
-              </button>
+              <>
+                <div className="m-pill-row">
+                  <button
+                    type="button"
+                    className="m-action-pill"
+                    disabled={busy}
+                    onClick={() => void respondEvent(selected, 'accepted')}
+                  >
+                    <Check size={12} /> Accept
+                  </button>
+                  <button
+                    type="button"
+                    className="m-action-pill"
+                    disabled={busy}
+                    onClick={() => void respondEvent(selected, 'tentative')}
+                  >
+                    Tentative
+                  </button>
+                  <button
+                    type="button"
+                    className="m-action-pill"
+                    disabled={busy}
+                    onClick={() => void respondEvent(selected, 'declined')}
+                  >
+                    Decline
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="m-btn m-btn-danger m-btn-block"
+                  disabled={busy}
+                  onClick={() => void cancelEvent(selected)}
+                >
+                  Cancel Event
+                </button>
+              </>
             )}
           </>
         )}
@@ -354,10 +470,12 @@ export function AccountingMobileView({
   scope: string;
   currency: string;
 }) {
-  const [segment, setSegment] = useState<'entries' | 'accounts' | 'report'>('entries');
+  const [segment, setSegment] = useState<'entries' | 'accounts' | 'report' | 'statements' | 'aging'>('entries');
   const [config, setConfig] = useState<any>(null);
   const [entries, setEntries] = useState<any[]>([]);
   const [report, setReport] = useState<any>(null);
+  const [statements, setStatements] = useState<any>(null);
+  const [aging, setAging] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedEntry, setSelectedEntry] = useState<any>(null);
@@ -370,11 +488,15 @@ export function AccountingMobileView({
       api('/accounting/configuration'),
       api('/accounting/entries?offset=0'),
       api(`/accounting/report?currency=${encodeURIComponent(currency)}`),
-    ]).then(([cfg, ent, rep]) => {
+      api(`/accounting/statements?view=summary&currency=${encodeURIComponent(currency)}`),
+      api(`/accounting/aging?currency=${encodeURIComponent(currency)}`),
+    ]).then(([cfg, ent, rep, stmt, ag]) => {
       if (!alive) return;
       if (cfg.status === 'fulfilled') setConfig(cfg.value);
       if (ent.status === 'fulfilled') setEntries(ent.value?.data || ent.value?.entries || []);
       if (rep.status === 'fulfilled') setReport(rep.value);
+      if (stmt.status === 'fulfilled') setStatements(stmt.value);
+      if (ag.status === 'fulfilled') setAging(ag.value);
       if (cfg.status === 'rejected' && ent.status === 'rejected') {
         setError(cfg.reason?.message || 'Unable to load accounting ledger.');
       }
@@ -396,6 +518,20 @@ export function AccountingMobileView({
           onClick={() => setSegment('entries')}
         >
           Entries ({entries.length})
+        </button>
+        <button
+          type="button"
+          className={`m-action-pill${segment === 'statements' ? ' is-primary' : ''}`}
+          onClick={() => setSegment('statements')}
+        >
+          P&L / Balance
+        </button>
+        <button
+          type="button"
+          className={`m-action-pill${segment === 'aging' ? ' is-primary' : ''}`}
+          onClick={() => setSegment('aging')}
+        >
+          Aging
         </button>
         <button
           type="button"
@@ -462,6 +598,91 @@ export function AccountingMobileView({
               );
             })}
           </div>
+        )
+      ) : segment === 'statements' ? (
+        statements?.totals ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div>
+              <h4 className="m-section-title" style={{ marginBottom: 6 }}>Profit & Loss ({currency})</h4>
+              <div className="m-kv-list">
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Revenue</span>
+                  <span className="m-kv-value mono">{formatMoney(statements.totals.revenue_minor || 0, currency)}</span>
+                </div>
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Gross profit</span>
+                  <span className="m-kv-value mono">{formatMoney(statements.totals.gross_profit_minor || 0, currency)}</span>
+                </div>
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Operating expenses</span>
+                  <span className="m-kv-value mono">{formatMoney(statements.totals.operating_expenses_minor || 0, currency)}</span>
+                </div>
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Net profit</span>
+                  <span className="m-kv-value mono" style={{ fontWeight: 700 }}>
+                    {formatMoney(statements.totals.net_profit_minor || 0, currency)}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div>
+              <h4 className="m-section-title" style={{ marginBottom: 6 }}>Balance Sheet ({currency})</h4>
+              <div className="m-kv-list">
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Total assets</span>
+                  <span className="m-kv-value mono">{formatMoney(statements.totals.assets_minor || 0, currency)}</span>
+                </div>
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Total liabilities</span>
+                  <span className="m-kv-value mono">{formatMoney(statements.totals.liabilities_minor || 0, currency)}</span>
+                </div>
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Total equity</span>
+                  <span className="m-kv-value mono">{formatMoney(statements.totals.equity_minor || 0, currency)}</span>
+                </div>
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Equation check</span>
+                  <StatusPill
+                    status={statements.totals.balanced ? 'active' : 'failed'}
+                    label={statements.totals.balanced ? 'Balanced' : 'Variance'}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="m-empty">Post journal entries to generate P&L and Balance Sheet statements.</div>
+        )
+      ) : segment === 'aging' ? (
+        aging ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {(
+              [
+                ['Receivables Aging (AR)', aging.receivables?.buckets || aging.receivables_buckets],
+                ['Payables Aging (AP)', aging.payables?.buckets || aging.payables_buckets],
+              ] as const
+            ).map(([label, buckets]) => (
+              <div key={label}>
+                <h4 className="m-section-title" style={{ marginBottom: 6 }}>{label}</h4>
+                <div className="m-kv-list">
+                  {[
+                    ['Current', buckets?.current || 0],
+                    ['1–30 days', buckets?.['1_30'] || 0],
+                    ['31–60 days', buckets?.['31_60'] || 0],
+                    ['61–90 days', buckets?.['61_90'] || 0],
+                    ['Over 90 days', buckets?.over_90 || 0],
+                  ].map(([k, val]) => (
+                    <div key={String(k)} className="m-kv-row">
+                      <span className="m-kv-label">{k}</span>
+                      <span className="m-kv-value mono">{formatMoney(Number(val), currency)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="m-empty">Aging breakdown requires active Invoicing or Procurement.</div>
         )
       ) : segment === 'accounts' ? (
         <div className="m-flat-list">
@@ -598,6 +819,10 @@ export function WorkMobileView({
   const [error, setError] = useState('');
   const [selectedProject, setSelectedProject] = useState<any>(null);
   const [projectDetail, setProjectDetail] = useState<any>(null);
+  const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [newTaskPriority, setNewTaskPriority] = useState<'low' | 'normal' | 'high' | 'urgent'>('normal');
+  const [creatingTask, setCreatingTask] = useState(false);
+  const [taskNotice, setTaskNotice] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -622,11 +847,40 @@ export function WorkMobileView({
   async function inspectProject(p: any) {
     setSelectedProject(p);
     setProjectDetail(null);
+    setTaskNotice('');
     try {
       const detail = await api(`/work/projects/${p.id}`);
       setProjectDetail(detail);
     } catch {
       // keep summary
+    }
+  }
+
+  async function addProjectTask(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedProject || !newTaskTitle.trim()) return;
+    setCreatingTask(true);
+    setError('');
+    setTaskNotice('');
+    try {
+      const stages = selectedProject?.data?.stages || projectDetail?.project?.data?.stages || [];
+      const firstStage = stages[0]?.id || stages[0] || 'todo';
+      await api(`/work/projects/${selectedProject.id}/tasks`, 'POST', {
+        title: newTaskTitle.trim(),
+        description: '',
+        stage: String(firstStage),
+        due_on: null,
+        starts_on: null,
+        priority: newTaskPriority,
+      });
+      setNewTaskTitle('');
+      setTaskNotice('Task added.');
+      const detail = await api(`/work/projects/${selectedProject.id}`);
+      setProjectDetail(detail);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setCreatingTask(false);
     }
   }
 
@@ -726,6 +980,31 @@ export function WorkMobileView({
                 {selectedProject.data.description}
               </p>
             )}
+            {taskNotice && <div className="m-alert is-success">{taskNotice}</div>}
+            <form onSubmit={addProjectTask} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input
+                className="m-input"
+                style={{ flex: 1 }}
+                value={newTaskTitle}
+                onChange={(e) => setNewTaskTitle(e.target.value)}
+                placeholder="Add task to project…"
+                required
+              />
+              <select
+                className="m-select"
+                style={{ width: 92 }}
+                value={newTaskPriority}
+                onChange={(e) => setNewTaskPriority(e.target.value as any)}
+              >
+                <option value="normal">Normal</option>
+                <option value="high">High</option>
+                <option value="urgent">Urgent</option>
+                <option value="low">Low</option>
+              </select>
+              <button type="submit" className="m-btn m-btn-primary m-btn-sm" disabled={creatingTask}>
+                <Plus size={14} />
+              </button>
+            </form>
             <h4 className="m-section-title">Tasks</h4>
             <div className="m-flat-list">
               {(projectDetail?.tasks || []).map((t: any) => (
@@ -761,13 +1040,17 @@ export function PeopleMobileView({
   api: OrgApi;
   scope: string;
 }) {
-  const [segment, setSegment] = useState<'employees' | 'leave' | 'departments'>('employees');
+  const [segment, setSegment] = useState<'employees' | 'attendance' | 'leave' | 'departments'>('employees');
   const [employees, setEmployees] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
   const [leave, setLeave] = useState<any[]>([]);
+  const [attendance, setAttendance] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<any>(null);
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -777,18 +1060,35 @@ export function PeopleMobileView({
       api('/people/employees?offset=0'),
       api('/people/departments'),
       api('/people/leave'),
-    ]).then(([eRes, dRes, lRes]) => {
+      api('/people/attendance'),
+    ]).then(([eRes, dRes, lRes, aRes]) => {
       if (!alive) return;
       if (eRes.status === 'fulfilled') setEmployees(eRes.value?.data || []);
       if (dRes.status === 'fulfilled') setDepartments(dRes.value?.data || []);
       if (lRes.status === 'fulfilled') setLeave(lRes.value?.data || []);
+      if (aRes.status === 'fulfilled') setAttendance(aRes.value?.data || []);
       if (eRes.status === 'rejected') setError(eRes.reason?.message || 'Unable to load People.');
       setLoading(false);
     });
     return () => {
       alive = false;
     };
-  }, [scope]);
+  }, [scope, revision]);
+
+  async function recordAttendanceAction(empId: string, action: 'check-in' | 'check-out') {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api(`/people/employees/${empId}/${action}`, 'POST', { confirm: true });
+      setNotice(action === 'check-in' ? 'Checked in successfully.' : 'Checked out successfully.');
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const deptName = (id?: string) =>
     departments.find((d) => d.id === id)?.data?.name || 'General';
@@ -802,6 +1102,13 @@ export function PeopleMobileView({
           onClick={() => setSegment('employees')}
         >
           Employees ({employees.length})
+        </button>
+        <button
+          type="button"
+          className={`m-action-pill${segment === 'attendance' ? ' is-primary' : ''}`}
+          onClick={() => setSegment('attendance')}
+        >
+          Attendance ({attendance.length})
         </button>
         <button
           type="button"
@@ -819,6 +1126,7 @@ export function PeopleMobileView({
         </button>
       </div>
 
+      {notice && <div className="m-alert is-success">{notice}</div>}
       {error && <div className="m-alert is-error">{error}</div>}
 
       {loading ? (
@@ -855,6 +1163,29 @@ export function PeopleMobileView({
             })}
           </div>
         )
+      ) : segment === 'attendance' ? (
+        <div className="m-flat-list">
+          {attendance.length === 0 ? (
+            <div className="m-empty">No attendance logs yet. Tap an employee to Check In / Out.</div>
+          ) : (
+            attendance.map((att) => {
+              const d = att.data || att;
+              const emp = employees.find((e) => e.id === d.employee_id);
+              return (
+                <div key={att.id} className="m-flat-row">
+                  <div className="m-row-main">
+                    <div className="m-row-title">{emp?.data?.name || d.employee_name || 'Employee'}</div>
+                    <div className="m-row-sub">
+                      In: {formatTimeRange(d.check_in)}
+                      {d.check_out ? ` · Out: ${formatTimeRange(d.check_out)}` : ' · Active shift'}
+                    </div>
+                  </div>
+                  <StatusPill status={att.status || (d.check_out ? 'completed' : 'open')} />
+                </div>
+              );
+            })
+          )}
+        </div>
       ) : segment === 'leave' ? (
         <div className="m-flat-list">
           {leave.length === 0 ? (
@@ -922,6 +1253,26 @@ export function PeopleMobileView({
                   <span className="m-kv-value">{selected.data.phone}</span>
                 </div>
               )}
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="m-btn m-btn-primary"
+                style={{ flex: 1 }}
+                disabled={busy}
+                onClick={() => void recordAttendanceAction(selected.id, 'check-in')}
+              >
+                <LogIn size={14} /> Check In
+              </button>
+              <button
+                type="button"
+                className="m-btn m-btn-secondary"
+                style={{ flex: 1 }}
+                disabled={busy}
+                onClick={() => void recordAttendanceAction(selected.id, 'check-out')}
+              >
+                <LogOut size={14} /> Check Out
+              </button>
             </div>
             {(selected.data?.phone || selected.data?.email) && (
               <div style={{ display: 'flex', gap: 8 }}>

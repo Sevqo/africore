@@ -866,3 +866,95 @@ export async function importCrmEntries(a: Access, input: unknown, key: string) {
     ),
   );
 }
+
+/** 1-click Odoo sale_crm parity: convert a CRM Opportunity (or qualified Lead) directly into a canonical Sales Quotation. */
+export async function createQuotationFromCrmEntry(
+  a: Access,
+  entryId: string,
+  input: unknown,
+  key: string,
+) {
+  const d = z
+    .object({
+      valid_until: z.string().date().nullable().default(null),
+      notes: z.string().trim().max(2000).default(''),
+      item_description: z.string().trim().min(1).max(300).optional(),
+      quantity: z.number().int().positive().max(100_000).default(1),
+      unit_price_minor: z.number().int().min(0).max(1e11).optional(),
+    })
+    .strict()
+    .parse(input || {});
+
+  return financialOperation(a, 'crm.entry.quotation:' + entryId, key, d, async () => {
+    await requireServices(a, ['crm', 'sales']);
+    const row = await dbGet(
+      'SELECT * FROM ac_crm_entries WHERE id=? AND org_id=? AND environment=?',
+      [entryId, a.org, a.environment],
+    );
+    if (!row) fail(404, 'CRM entry not found');
+    const entry = JSON.parse(String(row.data || '{}'));
+    if (entry.status === 'archived' || entry.status === 'cancelled') {
+      fail(409, 'Archived or cancelled CRM entries cannot generate quotations');
+    }
+
+    let customerId: string | null = entry.customer_id || null;
+    if (!customerId) {
+      const name = String(entry.company || entry.contact_name || entry.title || 'CRM Prospect').trim();
+      const createdCust = await saveRecord(a, 'customers', {
+        name,
+        email: String(entry.email || ''),
+        phone: String(entry.phone || ''),
+        type: entry.company ? 'business' : 'individual',
+        status: 'active',
+        notes: `Converted from CRM entry ${entryId}`,
+      });
+      customerId = String(createdCust.id);
+    }
+
+    const { createQuote } = await import('./sales');
+    const unitPriceMinor =
+      d.unit_price_minor !== undefined
+        ? d.unit_price_minor
+        : Math.max(0, Number(entry.amount_minor || 0));
+    const description = d.item_description || String(entry.title || 'Proposed service');
+    const today = new Date().toISOString().slice(0, 10);
+    const due = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+
+    const quotation = await createQuote(
+      a,
+      {
+        customer_id: customerId,
+        currency: entry.currency || 'KES',
+        issue_date: today,
+        due_date: d.valid_until || due,
+        valid_until: d.valid_until || due,
+        items: [
+          {
+            description,
+            quantity: d.quantity,
+            unit_price_minor: unitPriceMinor,
+          },
+        ],
+        discount_minor: 0,
+        tax_bps: 0,
+        notes: d.notes || entry.notes || `Prepared from CRM opportunity: ${entry.title}`,
+      },
+      `crm-quote:${key}`.slice(0, 150),
+    );
+
+    const updatedEntry = {
+      ...entry,
+      kind: 'opportunity',
+      customer_id: customerId,
+      quotation_id: quotation.id,
+      stage: entry.stage === 'new' || entry.stage === 'qualified' ? 'proposal' : entry.stage,
+    };
+    await dbRun(
+      'UPDATE ac_crm_entries SET kind=?, customer_id=?, data=?, updated_at=? WHERE id=? AND org_id=? AND environment=?',
+      ['opportunity', customerId, JSON.stringify(updatedEntry), now(), entryId, a.org, a.environment],
+    );
+    await audit(a.org, a.actor, 'crm.quotation_created', quotation.id);
+    await emit(a, 'crm.quotation_created', { entry_id: entryId, quotation_id: quotation.id });
+    return { entry_id: entryId, customer_id: customerId, quotation };
+  });
+}

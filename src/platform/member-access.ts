@@ -13,9 +13,17 @@ export interface MemberAccessOverride {
   extra_apps: string[];
   revoked_apps: string[];
   floating_agent_access: FloatingAgentAccessMode;
+  monthly_credit_limit: number | null;
 }
 
-export const DEFAULT_FLOATING_AGENT_ROLES = ['owner', 'admin'] as const;
+export const DEFAULT_FLOATING_AGENT_ROLES = [
+  'owner',
+  'admin',
+  'finance',
+  'accountant',
+  'hr',
+  'operations',
+] as const;
 
 const STANDARD_USERNAME_RE = /^[a-z0-9](?:[a-z0-9._-]{0,30}[a-z0-9])?$/;
 const RESERVED_USERNAMES = new Set([
@@ -151,6 +159,12 @@ function parseOverrideRow(userId: string, rawData: unknown): MemberAccessOverrid
         parsed.floating_agent_access === 'allow' || parsed.floating_agent_access === 'deny'
           ? parsed.floating_agent_access
           : 'default',
+      monthly_credit_limit:
+        typeof parsed.monthly_credit_limit === 'number' &&
+        Number.isInteger(parsed.monthly_credit_limit) &&
+        parsed.monthly_credit_limit >= 0
+          ? parsed.monthly_credit_limit
+          : null,
     };
   } catch {
     return {
@@ -159,6 +173,7 @@ function parseOverrideRow(userId: string, rawData: unknown): MemberAccessOverrid
       extra_apps: [],
       revoked_apps: [],
       floating_agent_access: 'default',
+      monthly_credit_limit: null,
     };
   }
 }
@@ -214,6 +229,10 @@ export async function saveMemberAccessOverride(
     extra_apps,
     revoked_apps,
     floating_agent_access: patch.floating_agent_access ?? current.floating_agent_access,
+    monthly_credit_limit:
+      patch.monthly_credit_limit !== undefined
+        ? patch.monthly_credit_limit
+        : current.monthly_credit_limit,
   };
 
   const id = objectId(orgId, userId);

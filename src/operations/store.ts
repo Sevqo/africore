@@ -32,6 +32,11 @@ export const kinds = [
   'work_channel',
   'work_channel_message',
   'user_avatar',
+  'pay_intent',
+  'pay_link',
+  'pay_radar_rule',
+  'pay_split_rule',
+  'pay_dispute',
 ] as const;
 export type Kind = (typeof kinds)[number];
 export interface DomainObject {

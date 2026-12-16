@@ -1376,10 +1376,31 @@ def evaluate_permissions_update(payload: dict[str, Any]) -> dict[str, Any]:
     next_floating_roles = (
         [str(r).strip() for r in raw_floating_roles if str(r).strip()]
         if isinstance(raw_floating_roles, list)
-        else ["owner", "admin"]
+        else ["owner", "admin", "finance", "accountant", "hr", "operations"]
     )
     if "owner" not in next_floating_roles:
         next_floating_roles.insert(0, "owner")
+
+    raw_role_limits = (
+        patch.get("role_credit_limits")
+        if "role_credit_limits" in patch and patch["role_credit_limits"] is not None
+        else current.get("role_credit_limits")
+    )
+    next_role_limits: dict[str, int | None] = {}
+    if isinstance(raw_role_limits, dict):
+        for role_key, lim in raw_role_limits.items():
+            rk = str(role_key).strip()
+            if not rk:
+                continue
+            if lim is None:
+                next_role_limits[rk] = None
+            else:
+                try:
+                    val = int(lim)
+                    if val >= 0:
+                        next_role_limits[rk] = min(100_000, val)
+                except (TypeError, ValueError):
+                    pass
 
     return {
         "ok": True,
@@ -1390,6 +1411,7 @@ def evaluate_permissions_update(payload: dict[str, Any]) -> dict[str, Any]:
             "cross_dev_bridge_enabled": next_bridge,
             "permissions": next_permissions,
             "floating_agent_roles": next_floating_roles,
+            "role_credit_limits": next_role_limits,
             **({"agent_handle": next_handle} if next_handle else {}),
             **({"agent_display_name": next_display} if next_display else {}),
         },

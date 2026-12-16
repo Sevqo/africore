@@ -67,6 +67,7 @@ import {
   setCustomerProfile,
   crmCustomerActivity,
   qualifyCrmLead,
+  createQuotationFromCrmEntry,
 } from './crm';
 import { applyCrmActivityPlan, crmActivityPlans, crmDuplicateSuggestions, crmForecastBoard, crmForecastPivot, crmForecastReport, crmImportPreview, duplicateCrmActivityPlan, mergeCrmEntries, saveCrmActivityPlan } from './crm-expansion';
 import {
@@ -725,6 +726,21 @@ business.post(
   ),
 );
 business.post('/organizations/:org/crm/entries/:id/qualify', route(async (req, res) => res.json(await qualifyCrmLead(await access(req, 'operations'), String(req.params.id), req.body, key(req)))));
+business.post(
+  '/organizations/:org/crm/entries/:id/quotation',
+  route(async (req, res) =>
+    res
+      .status(201)
+      .json(
+        await createQuotationFromCrmEntry(
+          await access(req, 'operations'),
+          String(req.params.id),
+          req.body,
+          key(req),
+        ),
+      ),
+  ),
+);
 business.get(
   '/organizations/:org/crm/companies',
   route(async (req, res) => {

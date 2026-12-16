@@ -970,7 +970,14 @@ export function AgentWorkspace({
                 </p>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
                   {allWorkspaceRoles.map((r) => {
-                    const activeRoles: string[] = policy?.floating_agent_roles || ['owner', 'admin'];
+                    const activeRoles: string[] = policy?.floating_agent_roles || [
+                      'owner',
+                      'admin',
+                      'finance',
+                      'accountant',
+                      'hr',
+                      'operations',
+                    ];
                     const checked = r === 'owner' || activeRoles.includes(r);
                     return (
                       <button
@@ -990,6 +997,60 @@ export function AgentWorkspace({
                       </button>
                     );
                   })}
+                </div>
+                <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid #e5e7eb' }}>
+                  <h4 style={{ margin: '0 0 4px' }}>Per-Role Monthly Agent Credit Caps</h4>
+                  <p className="agent-card-muted" style={{ marginTop: 0 }}>
+                    Limit how many Agent credits each role can spend per month (blank = workspace pool).
+                    Individual overrides can also be set per member in Team settings.
+                  </p>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))',
+                      gap: 8,
+                      marginTop: 8,
+                    }}
+                  >
+                    {allWorkspaceRoles
+                      .filter((r) => r !== 'owner')
+                      .map((r) => {
+                        const currentCap = policy?.role_credit_limits?.[r] ?? null;
+                        return (
+                          <label
+                            key={r}
+                            className="field"
+                            style={{ gap: 4, fontSize: 12 }}
+                          >
+                            <span style={{ textTransform: 'capitalize' }}>
+                              {r.replaceAll('_', ' ')}
+                            </span>
+                            <select
+                              aria-label={`Monthly credit cap for ${r}`}
+                              disabled={!overview.can_manage_policy || busy}
+                              value={currentCap === null ? '' : String(currentCap)}
+                              onChange={(e) => {
+                                const val = e.target.value === '' ? null : Number(e.target.value);
+                                void updatePermissions({
+                                  role_credit_limits: {
+                                    ...(policy?.role_credit_limits || {}),
+                                    [r]: val,
+                                  },
+                                });
+                              }}
+                            >
+                              <option value="">Unlimited (pool)</option>
+                              <option value="0">0 credits (blocked)</option>
+                              <option value="15">15 credits / mo</option>
+                              <option value="30">30 credits / mo</option>
+                              <option value="50">50 credits / mo</option>
+                              <option value="100">100 credits / mo</option>
+                              <option value="250">250 credits / mo</option>
+                            </select>
+                          </label>
+                        );
+                      })}
+                  </div>
                 </div>
               </div>
             )}

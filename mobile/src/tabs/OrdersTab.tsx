@@ -24,6 +24,7 @@ import {
 } from '../lib/format';
 import { BottomSheet } from '../components/BottomSheet';
 import { StatusPill } from '../components/StatusPill';
+import { PayMobileView } from '../modules/PayMobileView';
 
 export type OrdersSegment = 'orders' | 'invoices' | 'quotations' | 'payments' | 'pos';
 
@@ -274,6 +275,8 @@ export function OrdersTab({
 
       {segment === 'pos' ? (
         <MobilePOSCounter api={api} scope={scope} currency={currency} />
+      ) : segment === 'payments' ? (
+        <PayMobileView api={api} scope={scope} currency={currency} />
       ) : (
         <>
           <div className="m-search-row">
@@ -286,24 +289,22 @@ export function OrdersTab({
                 placeholder={`Search ${segment}…`}
               />
             </div>
-            {segment !== 'payments' && (
-              <button
-                type="button"
-                className="m-btn m-btn-primary"
-                style={{ padding: '0 14px', flexShrink: 0 }}
-                onClick={() =>
-                  setCreateOpen(
-                    segment === 'invoices'
-                      ? 'invoice'
-                      : segment === 'quotations'
-                        ? 'quote'
-                        : 'order',
-                  )
-                }
-              >
-                <Plus size={17} /> New
-              </button>
-            )}
+            <button
+              type="button"
+              className="m-btn m-btn-primary"
+              style={{ padding: '0 14px', flexShrink: 0 }}
+              onClick={() =>
+                setCreateOpen(
+                  segment === 'invoices'
+                    ? 'invoice'
+                    : segment === 'quotations'
+                      ? 'quote'
+                      : 'order',
+                )
+              }
+            >
+              <Plus size={17} /> New
+            </button>
           </div>
 
           <div className="m-pill-row">
@@ -607,7 +608,8 @@ export function OrdersTab({
 }
 
 /**
- * Touch-First Mobile POS Counter — built for fast counter sales on phones
+ * Touch-First Mobile POS Counter — Canonical Odoo 20 parity (registers, shifts, cash drawer,
+ * live stock availability, split tender, draft->quote->confirm, receipts & Z-report closure)
  */
 function MobilePOSCounter({
   api,
@@ -618,60 +620,131 @@ function MobilePOSCounter({
   scope: string;
   currency: string;
 }) {
+  const [posView, setPosView] = useState<'counter' | 'sales'>('counter');
   const [registers, setRegisters] = useState<any[]>([]);
-  const [products, setProducts] = useState<any[]>([]);
-  const [selectedRegister, setSelectedRegister] = useState<any>(null);
+  const [selectedRegisterId, setSelectedRegisterId] = useState<string>('');
+  const [registerDetail, setRegisterDetail] = useState<any>(null);
   const [activeSession, setActiveSession] = useState<any>(null);
+  const [drawerInfo, setDrawerInfo] = useState<any>(null);
+  const [products, setProducts] = useState<any[]>([]);
+  const [categories, setCategories] = useState<string[]>([]);
+  const [activeCategory, setActiveCategory] = useState<string>('');
+  const [recentSales, setRecentSales] = useState<any[]>([]);
   const [cart, setCart] = useState<{ product: any; qty: number }[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'electronic'>('cash');
+  const [shiftModal, setShiftModal] = useState<'open' | 'close' | null>(null);
+  const [openingCash, setOpeningCash] = useState('0');
+  const [closingCash, setClosingCash] = useState('0');
+  const [varianceReason, setVarianceReason] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'electronic' | 'split'>('cash');
+  const [cashPart, setCashPart] = useState('');
   const [tendered, setTendered] = useState('');
+  const [discountInput, setDiscountInput] = useState('');
   const [receipt, setReceipt] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
 
+  // Load registers + fallback products
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setError('');
-    Promise.allSettled([api('/pos'), api('/products?limit=80')]).then(([posRes, prodRes]) => {
+    Promise.allSettled([api('/pos/registers'), api('/products?limit=80')]).then(
+      ([posRes, prodRes]) => {
+        if (!alive) return;
+        if (posRes.status === 'fulfilled') {
+          const regs = posRes.value?.registers || posRes.value?.data || [];
+          setRegisters(regs);
+          if (regs.length > 0) {
+            setSelectedRegisterId((prev) =>
+              prev && regs.some((r: any) => r.id === prev) ? prev : regs[0].id,
+            );
+          }
+        }
+        if (prodRes.status === 'fulfilled') {
+          setProducts(prodRes.value?.data || []);
+        } else if (posRes.status === 'rejected') {
+          setError(posRes.reason?.message || 'POS service is not activated in this workspace yet.');
+        }
+        setLoading(false);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [scope, revision]);
+
+  // Load selected register overview, register-scoped products (with live stock), active session drawer & recent sales
+  useEffect(() => {
+    if (!selectedRegisterId) return;
+    let alive = true;
+    Promise.allSettled([
+      api(`/pos/registers/${selectedRegisterId}`),
+      api(`/pos/registers/${selectedRegisterId}/products`),
+      api(`/pos/registers/${selectedRegisterId}/sales`),
+    ]).then(([ovRes, prodRes, salesRes]) => {
       if (!alive) return;
-      if (posRes.status === 'fulfilled') {
-        const regs = posRes.value?.registers || posRes.value?.data || [];
-        setRegisters(regs);
-        if (regs[0]) {
-          setSelectedRegister(regs[0]);
-          setActiveSession(regs[0].open_session || posRes.value?.open_session || null);
+      if (ovRes.status === 'fulfilled') {
+        const ov = ovRes.value;
+        setRegisterDetail(ov);
+        const openSess = (ov?.sessions || []).find((s: any) => s.status === 'open') || null;
+        setActiveSession(openSess);
+        if (openSess) {
+          api(`/pos/sessions/${openSess.id}`)
+            .then((dr) => {
+              if (alive) setDrawerInfo(dr);
+            })
+            .catch(() => {});
+        } else {
+          setDrawerInfo(null);
         }
       }
-      if (prodRes.status === 'fulfilled') {
-        setProducts(prodRes.value?.data || []);
-      } else if (posRes.status === 'rejected') {
-        setError(posRes.reason?.message || 'POS service is not activated in this workspace yet.');
+      if (prodRes.status === 'fulfilled' && Array.isArray(prodRes.value?.data)) {
+        if (prodRes.value.data.length > 0) {
+          setProducts(prodRes.value.data);
+        }
+        setCategories(prodRes.value?.categories || []);
       }
-      setLoading(false);
+      if (salesRes.status === 'fulfilled') {
+        setRecentSales(salesRes.value?.data || []);
+      }
     });
     return () => {
       alive = false;
     };
-  }, [scope]);
+  }, [selectedRegisterId, scope, revision]);
+
+  const selectedRegister = registerDetail?.register || registers.find((r) => r.id === selectedRegisterId) || null;
+  const regCurrency = selectedRegister?.data?.currency || currency;
+  const allowElectronic =
+    selectedRegister?.data?.electronic_method && selectedRegister.data.electronic_method !== 'disabled';
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return products;
-    return products.filter(
-      (p) =>
+    return products.filter((p) => {
+      if (activeCategory && String(p.category || '') !== activeCategory) return false;
+      if (!q) return true;
+      return (
         String(p.name || '').toLowerCase().includes(q) ||
-        String(p.sku || '').toLowerCase().includes(q),
-    );
-  }, [products, search]);
+        String(p.sku || '').toLowerCase().includes(q) ||
+        String(p.barcode || '').toLowerCase().includes(q)
+      );
+    });
+  }, [products, search, activeCategory]);
 
-  const cartTotalMinor = cart.reduce(
+  const cartSubtotalMinor = cart.reduce(
     (sum, item) => sum + Number(item.product.sale_price_minor || item.product.price_minor || 0) * item.qty,
     0,
   );
+  const discountMinor = Math.min(
+    cartSubtotalMinor,
+    Math.max(0, parseMoneyInput(discountInput || '0', regCurrency)),
+  );
+  const cartTotalMinor = Math.max(0, cartSubtotalMinor - discountMinor);
   const cartCount = cart.reduce((sum, item) => sum + item.qty, 0);
 
   function addItem(product: any) {
@@ -694,15 +767,46 @@ function MobilePOSCounter({
     );
   }
 
-  async function openShift() {
+  async function submitOpenShift(e: FormEvent) {
+    e.preventDefault();
     if (!selectedRegister) return;
     setBusy(true);
     setError('');
     try {
       const res = await api(`/pos/registers/${selectedRegister.id}/sessions`, 'POST', {
-        opening_cash_minor: 0,
+        expected_register_version: selectedRegister.version || 1,
+        opening_cash_minor: parseMoneyInput(openingCash || '0', regCurrency),
+        note: 'Opened from mobile counter',
+        acknowledge_count: true,
       });
       setActiveSession(res?.session || res);
+      setShiftModal(null);
+      setNotice('Register shift opened.');
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitCloseShift(e: FormEvent) {
+    e.preventDefault();
+    if (!activeSession) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/pos/sessions/${activeSession.id}/close`, 'POST', {
+        expected_version: activeSession.version || 1,
+        counted_cash_minor: parseMoneyInput(closingCash || '0', regCurrency),
+        variance_reason: varianceReason.trim(),
+        acknowledge_close: true,
+      });
+      setActiveSession(null);
+      setDrawerInfo(null);
+      setShiftModal(null);
+      setNotice('Shift closed and cash drawer reconciled.');
+      setRevision((n) => n + 1);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -715,27 +819,53 @@ function MobilePOSCounter({
     setError('');
     try {
       if (selectedRegister && activeSession) {
-        const sale = await api(`/pos/registers/${selectedRegister.id}/sales`, 'POST', {
-          session_id: activeSession.id,
+        // Canonical Odoo-style 2-step POS checkout: Draft -> Quote Hash -> Confirm
+        const draft = await api(`/pos/sessions/${activeSession.id}/drafts`, 'POST', {
+          expected_session_version: activeSession.version || 1,
+          customer_id: null,
           items: cart.map((i) => ({
             product_id: i.product.id,
             quantity_milli: i.qty * 1000,
           })),
-          payment_method: paymentMethod,
-          cash_received_minor:
-            paymentMethod === 'cash'
-              ? parseMoneyInput(tendered, currency) || cartTotalMinor
-              : undefined,
+          discount_minor: discountMinor,
+          notes: 'Mobile POS counter sale',
         });
+        const quoteTotal = draft?.quote?.amounts?.total_minor ?? cartTotalMinor;
+        const cashApplied =
+          paymentMethod === 'cash'
+            ? quoteTotal
+            : paymentMethod === 'split'
+              ? Math.min(quoteTotal, parseMoneyInput(cashPart || '0', regCurrency))
+              : 0;
+        const cashTendered =
+          cashApplied > 0
+            ? Math.max(cashApplied, parseMoneyInput(tendered || '0', regCurrency) || cashApplied)
+            : 0;
+
+        const confirmed = await api(`/pos/sales/${draft.id}/confirm`, 'POST', {
+          expected_version: draft.version || 1,
+          quote_hash: draft.quote?.quote_hash,
+          payment_intent: paymentMethod,
+          cash_amount_minor: cashApplied,
+          tendered_cash_minor: cashTendered,
+          handover_now: paymentMethod === 'cash',
+          acknowledge_recorded_cash: cashApplied > 0,
+          acknowledge_sandbox_electronic: ['electronic', 'split'].includes(paymentMethod),
+          acknowledge_handover: paymentMethod === 'cash',
+        });
+
         setReceipt({
-          id: sale?.id || sale?.sale?.id || 'POS-' + Date.now().toString().slice(-5),
-          total_minor: cartTotalMinor,
-          currency,
+          id: confirmed?.invoice?.number || confirmed?.sale?.id || draft.id.slice(0, 8),
+          total_minor: quoteTotal,
+          change_minor: Math.max(0, cashTendered - cashApplied),
+          currency: regCurrency,
           method: paymentMethod,
+          checkout_url: confirmed?.checkout?.url || null,
           items: cart,
         });
+        setRevision((n) => n + 1);
       } else {
-        // Fallback: record direct POS order via canonical orders endpoint
+        // Fallback when no POS register is configured yet: record direct order via canonical orders
         const customersRes = await api('/records/customers?limit=5').catch(() => ({ data: [] }));
         const walkIn = customersRes?.data?.[0];
         if (!walkIn) {
@@ -743,7 +873,7 @@ function MobilePOSCounter({
         }
         const created = await api('/records/orders', 'POST', {
           customer_id: walkIn.id,
-          currency,
+          currency: regCurrency,
           issue_date: todayISO(),
           due_date: todayISO(),
           items: cart.map((i) => ({
@@ -756,12 +886,14 @@ function MobilePOSCounter({
         setReceipt({
           id: created?.number || created?.id || 'SALE',
           total_minor: cartTotalMinor,
-          currency,
+          change_minor: 0,
+          currency: regCurrency,
           method: paymentMethod,
           items: cart,
         });
       }
       setCart([]);
+      setDiscountInput('');
       setCheckoutOpen(false);
     } catch (err) {
       setError((err as Error).message);
@@ -781,10 +913,16 @@ function MobilePOSCounter({
     );
   }
 
+  const expectedCashMinor = drawerInfo?.expected_minor ?? activeSession?.data?.opening_cash_minor ?? 0;
+  const countedPreviewMinor = parseMoneyInput(closingCash || '0', regCurrency);
+  const variancePreviewMinor = countedPreviewMinor - expectedCashMinor;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {notice && <div className="m-alert is-success">{notice}</div>}
       {error && <div className="m-alert is-error">{error}</div>}
 
+      {/* Register & Shift Header */}
       <div
         style={{
           display: 'flex',
@@ -795,80 +933,212 @@ function MobilePOSCounter({
           borderBottom: '0.5px solid var(--hairline)',
         }}
       >
-        <div>
+        <div style={{ minWidth: 0 }}>
           <div style={{ fontWeight: 650, fontSize: 14.5 }}>
             {selectedRegister?.data?.name || selectedRegister?.name || 'Quick Counter'}
           </div>
           <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
-            {activeSession ? 'Shift open · Ready for sales' : registers.length ? 'Shift closed' : 'Connected to Orders'}
+            {activeSession
+              ? `Shift open · Drawer ${formatMoney(expectedCashMinor, regCurrency)}`
+              : registers.length
+                ? 'Shift closed · Open to ring sales'
+                : 'No POS register yet · Saving to Orders'}
           </div>
         </div>
         {selectedRegister && !activeSession ? (
-          <button type="button" className="m-btn m-btn-accent m-btn-sm" disabled={busy} onClick={openShift}>
+          <button
+            type="button"
+            className="m-btn m-btn-primary m-btn-sm"
+            disabled={busy}
+            onClick={() => {
+              setOpeningCash('0');
+              setShiftModal('open');
+            }}
+          >
             Open Shift
           </button>
+        ) : activeSession ? (
+          <button
+            type="button"
+            className="m-btn m-btn-secondary m-btn-sm"
+            disabled={busy}
+            onClick={() => {
+              setClosingCash(String(expectedCashMinor / (['UGX', 'RWF'].includes(regCurrency) ? 1 : 100)));
+              setVarianceReason('');
+              setShiftModal('close');
+            }}
+          >
+            Close Shift
+          </button>
         ) : (
-          <StatusPill status={activeSession ? 'open' : 'active'} label={activeSession ? 'Shift open' : 'Ready'} />
+          <StatusPill status="active" label="Quick Mode" />
         )}
       </div>
 
-      <div className="m-search-box">
-        <Search size={16} />
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Tap product or search SKU…"
-        />
-      </div>
-
-      {filteredProducts.length === 0 ? (
-        <div className="m-empty">
-          <CreditCard size={22} />
-          <p className="m-empty-title">No sellable products yet</p>
-          <span>Add products in the Catalog tab to ring up counter sales here.</span>
-        </div>
-      ) : (
-        <div className="m-pos-grid">
-          {filteredProducts.map((p) => {
-            const inCart = cart.find((i) => i.product.id === p.id);
-            return (
-              <button
-                key={p.id}
-                type="button"
-                className="m-pos-tile"
-                onClick={() => addItem(p)}
-              >
-                {inCart && <span className="m-pos-qty-badge">{inCart.qty}</span>}
-                <div style={{ fontWeight: 600, fontSize: 'var(--fs-title)', lineHeight: 1.25, paddingRight: 22 }}>
-                  {p.name}
-                </div>
-                <div style={{ fontSize: 'var(--fs-sub)', color: 'var(--fg-muted)' }}>{p.sku || 'Standard'}</div>
-                <div className="tabular" style={{ fontSize: 'var(--fs-title)', fontWeight: 650, color: 'var(--fg)', marginTop: 2 }}>
-                  {formatMoney(p.sale_price_minor ?? p.price_minor ?? 0, p.currency || currency)}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {cartCount > 0 && (
+      {/* Multi-Register Switcher + Counter/Sales Toggle */}
+      <div className="m-pill-row">
         <button
           type="button"
-          className="m-pos-cart-bar"
-          onClick={() => {
-            setTendered(String(cartTotalMinor / 100));
-            setCheckoutOpen(true);
-          }}
+          className={`m-action-pill${posView === 'counter' ? ' is-primary' : ''}`}
+          onClick={() => setPosView('counter')}
         >
-          <span>
-            {cartCount} item{cartCount === 1 ? '' : 's'} · Checkout
-          </span>
-          <span className="mono">{formatMoney(cartTotalMinor, currency)}</span>
+          Counter
         </button>
+        {selectedRegister && (
+          <button
+            type="button"
+            className={`m-action-pill${posView === 'sales' ? ' is-primary' : ''}`}
+            onClick={() => setPosView('sales')}
+          >
+            Receipts ({recentSales.length})
+          </button>
+        )}
+        {registers.length > 1 &&
+          registers.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              className={`m-action-pill${selectedRegisterId === r.id ? ' is-primary' : ''}`}
+              onClick={() => setSelectedRegisterId(r.id)}
+            >
+              {r.data?.name || r.name}
+            </button>
+          ))}
+      </div>
+
+      {posView === 'sales' ? (
+        recentSales.length === 0 ? (
+          <div className="m-empty">
+            <Receipt size={20} />
+            <p className="m-empty-title">No receipts yet</p>
+            <span>Confirmed counter sales on this register appear here.</span>
+          </div>
+        ) : (
+          <div className="m-flat-list">
+            {recentSales.map((s) => (
+              <div key={s.id} className="m-flat-row">
+                <div className="m-row-main">
+                  <div className="m-row-title">
+                    {s.customer_name || 'Walk-in'} · {s.invoice_number || String(s.id).slice(0, 8)}
+                  </div>
+                  <div className="m-row-sub">
+                    {s.payment_intent || s.status} · {formatShortDate(s.created_at)}
+                  </div>
+                </div>
+                <div className="m-row-end">
+                  <span className="m-row-amount">
+                    {formatMoney(s.total_minor || 0, s.currency || regCurrency)}
+                  </span>
+                  <StatusPill status={s.status || 'confirmed'} />
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      ) : (
+        <>
+          <div className="m-search-box">
+            <Search size={16} />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search product, SKU, or barcode…"
+            />
+          </div>
+
+          {categories.length > 0 && (
+            <div className="m-pill-row">
+              <button
+                type="button"
+                className={`m-action-pill${!activeCategory ? ' is-primary' : ''}`}
+                onClick={() => setActiveCategory('')}
+              >
+                All
+              </button>
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`m-action-pill${activeCategory === cat ? ' is-primary' : ''}`}
+                  onClick={() => setActiveCategory(cat)}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {filteredProducts.length === 0 ? (
+            <div className="m-empty">
+              <CreditCard size={22} />
+              <p className="m-empty-title">No sellable products yet</p>
+              <span>Add active products in Catalog matching {regCurrency} to ring sales.</span>
+            </div>
+          ) : (
+            <div className="m-pos-grid">
+              {filteredProducts.map((p) => {
+                const inCart = cart.find((i) => i.product.id === p.id);
+                const avail =
+                  typeof p.available_milli === 'number'
+                    ? `${Math.floor(p.available_milli / 1000)} in stock`
+                    : p.sku || 'Standard';
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="m-pos-tile"
+                    onClick={() => addItem(p)}
+                  >
+                    {inCart && <span className="m-pos-qty-badge">{inCart.qty}</span>}
+                    <div
+                      style={{
+                        fontWeight: 600,
+                        fontSize: 'var(--fs-title)',
+                        lineHeight: 1.25,
+                        paddingRight: 22,
+                      }}
+                    >
+                      {p.name}
+                    </div>
+                    <div style={{ fontSize: 'var(--fs-sub)', color: 'var(--fg-muted)' }}>{avail}</div>
+                    <div
+                      className="tabular"
+                      style={{
+                        fontSize: 'var(--fs-title)',
+                        fontWeight: 650,
+                        color: 'var(--fg)',
+                        marginTop: 2,
+                      }}
+                    >
+                      {formatMoney(p.sale_price_minor ?? p.price_minor ?? 0, p.currency || regCurrency)}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {cartCount > 0 && (
+            <button
+              type="button"
+              className="m-pos-cart-bar"
+              onClick={() => {
+                setTendered(String(cartTotalMinor / (['UGX', 'RWF'].includes(regCurrency) ? 1 : 100)));
+                setCashPart(String(Math.round(cartTotalMinor / 2) / (['UGX', 'RWF'].includes(regCurrency) ? 1 : 100)));
+                setCheckoutOpen(true);
+              }}
+            >
+              <span>
+                {cartCount} item{cartCount === 1 ? '' : 's'} · Checkout
+              </span>
+              <span className="mono">{formatMoney(cartTotalMinor, regCurrency)}</span>
+            </button>
+          )}
+        </>
       )}
 
+      {/* Checkout Bottom Sheet */}
       <BottomSheet
         open={checkoutOpen}
         title="Counter Checkout"
@@ -880,7 +1150,10 @@ function MobilePOSCounter({
               <div className="m-row-main">
                 <div className="m-row-title">{item.product.name}</div>
                 <div className="m-row-sub tabular">
-                  {formatMoney(item.product.sale_price_minor ?? item.product.price_minor ?? 0, currency)}
+                  {formatMoney(
+                    item.product.sale_price_minor ?? item.product.price_minor ?? 0,
+                    regCurrency,
+                  )}
                 </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -908,26 +1181,69 @@ function MobilePOSCounter({
           ))}
         </div>
 
+        <label className="m-field">
+          <span className="m-field-label">Discount ({regCurrency}, optional)</span>
+          <input
+            className="m-input mono"
+            type="number"
+            step="0.01"
+            min="0"
+            value={discountInput}
+            onChange={(e) => setDiscountInput(e.target.value)}
+            placeholder="0.00"
+          />
+        </label>
+
         <div className="m-pill-row">
           <button
             type="button"
             className={`m-action-pill${paymentMethod === 'cash' ? ' is-primary' : ''}`}
             onClick={() => setPaymentMethod('cash')}
           >
-            Cash Sale
+            Cash
           </button>
           <button
             type="button"
             className={`m-action-pill${paymentMethod === 'electronic' ? ' is-primary' : ''}`}
+            disabled={Boolean(selectedRegister && !allowElectronic)}
             onClick={() => setPaymentMethod('electronic')}
           >
             Electronic
           </button>
+          {selectedRegister && allowElectronic && (
+            <button
+              type="button"
+              className={`m-action-pill${paymentMethod === 'split' ? ' is-primary' : ''}`}
+              onClick={() => setPaymentMethod('split')}
+            >
+              Split
+            </button>
+          )}
         </div>
 
-        {paymentMethod === 'cash' && (
+        {paymentMethod === 'split' && (
           <label className="m-field">
-            <span className="m-field-label">Cash tendered ({currency})</span>
+            <span className="m-field-label">Cash portion ({regCurrency})</span>
+            <input
+              className="m-input mono"
+              type="number"
+              step="0.01"
+              value={cashPart}
+              onChange={(e) => setCashPart(e.target.value)}
+            />
+            <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+              Remaining electronic:{' '}
+              {formatMoney(
+                Math.max(0, cartTotalMinor - parseMoneyInput(cashPart || '0', regCurrency)),
+                regCurrency,
+              )}
+            </span>
+          </label>
+        )}
+
+        {(paymentMethod === 'cash' || paymentMethod === 'split') && (
+          <label className="m-field">
+            <span className="m-field-label">Cash tendered ({regCurrency})</span>
             <input
               className="m-input mono"
               type="number"
@@ -935,9 +1251,19 @@ function MobilePOSCounter({
               value={tendered}
               onChange={(e) => setTendered(e.target.value)}
             />
-            {parseMoneyInput(tendered, currency) >= cartTotalMinor && (
+            {parseMoneyInput(tendered, regCurrency) >=
+              (paymentMethod === 'split'
+                ? parseMoneyInput(cashPart || '0', regCurrency)
+                : cartTotalMinor) && (
               <span style={{ fontSize: 12.5, color: 'var(--accent-fg)', fontWeight: 600 }}>
-                Change due: {formatMoney(parseMoneyInput(tendered, currency) - cartTotalMinor, currency)}
+                Change due:{' '}
+                {formatMoney(
+                  parseMoneyInput(tendered, regCurrency) -
+                    (paymentMethod === 'split'
+                      ? parseMoneyInput(cashPart || '0', regCurrency)
+                      : cartTotalMinor),
+                  regCurrency,
+                )}
               </span>
             )}
           </label>
@@ -945,14 +1271,97 @@ function MobilePOSCounter({
 
         <button
           type="button"
-          className="m-btn m-btn-accent m-btn-block"
-          disabled={busy || cart.length === 0}
+          className="m-btn m-btn-primary m-btn-block"
+          disabled={busy || cart.length === 0 || Boolean(selectedRegister && !activeSession)}
           onClick={completeSale}
         >
-          {busy ? 'Completing sale…' : `Complete Sale · ${formatMoney(cartTotalMinor, currency)}`}
+          {busy
+            ? 'Confirming sale…'
+            : selectedRegister && !activeSession
+              ? 'Open shift first to confirm'
+              : `Confirm Sale · ${formatMoney(cartTotalMinor, regCurrency)}`}
         </button>
       </BottomSheet>
 
+      {/* Open / Close Shift Bottom Sheet */}
+      <BottomSheet
+        open={shiftModal !== null}
+        title={shiftModal === 'open' ? 'Open Register Shift' : 'Close Shift & Count Drawer'}
+        onClose={() => setShiftModal(null)}
+      >
+        {shiftModal === 'open' ? (
+          <form onSubmit={submitOpenShift} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <label className="m-field">
+              <span className="m-field-label">Opening cash float ({regCurrency})</span>
+              <input
+                className="m-input mono"
+                type="number"
+                step="0.01"
+                min="0"
+                value={openingCash}
+                onChange={(e) => setOpeningCash(e.target.value)}
+                required
+              />
+            </label>
+            <button type="submit" className="m-btn m-btn-primary m-btn-block" disabled={busy}>
+              {busy ? 'Opening…' : 'Confirm Float & Open Shift'}
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={submitCloseShift} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="m-kv-list">
+              <div className="m-kv-row">
+                <span className="m-kv-label">Expected cash in drawer</span>
+                <span className="m-kv-value mono">{formatMoney(expectedCashMinor, regCurrency)}</span>
+              </div>
+              <div className="m-kv-row">
+                <span className="m-kv-label">Variance</span>
+                <span
+                  className="m-kv-value mono"
+                  style={{
+                    color:
+                      variancePreviewMinor === 0
+                        ? 'var(--accent-fg)'
+                        : 'var(--warning)',
+                  }}
+                >
+                  {variancePreviewMinor >= 0 ? '+' : ''}
+                  {formatMoney(variancePreviewMinor, regCurrency)}
+                </span>
+              </div>
+            </div>
+            <label className="m-field">
+              <span className="m-field-label">Counted physical cash ({regCurrency})</span>
+              <input
+                className="m-input mono"
+                type="number"
+                step="0.01"
+                min="0"
+                value={closingCash}
+                onChange={(e) => setClosingCash(e.target.value)}
+                required
+              />
+            </label>
+            {variancePreviewMinor !== 0 && (
+              <label className="m-field">
+                <span className="m-field-label">Variance explanation</span>
+                <input
+                  className="m-input"
+                  value={varianceReason}
+                  onChange={(e) => setVarianceReason(e.target.value)}
+                  placeholder="Reason for drawer overage or shortage"
+                  required
+                />
+              </label>
+            )}
+            <button type="submit" className="m-btn m-btn-primary m-btn-block" disabled={busy}>
+              {busy ? 'Closing…' : 'Close Shift'}
+            </button>
+          </form>
+        )}
+      </BottomSheet>
+
+      {/* Receipt Bottom Sheet */}
       <BottomSheet
         open={Boolean(receipt)}
         title="Sale Receipt"
@@ -960,13 +1369,26 @@ function MobilePOSCounter({
       >
         {receipt && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, textAlign: 'center' }}>
-            <CheckCircle2 size={40} color="var(--accent-fg)" style={{ margin: '0 auto' }} />
-            <div className="mono" style={{ fontSize: 26, fontWeight: 700 }}>
+            <CheckCircle2 size={38} color="var(--accent-fg)" style={{ margin: '0 auto' }} />
+            <div className="mono" style={{ fontSize: 24, fontWeight: 700 }}>
               {formatMoney(receipt.total_minor, receipt.currency)}
             </div>
             <div style={{ fontSize: 13, color: 'var(--fg-secondary)' }}>
-              Ref {receipt.id} · Paid via {receipt.method}
+              Ref {receipt.id} · {receipt.method}
+              {receipt.change_minor > 0
+                ? ` · Change ${formatMoney(receipt.change_minor, receipt.currency)}`
+                : ''}
             </div>
+            {receipt.checkout_url && (
+              <a
+                href={receipt.checkout_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="m-btn m-btn-secondary m-btn-block"
+              >
+                <ExternalLink size={14} /> Open Sandbox Checkout
+              </a>
+            )}
             <button
               type="button"
               className="m-btn m-btn-primary m-btn-block"

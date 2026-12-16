@@ -4,6 +4,7 @@ import { isDemo } from '../demo/transport';
 import { parseMoney } from '../../../src/finance/money';
 import { Overlay } from '../components/Overlay';
 import { DataTable } from '../components/DataTable';
+import { AfriCorePayHub } from './AfriCorePayHub';
 import './finance.css';
 const currencies = ['KES', 'USD', 'EUR', 'GBP', 'UGX', 'TZS', 'RWF'];
 export function PaymentCentre({
@@ -114,7 +115,9 @@ export function PaymentCentre({
       </p>
     );
   return (
-    <section className="finance-details panel">
+    <>
+      {!reconcile && <AfriCorePayHub api={api} scope={scope} writable={writable} />}
+      <section className="finance-details panel">
       <h2>{reconcile ? 'Review payment evidence' : 'Payment activity & provider readiness'}</h2>
       {error && (
         <p role="alert" className="alert error">
@@ -582,5 +585,6 @@ export function PaymentCentre({
         </Overlay>
       )}
     </section>
+    </>
   );
 }

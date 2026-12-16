@@ -3,8 +3,10 @@ import { z } from 'zod';
 import { dbAll, dbGet } from '../db/adapter';
 import { type Access, audit, fail } from '../platform/auth';
 import { currencySchema } from '../platform/domain';
-import { save as saveRecord } from '../platform/payments';
+import { save as saveRecord, update as updateRecord } from '../platform/payments';
 import { requireServices } from '../marketplace/engine';
+import { postMovement, products as listCatalogProducts, warehouses as listWarehouses } from '../inventory/service';
+import { createCrmEntry } from '../operations/crm';
 import { decode, insert, operation, update, type ERPKind } from './store';
 
 const uuid = z.uuid();
@@ -55,6 +57,37 @@ export async function recordHubEvent(
   );
 }
 
+/** Resolve or create a canonical customer record so auto-invoices link cleanly into Accounting & Customer Activity. */
+async function resolveCanonicalCustomerId(
+  a: Access,
+  explicitCustomerId: string | null | undefined,
+  customerName: string,
+): Promise<string> {
+  if (explicitCustomerId) return explicitCustomerId;
+  const rows = await dbAll(
+    "SELECT id, data FROM ac_records WHERE org_id=? AND environment=? AND kind='customers' ORDER BY created_at DESC LIMIT 200",
+    [a.org, a.environment],
+  );
+  const needle = customerName.trim().toLowerCase();
+  for (const r of rows) {
+    try {
+      const parsed = JSON.parse(String(r.data || '{}'));
+      if (String(parsed.name || '').trim().toLowerCase() === needle) return String(r.id);
+    } catch {
+      // ignore malformed record
+    }
+  }
+  const created = await saveRecord(a, 'customers', {
+    name: customerName.trim(),
+    email: '',
+    phone: '',
+    type: 'business',
+    status: 'active',
+    notes: 'Auto-linked from AfriCore connected workflow',
+  });
+  return String(created.id);
+}
+
 /** Creates a genuine canonical Invoice in ac_records so Accounting/Finance/Invoicing see it immediately. */
 async function createCanonicalInvoice(
   a: Access,
@@ -72,9 +105,10 @@ async function createCanonicalInvoice(
     order_id?: string;
   },
 ) {
+  const customerId = await resolveCanonicalCustomerId(a, opts.customer_id, opts.customer_name);
   const inv = await saveRecord(a, 'invoices', {
     reference: opts.reference,
-    customer_id: opts.customer_id ?? undefined,
+    customer_id: customerId,
     customer_name: opts.customer_name,
     order_id: opts.order_id,
     currency: opts.currency,
@@ -93,8 +127,10 @@ async function createCanonicalInvoice(
       },
     ],
     subtotal_minor: opts.amount_minor,
+    discount_minor: 0,
     tax_minor: 0,
     total_minor: opts.amount_minor,
+    paid_minor: 0,
     balance_minor: opts.amount_minor,
   });
   await recordHubEvent(a, {
@@ -106,6 +142,63 @@ async function createCanonicalInvoice(
     summary: `Auto-created invoice ${opts.reference} (${opts.currency} ${(opts.amount_minor / 100).toFixed(2)}) for ${opts.customer_name}`,
   });
   return inv;
+}
+
+/** Attempt to synchronize a canonical Inventory stock movement when matching product & warehouse exist. */
+async function syncCanonicalInventoryMovement(
+  a: Access,
+  opts: {
+    sku: string;
+    productName?: string;
+    kind: 'receipt' | 'adjustment';
+    quantityMilli: number;
+    reason: string;
+    sourceId: string;
+    idempotencyKey: string;
+  },
+): Promise<{ movement_id: string; product_id: string; warehouse_id: string } | null> {
+  try {
+    const [catalog, whList] = await Promise.all([
+      listCatalogProducts(a, '', 200, 0).catch(() => []),
+      listWarehouses(a).catch(() => ({ data: [] })),
+    ]);
+    const warehouses = Array.isArray((whList as any)?.data)
+      ? (whList as any).data
+      : Array.isArray(whList)
+        ? whList
+        : [];
+    const activeWh = warehouses.find((w: any) => w.status !== 'archived') || warehouses[0];
+    if (!activeWh) return null;
+    const skuLower = opts.sku.trim().toLowerCase();
+    const nameLower = (opts.productName || '').trim().toLowerCase();
+    const match = (catalog as any[]).find(
+      (p) =>
+        p.track_inventory !== false &&
+        (String(p.sku || '').trim().toLowerCase() === skuLower ||
+          (nameLower && String(p.name || '').trim().toLowerCase() === nameLower)),
+    );
+    if (!match) return null;
+    const moved = await postMovement(
+      a,
+      {
+        product_id: match.id,
+        warehouse_id: activeWh.id,
+        location_id: null,
+        kind: opts.kind,
+        quantity_milli: opts.quantityMilli,
+        reason: opts.reason.length >= 8 ? opts.reason : `${opts.reason} workflow sync`,
+        source_id: opts.sourceId,
+      },
+      opts.idempotencyKey,
+    );
+    return {
+      movement_id: String((moved as any)?.id || ''),
+      product_id: String(match.id),
+      warehouse_id: String(activeWh.id),
+    };
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -191,9 +284,18 @@ export async function completeConnectedSale(a: Access, input: unknown, key: stri
         order_id: order.id,
       });
 
-      // 3. Auto-update Inventory (record outbound stock deduction per item)
+      // 3. Auto-update Inventory (canonical stock movement + outbound lot record per item)
       const stockDeductions: any[] = [];
-      for (const item of d.items) {
+      for (const [idx, item] of d.items.entries()) {
+        const canonicalMove = await syncCanonicalInventoryMovement(a, {
+          sku: item.sku,
+          productName: item.description,
+          kind: 'adjustment',
+          quantityMilli: -item.quantity * 1000,
+          reason: `Connected sale ${d.reference} outbound dispatch`,
+          sourceId: order.id,
+          idempotencyKey: `connected-sale-stock:${key}:${idx}`.slice(0, 150),
+        });
         const move = await insert(
           a,
           'inventory_lot',
@@ -203,11 +305,17 @@ export async function completeConnectedSale(a: Access, input: unknown, key: stri
             direction: 'outbound_sale',
             order_id: order.id,
             quantity_milli: -item.quantity * 1000,
+            canonical_movement_id: canonicalMove?.movement_id || null,
             notes: `Auto-deducted for confirmed sale ${d.reference}`,
           },
           { parent: order.id, status: 'dispatched' },
         );
-        stockDeductions.push({ id: move.id, sku: item.sku, quantity_milli: -item.quantity * 1000 });
+        stockDeductions.push({
+          id: move.id,
+          sku: item.sku,
+          quantity_milli: -item.quantity * 1000,
+          canonical_movement_id: canonicalMove?.movement_id || null,
+        });
       }
       await recordHubEvent(a, {
         source_app: 'sales',
@@ -339,6 +447,17 @@ export async function completeMrpOrderWithStock(a: Access, orderId: string, inpu
         },
         { parent: mo.id, status: d.quality_passed ? 'passed' : 'failed' },
       );
+      const canonicalReceipt = d.quality_passed
+        ? await syncCanonicalInventoryMovement(a, {
+            sku: String(mo.data.bom_code || ''),
+            productName: String(mo.data.finished_product_name || ''),
+            kind: 'receipt',
+            quantityMilli: Number(mo.data.produce_quantity_milli || 0),
+            reason: `Manufacturing order ${mo.data.reference} finished goods receipt`,
+            sourceId: mo.id,
+            idempotencyKey: `mrp-complete-stock:${key}`.slice(0, 150),
+          })
+        : null;
       const lot = d.quality_passed
         ? await insert(
             a,
@@ -350,6 +469,7 @@ export async function completeMrpOrderWithStock(a: Access, orderId: string, inpu
               mrp_order_id: mo.id,
               quantity_milli: mo.data.produce_quantity_milli,
               unit_cost_minor: mo.data.cost_rollup?.unit_cost_minor || 0,
+              canonical_movement_id: canonicalReceipt?.movement_id || null,
               notes: `Auto-received finished goods from ${mo.data.reference}`,
             },
             { parent: mo.id, status: 'active' },
@@ -401,17 +521,38 @@ export async function escalateSupportTicket(a: Access, ticketId: string, input: 
       const ticket = await getOne(a, ticketId, 'support_ticket', 'Support ticket');
       let created: any;
       if (d.target === 'work') {
+        // Attach to an existing canonical Support Escalations work_project (or create one) so it renders on Work boards
+        const existingProjects = await records(a, 'work_project');
+        let supportProj = existingProjects.find(
+          (p) => String(p.data?.name || '').toLowerCase() === 'support escalations',
+        );
+        if (!supportProj) {
+          supportProj = await insert(
+            a,
+            'work_project',
+            {
+              name: 'Support Escalations',
+              description: 'Customer support tickets escalated into AfriCore Work.',
+              stages: ['backlog', 'in_progress', 'review', 'done'],
+              members: [{ user_id: a.actor, role: 'manager' }],
+              privacy: 'workspace',
+            },
+            { status: 'active' },
+          );
+        }
         created = await insert(
           a,
-          'work_milestone',
+          'work_task',
           {
-            project_ref: 'SUPPORT-ESCALATIONS',
-            name: `[Ticket] ${ticket.data.subject}`,
+            title: `[Ticket] ${ticket.data.subject}`,
+            description: `Escalated from Support ticket ${ticket.id} (${ticket.data.customer_name}) · Assigned to ${d.assignee}`,
+            stage: 'backlog',
+            priority: ticket.data.priority || 'high',
+            source_ticket_id: ticket.id,
+            assignee_label: d.assignee,
             target_on: d.scheduled_on,
-            progress_pct: 0,
-            notes: `Escalated from Support ticket ${ticket.id} (${ticket.data.customer_name})`,
           },
-          { parent: ticket.id, status: 'open', due: d.scheduled_on },
+          { root: supportProj.id, parent: ticket.id, status: 'open', due: d.scheduled_on },
         );
       } else {
         created = await insert(
@@ -464,11 +605,36 @@ export async function captureMarketingLead(a: Access, campaignId: string, input:
     () => requireServices(a, ['customers']),
     async () => {
       const camp = await getOne(a, campaignId, 'marketing_campaign', 'Marketing campaign');
+      // Create a genuine canonical CRM lead entry so it appears in the main CRM Pipeline
+      let crmLeadId: string | null = null;
+      try {
+        const crmLead = await createCrmEntry(
+          a,
+          {
+            kind: 'lead',
+            customer_id: null,
+            title: `${d.lead_name} (${camp.data.name})`,
+            contact_name: d.lead_name,
+            company: d.lead_name,
+            source: 'campaign',
+            source_ref: camp.id,
+            stage: 'new',
+            status: 'open',
+            notes: d.notes || `Captured from ${camp.data.channel} campaign ${camp.data.name}`,
+            expected_close_on: d.due_on,
+          },
+          `marketing-crm-lead:${key}`.slice(0, 150),
+        );
+        crmLeadId = String((crmLead as any)?.id || '');
+      } catch {
+        // CRM service may be inactive; still record campaign activity below
+      }
       const activity = await insert(
         a,
         'crm_scheduled_activity',
         {
           lead_ref: `MKT-${d.lead_name}`,
+          crm_entry_id: crmLeadId,
           activity_type: 'call',
           summary: `Campaign follow-up (${camp.data.name}): ${d.lead_name}`,
           due_on: d.due_on,
@@ -482,10 +648,10 @@ export async function captureMarketingLead(a: Access, campaignId: string, input:
         target_app: 'crm',
         event_type: 'crm.lead_captured_from_campaign',
         source_id: camp.id,
-        target_id: activity.id,
+        target_id: crmLeadId || activity.id,
         summary: `Captured lead "${d.lead_name}" from campaign "${camp.data.name}" into CRM`,
       });
-      return { id: activity.id, status: activity.status, ...activity.data };
+      return { id: activity.id, crm_entry_id: crmLeadId, status: activity.status, ...activity.data };
     },
   );
 }
@@ -571,6 +737,14 @@ export async function recordLogisticsPod(a: Access, shipmentId: string, input: u
       { status: 'delivered' },
       'shipment_pod_captured',
     );
+    // Sync POD delivery status back to canonical Sales Order when linked
+    if (saved.data.source_order_id) {
+      await updateRecord(a, String(saved.data.source_order_id), {
+        fulfillment_status: 'fulfilled',
+        delivered_on: d.delivered_on,
+        received_by: d.received_by,
+      }).catch(() => {});
+    }
     await recordHubEvent(a, {
       source_app: 'logistics',
       target_app: 'sales',

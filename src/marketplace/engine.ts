@@ -365,9 +365,19 @@ export async function estimate(a: Pick<Access, 'org' | 'environment'>, period = 
       estimated_minor: costMinor(p, quantity),
     });
   }
-  const total = lines.reduce((sum, l) => sum + BigInt(l.estimated_minor), 0n);
-  if (total > BigInt(Number.MAX_SAFE_INTEGER))
+  const erpSubtotal = lines
+    .filter((l) => l.service_id !== 'assistant')
+    .reduce((sum, l) => sum + BigInt(l.estimated_minor), 0n);
+  const separateSubtotal = lines
+    .filter((l) => l.service_id === 'assistant')
+    .reduce((sum, l) => sum + BigInt(l.estimated_minor), 0n);
+  const uncapped = erpSubtotal + separateSubtotal;
+  if (uncapped > BigInt(Number.MAX_SAFE_INTEGER))
     reject(503, 'Aggregate estimate exceeds supported precision');
+  const capBig = BigInt(WORKSPACE_ALL_APPS_CAP_MINOR);
+  const capApplied = erpSubtotal > capBig;
+  const cappedErp = capApplied ? capBig : erpSubtotal;
+  const total = cappedErp + separateSubtotal;
   return {
     period,
     currency: 'KES',
@@ -375,6 +385,9 @@ export async function estimate(a: Pick<Access, 'org' | 'environment'>, period = 
     collection_enabled: false,
     amount_due_minor: 0,
     estimated_minor: Number(total),
+    uncapped_minor: Number(uncapped),
+    workspace_cap_minor: WORKSPACE_ALL_APPS_CAP_MINOR,
+    cap_applied: capApplied,
     lines,
   };
 }

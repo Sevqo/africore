@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { audit, fail, type Access } from '../platform/auth';
 import { now } from '../platform/crypto';
+import { getMemberAccessOverride } from '../platform/member-access';
 import { billingPeriod } from '../marketplace/engine';
 import { all, atomic, change, create } from '../operations/store';
 import { runPythonAgent } from './python-bridge';
@@ -67,6 +68,28 @@ export async function getAgentBillingSummary(a: Access, period = billingPeriod()
   });
 }
 
+export async function getActorCreditUsage(
+  a: Access,
+  roleCreditLimits?: Record<string, number | null> | null,
+  period = billingPeriod(),
+): Promise<{ used: number; limit: number | null; source: 'member' | 'role' | 'unlimited' }> {
+  const [ledger, override] = await Promise.all([
+    periodLedger(a, period),
+    getMemberAccessOverride(a.org, a.actor),
+  ]);
+  const used = ledger
+    .filter((r) => r.actor === a.actor && Number(r.credits_delta || 0) < 0)
+    .reduce((sum, r) => sum + Math.abs(Number(r.credits_delta || 0)), 0);
+  if (override.monthly_credit_limit !== null && override.monthly_credit_limit !== undefined) {
+    return { used, limit: override.monthly_credit_limit, source: 'member' };
+  }
+  const roleLim = roleCreditLimits?.[a.role];
+  if (a.role !== 'owner' && typeof roleLim === 'number' && Number.isInteger(roleLim) && roleLim >= 0) {
+    return { used, limit: roleLim, source: 'role' };
+  }
+  return { used, limit: null, source: 'unlimited' };
+}
+
 export async function consumeAgentCredits(
   a: Access,
   opts: {
@@ -74,12 +97,36 @@ export async function consumeAgentCredits(
     runId: string;
     entryType: AgentCreditCategory;
     reason: string;
+    roleCreditLimits?: Record<string, number | null> | null;
   },
 ): Promise<{ credits_used: number; estimated_minor: number; remaining_after: number }> {
   const period = billingPeriod();
   return atomic(a, async () => {
-    const account = await getOrCreateAccount(a);
-    const ledger = await periodLedger(a, period);
+    const [account, ledger, override, storedPolicy] = await Promise.all([
+      getOrCreateAccount(a),
+      periodLedger(a, period),
+      getMemberAccessOverride(a.org, a.actor),
+      all(a, 'agent_policy').then((rows) => rows[0] || null),
+    ]);
+
+    // Enforce per-member or per-role monthly credit quota before debiting workspace pool
+    const roleLimits = opts.roleCreditLimits ?? storedPolicy?.role_credit_limits ?? null;
+    const actorUsed = ledger
+      .filter((r) => r.actor === a.actor && Number(r.credits_delta || 0) < 0)
+      .reduce((sum, r) => sum + Math.abs(Number(r.credits_delta || 0)), 0);
+    const effectiveLimit =
+      override.monthly_credit_limit !== null && override.monthly_credit_limit !== undefined
+        ? override.monthly_credit_limit
+        : a.role !== 'owner' && typeof roleLimits?.[a.role] === 'number'
+          ? Number(roleLimits[a.role])
+          : null;
+    if (effectiveLimit !== null && actorUsed + opts.credits > effectiveLimit) {
+      fail(
+        429,
+        `Monthly Agent credit quota reached (${actorUsed}/${effectiveLimit} credits used). Ask a workspace owner or admin to raise your Agent credit limit.`,
+      );
+    }
+
     const decision = await runPythonAgent<any>({
       op: 'evaluate_credit_charge',
       plan_tier: account.plan_tier,

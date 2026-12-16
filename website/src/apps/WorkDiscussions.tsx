@@ -42,6 +42,9 @@ interface ChannelMessage {
     body: string;
   } | null;
   mentions: string[];
+  reactions?: { emoji: string; count: number; reacted: boolean }[];
+  pinned?: boolean;
+  edited_at?: string | null;
   agent_run: {
     run_id: string;
     status: string;
@@ -198,16 +201,57 @@ export function WorkDiscussions({
     }
   }
 
-  async function loadMessages(channelId: string) {
+  async function loadMessages(channelId: string, silent = false) {
     if (!channelId) return;
-    setLoadingMessages(true);
+    if (!silent) setLoadingMessages(true);
     try {
-      const res = await api(`/work/channels/${channelId}/messages`);
+      const res = await api(`/work/channels/${encodeURIComponent(channelId)}/messages`);
       setMessages(res.data || []);
     } catch (e) {
-      setError((e as Error).message);
+      if (!silent) setError((e as Error).message);
     } finally {
-      setLoadingMessages(false);
+      if (!silent) setLoadingMessages(false);
+    }
+  }
+
+  async function toggleReaction(msg: ChannelMessage, emoji: string) {
+    if (!activeChannelId) return;
+    try {
+      const updated = await api(
+        `/work/channels/${encodeURIComponent(activeChannelId)}/messages/${encodeURIComponent(msg.id)}/reactions`,
+        'POST',
+        { emoji },
+      );
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, ...updated } : m)));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function togglePin(msg: ChannelMessage) {
+    if (!activeChannelId) return;
+    try {
+      const updated = await api(
+        `/work/channels/${encodeURIComponent(activeChannelId)}/messages/${encodeURIComponent(msg.id)}`,
+        'PATCH',
+        { pinned: !msg.pinned },
+      );
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, ...updated } : m)));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function deleteMsg(msg: ChannelMessage) {
+    if (!activeChannelId) return;
+    try {
+      await api(
+        `/work/channels/${encodeURIComponent(activeChannelId)}/messages/${encodeURIComponent(msg.id)}`,
+        'DELETE',
+      );
+      setMessages((prev) => prev.filter((m) => m.id !== msg.id));
+    } catch (e) {
+      setError((e as Error).message);
     }
   }
 
@@ -219,11 +263,14 @@ export function WorkDiscussions({
   }, [scope, initialChannelId]);
 
   useEffect(() => {
-    if (activeChannelId) {
-      setReplyTo(null);
-      setSearchQuery('');
-      void loadMessages(activeChannelId);
-    }
+    if (!activeChannelId) return;
+    setReplyTo(null);
+    setSearchQuery('');
+    void loadMessages(activeChannelId, false);
+    const id = window.setInterval(() => {
+      if (!document.hidden) void loadMessages(activeChannelId, true);
+    }, 12_000);
+    return () => window.clearInterval(id);
   }, [activeChannelId]);
 
   useEffect(() => {
@@ -801,8 +848,40 @@ export function WorkDiscussions({
                           </div>
 
                           <div className="dc-message-body">
+                            {msg.pinned && (
+                              <span
+                                style={{
+                                  display: 'inline-block',
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  color: '#64748b',
+                                  marginBottom: 4,
+                                }}
+                              >
+                                Pinned
+                              </span>
+                            )}
                             {renderFormattedBody(msg.body, agentHandle)}
                           </div>
+
+                          {Array.isArray(msg.reactions) && msg.reactions.length > 0 && (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 6 }}>
+                              {msg.reactions.map((rx) => (
+                                <button
+                                  key={rx.emoji}
+                                  type="button"
+                                  className="dc-msg-action-btn"
+                                  style={{
+                                    borderColor: rx.reacted ? '#183c2e' : undefined,
+                                    fontWeight: rx.reacted ? 700 : 500,
+                                  }}
+                                  onClick={() => void toggleReaction(msg, rx.emoji)}
+                                >
+                                  {rx.emoji} {rx.count}
+                                </button>
+                              ))}
+                            </div>
+                          )}
 
                           {msg.agent_run?.approval_id && msg.agent_run.status === 'awaiting_approval' && (
                             <div className="dc-agent-action-embed">
@@ -843,6 +922,17 @@ export function WorkDiscussions({
                         </div>
 
                         <div className="dc-message-actions">
+                          {['👍', '✅'].map((em) => (
+                            <button
+                              key={em}
+                              type="button"
+                              className="dc-msg-action-btn"
+                              title={`React ${em}`}
+                              onClick={() => void toggleReaction(msg, em)}
+                            >
+                              {em}
+                            </button>
+                          ))}
                           <button
                             type="button"
                             className="dc-msg-action-btn"
@@ -854,6 +944,27 @@ export function WorkDiscussions({
                           >
                             Reply
                           </button>
+                          {(msg.author_id === directory?.current_user?.id ||
+                            ['owner', 'admin'].includes(directory?.current_user?.role || '')) && (
+                            <>
+                              <button
+                                type="button"
+                                className="dc-msg-action-btn"
+                                title={msg.pinned ? 'Unpin' : 'Pin'}
+                                onClick={() => void togglePin(msg)}
+                              >
+                                {msg.pinned ? 'Unpin' : 'Pin'}
+                              </button>
+                              <button
+                                type="button"
+                                className="dc-msg-action-btn"
+                                title="Delete message"
+                                onClick={() => void deleteMsg(msg)}
+                              >
+                                Delete
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
                     </article>
@@ -930,7 +1041,7 @@ export function WorkDiscussions({
                   rows={1}
                   className="dc-composer-input"
                   aria-label={`Message #${activeChannel?.name || 'channel'}`}
-                  placeholder={`Message #${activeChannel?.name || 'general'} — type @${agentHandle} to ask the agent`}
+                  placeholder={`Message ${activeChannel?.id.startsWith('dm:') ? activeChannel.name : '#' + (activeChannel?.name || 'general')} — tag @${agentHandle} or use /recap, /meeting, /task, /lead`}
                   value={draft}
                   disabled={sending}
                   onChange={(e) => setDraft(e.target.value)}
@@ -967,24 +1078,37 @@ export function WorkDiscussions({
               </div>
 
               <h4>MEMBERS — {directory?.members.length || 0}</h4>
-              {(directory?.members || []).map((m) => (
-                <div key={m.id} className="dc-member-item">
-                  <div className="dc-avatar-wrap dc-avatar-sm">
-                    {m.avatar_url ? (
-                      <img src={m.avatar_url} alt={m.display_name} className="dc-avatar-img" />
-                    ) : (
-                      <span className="dc-avatar-fallback">{initialsOf(m.display_name)}</span>
-                    )}
-                    <span className="dc-status-dot" />
+              {(directory?.members || []).map((m) => {
+                const dmChan = directory?.channels.find(
+                  (c) => c.id.startsWith('dm:') && (c as any).peer_id === m.id,
+                );
+                return (
+                  <div
+                    key={m.id}
+                    className="dc-member-item"
+                    style={dmChan ? { cursor: 'pointer' } : undefined}
+                    onClick={() => {
+                      if (dmChan) setActiveChannelId(dmChan.id);
+                    }}
+                    title={dmChan ? `Direct message ${m.display_name}` : undefined}
+                  >
+                    <div className="dc-avatar-wrap dc-avatar-sm">
+                      {m.avatar_url ? (
+                        <img src={m.avatar_url} alt={m.display_name} className="dc-avatar-img" />
+                      ) : (
+                        <span className="dc-avatar-fallback">{initialsOf(m.display_name)}</span>
+                      )}
+                      <span className="dc-status-dot" />
+                    </div>
+                    <div>
+                      <strong>{m.display_name}</strong>
+                      <small>
+                        @{m.username} · {m.role}
+                      </small>
+                    </div>
                   </div>
-                  <div>
-                    <strong>{m.display_name}</strong>
-                    <small>
-                      @{m.username} · {m.role}
-                    </small>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </aside>
           )}
         </div>

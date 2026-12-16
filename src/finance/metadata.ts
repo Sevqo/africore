@@ -58,4 +58,21 @@ bind(
   ],
 );
 
-bind(all, ['payments'], ['GET /payment-requests']);
+bind(
+  all,
+  ['payments'],
+  [
+    'GET /payment-requests',
+    'GET /pay/overview',
+    'POST /pay/intents',
+    'POST /pay/intents/:id/simulate',
+    'POST /pay/links',
+    'PATCH /pay/links/:id',
+    'POST /pay/radar/rules',
+    'DELETE /pay/radar/rules/:id',
+    'POST /pay/splits',
+    'DELETE /pay/splits/:id',
+    'POST /pay/disputes',
+    'POST /pay/disputes/:id/evidence',
+  ],
+);

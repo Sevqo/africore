@@ -86,6 +86,9 @@ export const agentPermissionsUpdateInput = z
       .optional(),
     agent_display_name: z.string().trim().min(2).max(60).optional(),
     floating_agent_roles: z.array(z.enum(roles)).max(15).optional(),
+    role_credit_limits: z
+      .record(z.enum(roles), z.number().int().min(0).max(100_000).nullable())
+      .optional(),
     permissions: z.record(z.string(), agentPermissionMode).optional(),
   })
   .strict();

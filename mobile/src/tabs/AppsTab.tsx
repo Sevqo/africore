@@ -4,6 +4,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  CreditCard,
   LogOut,
   Monitor,
   Moon,
@@ -340,6 +341,22 @@ export function AppsTab({
             <h3 className="m-section-title">Workspace</h3>
           </div>
           <div className="m-flat-list">
+            <button
+              type="button"
+              className="m-flat-row"
+              onClick={() => onOpenCoreTab('orders', 'payments')}
+            >
+              <span className="m-row-icon">
+                <CreditCard size={15} />
+              </span>
+              <span className="m-row-main">
+                <span className="m-row-title">AfriCore Pay</span>
+                <span className="m-row-sub">
+                  Multi-rail intents, M-Pesa, links, Radar & splits
+                </span>
+              </span>
+              <ChevronRight size={15} color="var(--fg-muted)" />
+            </button>
             {(
               [
                 ['expenses', 'Expenses & Cash Flow', 'Log costs and inspect outflows', Wallet],

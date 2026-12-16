@@ -4,7 +4,12 @@ import { audit, fail, type Access } from '../platform/auth';
 import { hash, now, seal, unseal } from '../platform/crypto';
 import { canonical } from '../finance/service';
 import { all, change, create, get } from '../operations/store';
-import { consumeAgentCredits, getAgentBillingSummary, type AgentCreditCategory } from './billing';
+import {
+  consumeAgentCredits,
+  getActorCreditUsage,
+  getAgentBillingSummary,
+  type AgentCreditCategory,
+} from './billing';
 import {
   agentApprovalDecisionInput,
   agentMemoryInput,
@@ -49,6 +54,7 @@ export interface AgentPolicyRecord {
   agent_handle: string;
   agent_display_name: string;
   floating_agent_roles: string[];
+  role_credit_limits: Record<string, number | null>;
   permissions: Record<string, AgentPermissionMode>;
   updated_by: string;
   updated_at: string;
@@ -107,6 +113,7 @@ export async function getAgentPolicy(a: Access): Promise<AgentPolicyRecord> {
       agent_handle: defaultsId.handle,
       agent_display_name: defaultsId.displayName,
       floating_agent_roles: [...DEFAULT_FLOATING_AGENT_ROLES],
+      role_credit_limits: {},
       permissions: pyTools.defaults,
       updated_by: 'system_default',
       updated_at: now(),
@@ -123,6 +130,10 @@ export async function getAgentPolicy(a: Access): Promise<AgentPolicyRecord> {
     floating_agent_roles: Array.isArray(stored.floating_agent_roles) && stored.floating_agent_roles.length
       ? stored.floating_agent_roles
       : [...DEFAULT_FLOATING_AGENT_ROLES],
+    role_credit_limits:
+      stored.role_credit_limits && typeof stored.role_credit_limits === 'object'
+        ? stored.role_credit_limits
+        : {},
     permissions: { ...pyTools.defaults, ...(stored.permissions || {}) },
     updated_by: stored.updated_by || 'owner',
     updated_at: stored.updated_at,
@@ -802,7 +813,9 @@ export async function decideAgentApproval(a: Access, approvalId: string, input: 
 
 export async function listAgentRuns(a: Access, limit = 30) {
   const rows = await all(a, 'agent_run');
+  const isAdmin = ['owner', 'admin'].includes(a.role);
   return rows
+    .filter((r) => isAdmin || r.actor === a.actor)
     .sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))
     .slice(0, Math.min(100, Math.max(1, limit)))
     .map((r) => formatRun(a, r));
@@ -810,9 +823,22 @@ export async function listAgentRuns(a: Access, limit = 30) {
 
 export async function listAgentApprovals(a: Access) {
   const rows = await all(a, 'agent_approval');
+  const isAdmin = ['owner', 'admin'].includes(a.role);
   return rows
+    .filter((r) => isAdmin || r.actor === a.actor)
     .sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))
     .slice(0, 50);
+}
+
+async function requireAgentWriteAccess(a: Access, actionLabel: string) {
+  if (a.api) fail(403, 'Human session required');
+  const [policy, ov] = await Promise.all([
+    getAgentPolicy(a),
+    getMemberAccessOverride(a.org, a.actor),
+  ]);
+  if (!memberCanUseFloatingAgent(a.role, ov, policy.floating_agent_roles)) {
+    fail(403, `Direct Agent access is required to ${actionLabel}. Ask a workspace owner or admin to enable your role or member access.`);
+  }
 }
 
 export async function listAgentRoutines(a: Access) {
@@ -824,9 +850,7 @@ export async function listAgentRoutines(a: Access) {
 }
 
 export async function createAgentRoutine(a: Access, input: unknown) {
-  if (a.api || !['owner', 'admin', 'finance', 'operations'].includes(a.role)) {
-    fail(403, 'Workspace member write permission required to create routines');
-  }
+  await requireAgentWriteAccess(a, 'create routines');
   const d = agentRoutineCreateInput.parse(input);
   const kind = await workspaceKindFor(a.org);
   const pyTools = await runPythonAgent<{ tools: any[] }>({
@@ -856,9 +880,12 @@ export async function createAgentRoutine(a: Access, input: unknown) {
 }
 
 export async function updateAgentRoutine(a: Access, routineId: string, input: unknown) {
-  if (a.api) fail(403, 'Human session required');
+  await requireAgentWriteAccess(a, 'update routines');
   const d = agentRoutinePatchInput.parse(input);
   const row = await get(a, routineId, 'agent_routine');
+  if (row.created_by !== a.actor && !['owner', 'admin'].includes(a.role)) {
+    fail(403, 'Routine creator or workspace owner/admin required to edit this routine');
+  }
   const updated = await change(a, row, {
     enabled: d.enabled === undefined ? !!row.enabled : d.enabled,
     execution_mode: d.execution_mode || row.execution_mode,
@@ -869,8 +896,11 @@ export async function updateAgentRoutine(a: Access, routineId: string, input: un
 }
 
 export async function deleteAgentRoutine(a: Access, routineId: string) {
-  if (a.api) fail(403, 'Human session required');
-  await get(a, routineId, 'agent_routine');
+  await requireAgentWriteAccess(a, 'delete routines');
+  const row = await get(a, routineId, 'agent_routine');
+  if (row.created_by !== a.actor && !['owner', 'admin'].includes(a.role)) {
+    fail(403, 'Routine creator or workspace owner/admin required to delete this routine');
+  }
   await dbRun(
     "DELETE FROM ac2_objects WHERE id=? AND org_id=? AND environment=? AND kind='agent_routine'",
     [routineId, a.org, a.environment],
@@ -880,6 +910,7 @@ export async function deleteAgentRoutine(a: Access, routineId: string) {
 }
 
 export async function triggerAgentRoutineNow(a: Access, routineId: string, idempotencyKey: string) {
+  await requireAgentWriteAccess(a, 'run routines');
   const row = await get(a, routineId, 'agent_routine');
   const run = await runAgent(
     a,
@@ -905,7 +936,9 @@ export async function triggerAgentRoutineNow(a: Access, routineId: string, idemp
 
 export async function listAgentMemory(a: Access) {
   const rows = await all(a, 'agent_memory');
+  const isAdmin = ['owner', 'admin'].includes(a.role);
   return rows
+    .filter((r) => isAdmin || r.scope !== 'user_profile' || r.actor === a.actor)
     .sort((x, y) => String(y.updated_at || y.created_at).localeCompare(String(x.updated_at || x.created_at)))
     .slice(0, 60)
     .map((r) => ({
@@ -924,7 +957,7 @@ export async function listAgentMemory(a: Access) {
 }
 
 export async function addAgentMemory(a: Access, input: unknown) {
-  if (a.api) fail(403, 'Human session required');
+  await requireAgentWriteAccess(a, 'save agent memory');
   const d = agentMemoryInput.parse(input);
   const kind = await workspaceKindFor(a.org);
   const id = randomUUID();
@@ -959,9 +992,12 @@ export async function addAgentMemory(a: Access, input: unknown) {
 }
 
 export async function updateAgentMemory(a: Access, memoryId: string, input: unknown) {
-  if (a.api) fail(403, 'Human session required');
+  await requireAgentWriteAccess(a, 'edit agent memory');
   const d = agentMemoryPatchInput.parse(input);
   const row = await get(a, memoryId, 'agent_memory');
+  if (row.actor !== a.actor && !['owner', 'admin'].includes(a.role)) {
+    fail(403, 'Memory author or workspace owner/admin required to edit this memory');
+  }
   const nextScope = d.scope || row.scope || 'workspace_memory';
   const nextCategory = d.category || row.category || 'preference';
   const updated = await change(a, row, {
@@ -995,8 +1031,11 @@ export async function searchAgentSessions(a: Access, query: string) {
 }
 
 export async function deleteAgentMemory(a: Access, memoryId: string) {
-  if (a.api) fail(403, 'Human session required');
-  await get(a, memoryId, 'agent_memory');
+  await requireAgentWriteAccess(a, 'delete agent memory');
+  const row = await get(a, memoryId, 'agent_memory');
+  if (row.actor !== a.actor && !['owner', 'admin'].includes(a.role)) {
+    fail(403, 'Memory author or workspace owner/admin required to delete this memory');
+  }
   await dbRun(
     "DELETE FROM ac2_objects WHERE id=? AND org_id=? AND environment=? AND kind='agent_memory'",
     [memoryId, a.org, a.environment],
@@ -1014,9 +1053,12 @@ export async function getAgentOverview(a: Access) {
     listAgentMemory(a),
     getMemberAccessOverride(a.org, a.actor),
   ]);
-  const boundary = await resolveAgentBoundary(a, {
-    crossDevBridgeEnabled: policy.cross_dev_bridge_enabled,
-  });
+  const [boundary, actorCreditUsage] = await Promise.all([
+    resolveAgentBoundary(a, {
+      crossDevBridgeEnabled: policy.cross_dev_bridge_enabled,
+    }),
+    getActorCreditUsage(a, policy.role_credit_limits),
+  ]);
   const [pyTools, memoryBlocks] = await Promise.all([
     runPythonAgent<{ tools: any[] }>({
       op: 'list_tools',
@@ -1045,6 +1087,7 @@ export async function getAgentOverview(a: Access) {
     role: a.role,
     can_manage_policy: !a.api && ['owner', 'admin'].includes(a.role),
     can_use_floating_agent: canUseFloating,
+    member_credit_usage: actorCreditUsage,
     work_discussions_agent_open: true,
     privacy_shield_active: true,
     local_whisper_ready: Boolean(

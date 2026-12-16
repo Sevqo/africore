@@ -1,9 +1,12 @@
 import { workRules, saveWorkRules } from './work-automation';
 import {
   createWorkChannel,
+  deleteWorkChannelMessage,
   listWorkChannelMessages,
   listWorkChannels,
   postWorkChannelMessage,
+  toggleWorkChannelReaction,
+  updateWorkChannelMessage,
 } from './work-discussions';
 import {
   setProjectTemplate,
@@ -911,6 +914,44 @@ erp.post(
           req.body,
         ),
       ),
+  ),
+);
+erp.post(
+  '/organizations/:org/work/channels/:channelId/messages/:messageId/reactions',
+  route(async (req, res) =>
+    res.json(
+      await toggleWorkChannelReaction(
+        await access(req),
+        String(req.params.channelId),
+        String(req.params.messageId),
+        req.body,
+      ),
+    ),
+  ),
+);
+erp.patch(
+  '/organizations/:org/work/channels/:channelId/messages/:messageId',
+  route(async (req, res) =>
+    res.json(
+      await updateWorkChannelMessage(
+        await access(req),
+        String(req.params.channelId),
+        String(req.params.messageId),
+        req.body,
+      ),
+    ),
+  ),
+);
+erp.delete(
+  '/organizations/:org/work/channels/:channelId/messages/:messageId',
+  route(async (req, res) =>
+    res.json(
+      await deleteWorkChannelMessage(
+        await access(req),
+        String(req.params.channelId),
+        String(req.params.messageId),
+      ),
+    ),
   ),
 );
 erp.get(

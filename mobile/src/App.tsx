@@ -5,8 +5,8 @@ import {
   ChevronDown,
   Grid2x2,
   Home,
+  MessageSquare,
   Moon,
-  Package,
   Search,
   ShoppingBag,
   Sun,
@@ -23,13 +23,14 @@ import { WorkspaceHub } from './auth/WorkspaceHub';
 import { BrandLogo, BrandMark } from './components/BrandLogo';
 import { CommandPalette, type CommandItem } from './components/CommandPalette';
 import { HomeTab, type QuickActionTarget } from './tabs/HomeTab';
+import { ChatTab } from './tabs/ChatTab';
 import { OrdersTab, type OrdersSegment } from './tabs/OrdersTab';
 import { CatalogTab, type CatalogSegment } from './tabs/CatalogTab';
 import { AgentTab } from './tabs/AgentTab';
 import { AppsTab, type ModuleView } from './tabs/AppsTab';
 import { FocusedMobileWorkspace } from './tabs/FocusedMobileWorkspace';
 
-type BusinessTab = 'home' | 'orders' | 'catalog' | 'agent' | 'apps';
+type BusinessTab = 'home' | 'chat' | 'orders' | 'catalog' | 'agent' | 'apps';
 
 export function App() {
   const route = useMobileRoute();
@@ -116,6 +117,7 @@ function AuthenticatedMobileApp({
   const [ordersSegment, setOrdersSegment] = useState<OrdersSegment>('orders');
   const [catalogSegment, setCatalogSegment] = useState<CatalogSegment>('products');
   const [activeModule, setActiveModule] = useState<ModuleView>(null);
+  const [inChatChannel, setInChatChannel] = useState(false);
   const [autoCreateOrder, setAutoCreateOrder] = useState<'order' | 'invoice' | null>(null);
   const [autoCreateCustomer, setAutoCreateCustomer] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -323,6 +325,14 @@ function AuthenticatedMobileApp({
           openTab('apps');
           setActiveModule('expenses');
         },
+      },
+      {
+        id: 'act-chat',
+        label: 'Team Chat & Channels',
+        sub: 'Message teammates, DMs, or tag @agent',
+        category: 'Action',
+        icon: 'work',
+        action: () => openTab('chat'),
       },
       {
         id: 'act-agent',
@@ -548,7 +558,7 @@ function AuthenticatedMobileApp({
       ) : (
         orgApi && (
           <>
-            <main className={`m-main${tab === 'agent' ? ' is-agent' : ''}`}>
+            <main className={`m-main${tab === 'agent' || (tab === 'chat' && inChatChannel) ? ' is-agent' : ''}`}>
               {tab === 'home' && (
                 <HomeTab
                   api={orgApi}
@@ -556,6 +566,15 @@ function AuthenticatedMobileApp({
                   currency={currency}
                   onCurrencyChange={setCurrency}
                   onNavigateAction={handleQuickAction}
+                />
+              )}
+
+              {tab === 'chat' && (
+                <ChatTab
+                  api={orgApi}
+                  scope={scope}
+                  currency={currency}
+                  onChannelModeChange={setInChatChannel}
                 />
               )}
 
@@ -589,6 +608,7 @@ function AuthenticatedMobileApp({
                   workspaceKind="business"
                   workspaceName={wsName}
                   onBack={() => openTab(prevTab)}
+                  onOpenChat={() => openTab('chat')}
                 />
               )}
 
@@ -622,8 +642,8 @@ function AuthenticatedMobileApp({
               )}
             </main>
 
-            {/* Compact (-20%) T3 Code iOS Floating Glass Dock + Detached Agent Circle */}
-            {tab !== 'agent' && (
+            {/* Compact (-20%) T3 Code iOS Floating Glass Dock: Home · Chat · Orders · Apps + Detached Agent */}
+            {tab !== 'agent' && !(tab === 'chat' && inChatChannel) && (
               <>
                 <div className="m-dock-fade" aria-hidden="true" />
                 <div className="m-dock-wrap">
@@ -631,22 +651,25 @@ function AuthenticatedMobileApp({
                     {(
                       [
                         ['home', 'Home', Home],
+                        ['chat', 'Team Chat', MessageSquare],
                         ['orders', 'Orders', ShoppingBag],
-                        ['catalog', 'Catalog', Package],
                         ['apps', 'Apps', Grid2x2],
-                      ] as [Exclude<BusinessTab, 'agent'>, string, typeof Home][]
-                    ).map(([id, label, IconComp]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        className={`m-dock-btn${tab === id ? ' is-active' : ''}`}
-                        aria-label={label}
-                        aria-current={tab === id ? 'page' : undefined}
-                        onClick={() => openTab(id)}
-                      >
-                        <IconComp size={18} strokeWidth={tab === id ? 2.15 : 1.75} />
-                      </button>
-                    ))}
+                      ] as [Exclude<BusinessTab, 'agent' | 'catalog'>, string, typeof Home][]
+                    ).map(([id, label, IconComp]) => {
+                      const isActive = tab === id || (id === 'apps' && tab === 'catalog');
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`m-dock-btn${isActive ? ' is-active' : ''}`}
+                          aria-label={label}
+                          aria-current={isActive ? 'page' : undefined}
+                          onClick={() => openTab(id)}
+                        >
+                          <IconComp size={18} strokeWidth={isActive ? 2.15 : 1.75} />
+                        </button>
+                      );
+                    })}
                   </nav>
 
                   <button
