@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { configureTestEnv, productFixtureBody } from './helpers';
 
 configureTestEnv('services-v2');
+process.env.AFRISCORE_WEBHOOK_ALLOWED_HOSTS = 'hooks.africore.dev';
 
 import { migrate, closeDb } from '../db';
 import { createApp } from '../app';
