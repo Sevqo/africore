@@ -441,15 +441,20 @@ export function PassportMobileView({
   api: OrgApi;
   scope: string;
 }) {
+  const [sub, setSub] = useState<'profile' | 'credentials' | 'evidence' | 'network'>('profile');
   const [passport, setPassport] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [verifyResult, setVerifyResult] = useState<any>(null);
+  const [rev, setRev] = useState(0);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setError('');
-    api('/passport')
+    api('/trust/passport')
       .then((res) => {
         if (!alive) return;
         setPassport(res);
@@ -463,58 +468,194 @@ export function PassportMobileView({
     return () => {
       alive = false;
     };
-  }, [scope]);
+  }, [scope, rev]);
+
+  async function runSandboxSelfVerify() {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const r = await api('/trust/sandbox/self-verify', 'POST', {});
+      setNotice(
+        `Sandbox verified (${r.approved_reviews || 0} reviews, ${r.approved_issuers || 0} issuers).`,
+      );
+      setRev((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyCred(credentialId: string) {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api('/trust/verify', 'POST', {
+        credential_id: credentialId,
+        verify_anchor: true,
+      });
+      setVerifyResult(res);
+      setNotice(`Credential check: ${res.overall || 'completed'}`);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   if (loading) return <div className="m-skeleton" />;
-  if (error) return <div className="m-alert is-error">{error}</div>;
 
-  const profile = passport?.profile || passport?.passport || passport || {};
+  const profile = passport?.passport || passport?.profile || {};
   const credentials: any[] = passport?.credentials || [];
+  const evidence: any[] = passport?.evidence || [];
+  const relationships: any[] = passport?.relationships || [];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div className="m-kv-list">
-        <div className="m-kv-row">
-          <span className="m-kv-label">Business name</span>
-          <span className="m-kv-value">{profile.legal_name || profile.name || 'Not set'}</span>
-        </div>
-        <div className="m-kv-row">
-          <span className="m-kv-label">Country</span>
-          <span className="m-kv-value">{profile.country || 'KE'}</span>
-        </div>
-        <div className="m-kv-row">
-          <span className="m-kv-label">Verification</span>
-          <StatusPill status={profile.verification_status || passport?.status || 'draft'} />
-        </div>
-        {profile.registration_number && (
-          <div className="m-kv-row">
-            <span className="m-kv-label">Registration</span>
-            <span className="m-kv-value mono">{profile.registration_number}</span>
-          </div>
-        )}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {error && <div className="m-alert is-error">{error}</div>}
+      {notice && <div className="m-alert is-success">{notice}</div>}
+
+      <div className="m-chips" role="tablist">
+        {(
+          [
+            ['profile', 'Passport'],
+            ['credentials', `Credentials (${credentials.length})`],
+            ['evidence', `Evidence (${evidence.length})`],
+            ['network', `Network (${relationships.length})`],
+          ] as const
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            className={`m-chip${sub === k ? ' is-active' : ''}`}
+            onClick={() => setSub(k)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
-      <section className="m-section">
-        <h3 className="m-section-title">Issued credentials · {credentials.length}</h3>
-        {credentials.length === 0 ? (
-          <div className="m-empty">
-            <Shield size={20} />
-            <p className="m-empty-title">No credentials issued yet</p>
-          </div>
-        ) : (
-          <div className="m-flat-list">
-            {credentials.map((cred) => (
-              <div key={cred.id} className="m-flat-row">
-                <div className="m-row-main">
-                  <div className="m-row-title">{cred.credential_type || cred.type || 'Credential'}</div>
-                  <div className="m-row-sub">{formatShortDate(cred.issued_at || cred.created_at)}</div>
-                </div>
-                <StatusPill status={cred.status || 'active'} />
+      {sub === 'profile' && (
+        <>
+          <div className="m-kv-list">
+            <div className="m-kv-row">
+              <span className="m-kv-label">Business name</span>
+              <span className="m-kv-value">{profile.display_name || profile.legal_name || 'Not set'}</span>
+            </div>
+            <div className="m-kv-row">
+              <span className="m-kv-label">Country</span>
+              <span className="m-kv-value">{profile.country || 'KE'}</span>
+            </div>
+            <div className="m-kv-row">
+              <span className="m-kv-label">Verification</span>
+              <StatusPill status={profile.verification_status || 'not_submitted'} />
+            </div>
+            {profile.registration_number && (
+              <div className="m-kv-row">
+                <span className="m-kv-label">Registration</span>
+                <span className="m-kv-value mono">{profile.registration_number}</span>
               </div>
-            ))}
+            )}
           </div>
-        )}
-      </section>
+          <div className="m-btn-row">
+            <button
+              type="button"
+              className="m-btn m-btn-secondary m-btn-sm"
+              disabled={busy}
+              onClick={runSandboxSelfVerify}
+            >
+              {busy ? 'Running…' : 'Sandbox Self-Verify & Batch'}
+            </button>
+          </div>
+        </>
+      )}
+
+      {sub === 'credentials' && (
+        <section className="m-section">
+          {verifyResult && (
+            <div className="m-alert is-success" style={{ marginBottom: 8 }}>
+              Verification: {verifyResult.overall} · Signature: {verifyResult.signature}
+            </div>
+          )}
+          {credentials.length === 0 ? (
+            <div className="m-empty">
+              <Shield size={20} />
+              <p className="m-empty-title">No credentials issued yet</p>
+            </div>
+          ) : (
+            <div className="m-flat-list">
+              {credentials.map((cred) => (
+                <div key={cred.id} className="m-flat-row">
+                  <div className="m-row-main">
+                    <div className="m-row-title">{cred.type || cred.credential_type || 'Credential'}</div>
+                    <div className="m-row-sub">{formatShortDate(cred.issued_at || cred.created_at)}</div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <StatusPill status={cred.status || 'active'} />
+                    <button
+                      type="button"
+                      className="m-btn m-btn-ghost m-btn-sm"
+                      disabled={busy}
+                      onClick={() => verifyCred(cred.id)}
+                    >
+                      Verify
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {sub === 'evidence' && (
+        <section className="m-section">
+          {evidence.length === 0 ? (
+            <div className="m-empty">
+              <Shield size={20} />
+              <p className="m-empty-title">No evidence collected yet</p>
+            </div>
+          ) : (
+            <div className="m-flat-list">
+              {evidence.map((ev) => (
+                <div key={ev.id} className="m-flat-row">
+                  <div className="m-row-main">
+                    <div className="m-row-title">{ev.summary || ev.source_kind || 'Evidence'}</div>
+                    <div className="m-row-sub">
+                      {ev.source_kind} · {formatShortDate(ev.created_at)}
+                    </div>
+                  </div>
+                  <StatusPill status={ev.status || 'collected'} />
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {sub === 'network' && (
+        <section className="m-section">
+          {relationships.length === 0 ? (
+            <div className="m-empty">
+              <Shield size={20} />
+              <p className="m-empty-title">No counterparty relationships yet</p>
+            </div>
+          ) : (
+            <div className="m-flat-list">
+              {relationships.map((rel) => (
+                <div key={rel.id} className="m-flat-row">
+                  <div className="m-row-main">
+                    <div className="m-row-title">{rel.counterparty_name || rel.relationship_type || 'Relationship'}</div>
+                    <div className="m-row-sub">{rel.relationship_type || 'Counterparty'}</div>
+                  </div>
+                  <StatusPill status={rel.status || 'pending'} />
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

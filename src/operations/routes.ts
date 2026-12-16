@@ -47,7 +47,10 @@ import {
   openDispute,
   sellerSaleAction,
   shipmentCreate,
+  shipmentNext,
   shipmentTransition,
+  publicShipmentTrack,
+  publicShipmentConfirm,
 } from './commerce';
 import {
   connectorAction,
@@ -495,8 +498,25 @@ operations.get(
   route(async (req, res) => {
     const a = await access(req),
       p = pagination(req.query);
-    res.json({ data: await list(a, 'shipments', p.limit, p.offset), ...p });
+    const rows = await list(a, 'shipments', p.limit, p.offset);
+    res.json({
+      data: rows.map((s: any) => ({
+        ...s,
+        allowed_next_states: shipmentNext[s.status] || [],
+      })),
+      ...p,
+    });
   }),
+);
+operations.get(
+  '/track/:token',
+  route(async (req, res) => res.json(await publicShipmentTrack(String(req.params.token)))),
+);
+operations.post(
+  '/track/:token/confirm',
+  route(async (req, res) =>
+    res.json(await publicShipmentConfirm(String(req.params.token), req.body)),
+  ),
 );
 operations.post(
   '/organizations/:org/shipments',
@@ -693,6 +713,24 @@ operations.post(
   route(async (req, res) =>
     res.json(await connectorAction(await access(req, 'admin'), String(req.params.id), req.body)),
   ),
+);
+operations.get(
+  '/organizations/:org/connectors/:id/runs',
+  route(async (req, res) => {
+    const a = await access(req);
+    const id = String(req.params.id);
+    await get(a, id, 'connectors');
+    const events = await dbAll(
+      "SELECT id, event_type, actor, source, payload, occurred_at FROM ac2_events WHERE org_id=? AND environment=? AND (resource_id=? OR event_type IN ('integration.synced','integration.sync_failed')) ORDER BY occurred_at DESC LIMIT 50",
+      [a.org, a.environment, id],
+    );
+    res.json({
+      data: events.map((e) => ({
+        ...e,
+        payload: JSON.parse(e.payload || '{}'),
+      })),
+    });
+  }),
 );
 operations.get(
   '/organizations/:org/risk-signals',

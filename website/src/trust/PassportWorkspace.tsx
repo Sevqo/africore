@@ -433,6 +433,21 @@ export function PassportWorkspace({
                 <button type="button" className="secondary-button" onClick={() => selectBusinessTab('Business Profile')}>New Passport</button>
               )}
               {p && <Provenance label={p.verification_status || 'not_submitted'} />}
+              {editable && environment === 'sandbox' && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      await api('/sandbox/self-verify', 'POST', {});
+                      setNotice('Sandbox identity/issuer review approved and pending Merkle batch committed.');
+                    })
+                  }
+                >
+                  Sandbox Self-Verify &amp; Batch
+                </button>
+              )}
               <button type="button" className="quiet-button" aria-label="Refresh Business ID records" onClick={() => void load()}>↻</button>
             </div>
           </header>

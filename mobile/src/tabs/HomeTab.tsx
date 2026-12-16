@@ -124,11 +124,20 @@ export function HomeTab({
   const invoicedSales = totals.invoiced_sales_minor ?? overview?.invoiced_sales_minor ?? 0;
 
   const chartPoints = useMemo<ChartPoint[]>(() => {
-    if (Array.isArray(intel?.monthly) && intel.monthly.length > 0) {
-      return intel.monthly.slice(-8).map((m: any) => ({
-        label: m.month || m.label || '',
-        value: Math.max(0, Number(m.inflows_minor ?? m.invoiced_minor ?? 0)),
-      }));
+    if (Array.isArray(intel?.series) && intel.series.length > 0) {
+      const activeDays = intel.series
+        .filter(
+          (pt: any) =>
+            Number(pt.confirmed_inflows_minor || 0) > 0 ||
+            Number(pt.recorded_outflows_minor || 0) > 0,
+        )
+        .slice(-10);
+      if (activeDays.length >= 2) {
+        return activeDays.map((pt: any) => ({
+          label: formatShortDate(pt.date).replace(/,\s*\d{4}$/, ''),
+          value: Math.max(0, Number(pt.confirmed_inflows_minor ?? 0)),
+        }));
+      }
     }
     if (invoices.length > 0) {
       const byDay = new Map<string, number>();

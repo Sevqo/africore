@@ -22,7 +22,16 @@ bind(
     'GET /assistant/usage',
   ],
 );
-bind(['business', 'developer'], ['data', 'connect'], ['GET /data/quality', 'POST /data/imports']);
+bind(
+  ['business', 'developer'],
+  ['data', 'connect'],
+  [
+    'GET /data/quality',
+    'POST /data/imports',
+    'POST /data/parse-statement',
+    'POST /data/route-expenses',
+  ],
+);
 bind(
   ['business', 'personal'],
   ['intelligence'],

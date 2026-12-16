@@ -6,6 +6,9 @@ import { isDemo } from '../demo/transport';
 export function DataPlatformView({ api, writable }: { api: API; writable: boolean }) {
   const [data, setData] = useState<any>(null),
     [rows, setRows] = useState<any[]>([]),
+    [statementType, setStatementType] = useState<'standard' | 'auto' | 'individual_mpesa' | 'business_till' | 'business_paybill' | 'bank'>('auto'),
+    [statementCurrency, setStatementCurrency] = useState('KES'),
+    [detectedSource, setDetectedSource] = useState(''),
     [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
     [busy, setBusy] = useState(false),
@@ -63,12 +66,69 @@ export function DataPlatformView({ api, writable }: { api: API; writable: boolea
       ))}
       {data && !data.sources.length && <p>No authorized source import yet.</p>}
       {writable && (
-        <details>
-          <summary>Import an authorized CSV</summary>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+          <button
+            className="secondary-button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError('');
+              setNotice('');
+              try {
+                const res = await api('/data/route-expenses', 'POST', { limit: 100 });
+                setNotice(
+                  res.routed > 0
+                    ? `Routed ${res.routed} imported outflow transaction${res.routed === 1 ? '' : 's'} into Expenses.`
+                    : 'All imported outflow transactions are already routed to Expenses.',
+                );
+                setRevision((v) => v + 1);
+              } catch (e: any) {
+                setError(e?.message || 'Unable to route imported outflows.');
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Route Imported Outflows → Expenses
+          </button>
+        </div>
+      )}
+      {writable && (
+        <details open>
+          <summary>Import M-Pesa, Bank Statement, or Standard CSV</summary>
           <p>
-            Required headings: external_id,type,amount,currency,occurred_at. Use stable source IDs,
-            positive decimal amounts and ISO timestamps with timezone.
+            Auto-detects M-Pesa Personal, M-Pesa Till/Paybill, Kenyan Bank CSVs, or standard
+            (external_id,type,amount,currency,occurred_at) ledgers.
           </p>
+          <div className="form-grid" style={{ marginBottom: 10 }}>
+            <Field label="Statement format">
+              <select
+                value={statementType}
+                onChange={(e) => setStatementType(e.target.value as any)}
+                disabled={busy}
+              >
+                <option value="auto">Auto-detect (M-Pesa / Bank / Standard)</option>
+                <option value="individual_mpesa">M-Pesa Personal Statement CSV</option>
+                <option value="business_till">M-Pesa Buy Goods Till CSV</option>
+                <option value="business_paybill">M-Pesa Paybill Statement CSV</option>
+                <option value="bank">Bank Statement CSV (Debit/Credit)</option>
+                <option value="standard">AfriCore Standard 5-Column CSV</option>
+              </select>
+            </Field>
+            <Field label="Currency">
+              <select
+                value={statementCurrency}
+                onChange={(e) => setStatementCurrency(e.target.value)}
+                disabled={busy}
+              >
+                {['KES', 'USD', 'EUR', 'GBP', 'UGX', 'TZS', 'RWF'].map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
           <Field label="Source CSV">
             <input
               type="file"
@@ -76,17 +136,43 @@ export function DataPlatformView({ api, writable }: { api: API; writable: boolea
               disabled={busy}
               onChange={async (e) => {
                 setError('');
+                setNotice('');
                 setRows([]);
+                setDetectedSource('');
                 const file = e.target.files?.[0];
                 if (!file) return;
+                const text = await file.text();
                 try {
-                  setRows(parseSourceCSV(await file.text()));
+                  if (statementType === 'standard') {
+                    setRows(parseSourceCSV(text));
+                    setDetectedSource('standard_csv');
+                  } else {
+                    try {
+                      const parsed = await api('/data/parse-statement', 'POST', {
+                        source_type: statementType,
+                        csv: text,
+                        currency: statementCurrency,
+                      });
+                      setRows(parsed.rows || []);
+                      setDetectedSource(parsed.detected_source_type || statementType);
+                    } catch (parseErr) {
+                      if (statementType === 'auto') {
+                        setRows(parseSourceCSV(text));
+                        setDetectedSource('standard_csv');
+                      } else {
+                        throw parseErr;
+                      }
+                    }
+                  }
                 } catch (e) {
                   setError((e as Error).message);
                 }
               }}
             />
           </Field>
+          {detectedSource && rows.length > 0 && (
+            <p className="muted">Detected format: <strong>{detectedSource}</strong></p>
+          )}
           {rows.length > 0 && (
             <>
               <p>

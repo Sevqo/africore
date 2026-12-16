@@ -27,6 +27,7 @@ import { CustomerTools } from './finance/CustomerTools';
 import { FinancialOverview } from './finance/FinancialOverview';
 import { parseMoney, parsePercent } from '../../src/finance/money';
 import { PaymentCentre } from './finance/PaymentCentre';
+import { ReconciliationWorkbench } from './finance/ReconciliationWorkbench';
 import { RecordFinanceDetails } from './finance/RecordFinanceDetails';
 import { TeamDirectory } from './accounts/TeamDirectory';
 import { WorkspaceSwitcher } from './accounts/WorkspaceSwitcher';
@@ -2216,52 +2217,12 @@ export function BusinessApp({ initialOrg, account }: { initialOrg?: string; acco
                   </details>
                 )}
                 {tab === 'Reconciliation' && (
-                  <>
-                    <section className="panel">
-                      <h2>Matched allocations</h2>
-                      <p>
-                        {data?.allocations?.length || 0} verified allocations in {environment}.
-                      </p>
-                      {data?.allocations?.map((r: any) => (
-                        <div className="list-row" key={r.id}>
-                          <code>{r.document_id}</code>
-                          <span>{r.amount_minor} minor units</span>
-                        </div>
-                      ))}
-                    </section>
-                    <section className="panel">
-                      <h2>Exception queue</h2>
-                      {data?.exceptions?.length ? (
-                        data.exceptions.map((r: any) => (
-                          <div className="list-row" key={r.id}>
-                            <div>
-                              <b>{r.reason.replaceAll('_', ' ')}</b>
-                              <p>
-                                {r.event_id} · {r.status}
-                              </p>
-                            </div>
-                            {r.status === 'pending_review' && (
-                              <button
-                                onClick={() => {
-                                  const note = prompt(
-                                    'Review note (minimum 5 characters). Original events remain unchanged.',
-                                  );
-                                  if (note)
-                                    action(() =>
-                                      call('/reconciliation/' + r.id + '/review', 'POST', { note }),
-                                    );
-                                }}
-                              >
-                                Record review
-                              </button>
-                            )}
-                          </div>
-                        ))
-                      ) : (
-                        <Empty text="No exceptions to review." />
-                      )}
-                    </section>
-                  </>
+                  <ReconciliationWorkbench
+                    data={data}
+                    environment={environment}
+                    call={(suffix, method, body) => call(suffix, method, body)}
+                    onReload={() => void load()}
+                  />
                 )}
                 {tab === 'Team' && (
                   <TeamDirectory

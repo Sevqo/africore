@@ -9,7 +9,8 @@ import { currencySchema } from '../platform/domain';
 import { requireServices } from '../marketplace/engine';
 import { all, change, create, get } from '../operations/store';
 import { emit } from '../operations/events';
-import { dbRun } from '../db/adapter';
+import { dbGet, dbRun } from '../db/adapter';
+import { documentBalance, refreshDocument } from './ledger';
 
 const execFileAsync = promisify(execFile);
 const PAY_ENGINE_SCRIPT = path.resolve(__dirname, '../../engines/domain/pay_engine.py');
@@ -300,8 +301,77 @@ export async function simulatePayIntentAction(a: Access, intentId: string, input
     last_note: d.note || `Sandbox action: ${d.action}`,
     updated_by: a.actor,
   });
+
+  // Sync settled Pay v2 intents into canonical ac_events + invoice allocations so
+  // Reconciliation, Intelligence, Forecasts, Cash Flow, and Trust Evidence stay unified.
+  if (nextStatus === 'succeeded') {
+    const providerRef = `payv2:${intent.id}`;
+    const existingEv = await dbGet(
+      'SELECT id FROM ac_events WHERE environment=? AND provider_ref=?',
+      [a.environment, providerRef],
+    );
+    let eventId = existingEv?.id as string | undefined;
+    if (!eventId) {
+      eventId = randomUUID();
+      await dbRun(
+        'INSERT INTO ac_events(id,org_id,environment,request_id,provider_ref,status,amount_minor,currency,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+        [
+          eventId,
+          a.org,
+          a.environment,
+          intent.id,
+          providerRef,
+          'succeeded',
+          Number(intent.amount_minor || 0),
+          String(intent.currency || 'KES'),
+          now(),
+        ],
+      );
+    }
+    if (intent.invoice_id && eventId) {
+      try {
+        const bal = await documentBalance(a, String(intent.invoice_id));
+        if (
+          bal.kind === 'invoices' &&
+          ['issued', 'partially_paid'].includes(bal.status) &&
+          bal.currency === intent.currency &&
+          bal.outstanding_minor > 0
+        ) {
+          const allocMinor = Math.min(Number(intent.amount_minor || 0), bal.outstanding_minor);
+          if (allocMinor > 0) {
+            await dbRun(
+              'INSERT INTO ac_allocation_changes(id,org_id,environment,event_id,document_id,amount_minor,reason,occurred_at,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+              [
+                randomUUID(),
+                a.org,
+                a.environment,
+                eventId,
+                bal.id,
+                allocMinor,
+                `Auto-allocated from AfriCore Pay ${intent.reference || intent.id}`,
+                now(),
+                now(),
+              ],
+            );
+            await refreshDocument(a, bal.id);
+          }
+        }
+      } catch {
+        // Leave event unallocated for Reconciliation workbench if invoice is closed or missing
+      }
+    }
+  }
+
   await audit(a.org, a.actor, `pay.intent.${d.action}`, intentId);
-  await emit(a, `pay.intent.${nextStatus}`, { id: intentId, status: nextStatus });
+  await emit(a, `pay.intent.${nextStatus}`, {
+    id: intentId,
+    reference: intent.reference,
+    amount_minor: intent.amount_minor,
+    currency: intent.currency,
+    rail: intent.rail,
+    invoice_id: intent.invoice_id || null,
+    status: nextStatus,
+  });
   return updated;
 }
 
@@ -417,6 +487,13 @@ export async function openPayDispute(a: Access, input: unknown) {
     created_by: a.actor,
   });
   await audit(a.org, a.actor, 'pay.dispute.opened', dispute.id);
+  await emit(a, 'pay.dispute.opened', {
+    id: dispute.id,
+    intent_id: intent.id,
+    amount_minor: amount,
+    currency: intent.currency,
+    reason: d.reason,
+  });
   return dispute;
 }
 
@@ -450,5 +527,10 @@ export async function submitPayDisputeEvidence(a: Access, disputeId: string, inp
     resolved_at: ['won', 'lost'].includes(nextStatus) ? now() : null,
   });
   await audit(a.org, a.actor, 'pay.dispute.evidence_submitted', disputeId);
+  await emit(a, 'pay.dispute.evidence_submitted', {
+    id: disputeId,
+    status: nextStatus,
+    resolution: d.resolution,
+  });
   return updated;
 }

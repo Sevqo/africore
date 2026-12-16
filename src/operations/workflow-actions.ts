@@ -129,5 +129,45 @@ export async function executeBusinessWorkflow(a: Access, w: any, run: any, chose
       external_messages_sent: 0,
     };
   }
+  if (action === 'create_work_task') {
+    const task = await create(
+      a,
+      'work_automation_tasks',
+      {
+        title: `${w.name} · ${event.event_type}`,
+        source_event_id: event.id,
+        source_event_type: event.event_type,
+        source_run_id: run.id,
+        resource_id: payload.id,
+        priority: event.event_type.includes('failed') || event.event_type.includes('review') ? 'high' : 'medium',
+        status: 'open',
+        assigned_to: a.actor,
+        due_at: new Date(
+          Date.parse(run.created_at) + Math.max(1, w.conditions?.days_before_due || 1) * 86400000,
+        ).toISOString(),
+      },
+      run.id,
+    );
+    return { action, resource_id: task.id, completed_units: 1, external_messages_sent: 0 };
+  }
+  if (action === 'create_calendar_event') {
+    const startMs = Date.parse(run.created_at) + Math.max(1, w.conditions?.days_before_due || 1) * 86400000;
+    const cal = await create(
+      a,
+      'calendar_automation_reminders',
+      {
+        title: `${w.name} · Follow-up`,
+        source_event_id: event.id,
+        source_run_id: run.id,
+        start: new Date(startMs).toISOString(),
+        end: new Date(startMs + 30 * 60_000).toISOString(),
+        timezone: w.schedule?.timezone || 'Africa/Nairobi',
+        status: 'scheduled',
+        created_by: a.actor,
+      },
+      run.id,
+    );
+    return { action, resource_id: cal.id, completed_units: 1, external_messages_sent: 0 };
+  }
   return fail(400, 'Unsupported business workflow action');
 }

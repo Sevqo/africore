@@ -1704,9 +1704,96 @@ platform.get(
         [a.org, a.environment],
       ),
       deliveries: await dbAll(
-        'SELECT d.id,d.event_type,d.attempts,d.status,d.last_error,d.created_at FROM ac_deliveries d JOIN ac_endpoints e ON e.id=d.endpoint_id WHERE d.org_id=? AND e.environment=? ORDER BY d.created_at DESC LIMIT 100',
+        'SELECT d.id,d.endpoint_id,d.event_type,d.payload,d.attempts,d.status,d.last_error,d.created_at FROM ac_deliveries d JOIN ac_endpoints e ON e.id=d.endpoint_id WHERE d.org_id=? AND e.environment=? ORDER BY d.created_at DESC LIMIT 100',
         [a.org, a.environment],
       ),
+      available_events: [...subscriptions],
+    });
+  }),
+);
+platform.patch(
+  '/organizations/:org/webhooks/:id',
+  route(async (req, res) => {
+    const a = await access(req, 'admin'),
+      d = z
+        .object({
+          url: z.string().url().optional(),
+          subscriptions: z.array(z.enum(subscriptions)).min(1).optional(),
+        })
+        .strict()
+        .parse(req.body);
+    const id = String(req.params.id);
+    const existing = await dbGet(
+      'SELECT * FROM ac_endpoints WHERE id=? AND org_id=? AND environment=?',
+      [id, a.org, a.environment],
+    );
+    if (!existing) fail(404, 'Endpoint not found');
+    const nextUrl = d.url || existing.url;
+    if (d.url && !isAllowedWebhookTarget(d.url)) fail(400, 'HTTPS public webhook target required');
+    const nextSubs = d.subscriptions ? JSON.stringify(d.subscriptions) : existing.subscriptions;
+    await dbRun(
+      'UPDATE ac_endpoints SET url=?,subscriptions=? WHERE id=? AND org_id=? AND environment=?',
+      [nextUrl, nextSubs, id, a.org, a.environment],
+    );
+    await audit(a.org, a.actor, 'webhook.updated', id);
+    res.json({ id, url: nextUrl, subscriptions: JSON.parse(nextSubs) });
+  }),
+);
+platform.delete(
+  '/organizations/:org/webhooks/:id',
+  route(async (req, res) => {
+    const a = await access(req, 'admin'),
+      id = String(req.params.id);
+    const existing = await dbGet(
+      'SELECT id FROM ac_endpoints WHERE id=? AND org_id=? AND environment=?',
+      [id, a.org, a.environment],
+    );
+    if (!existing) fail(404, 'Endpoint not found');
+    await dbRun('DELETE FROM ac_deliveries WHERE endpoint_id=? AND org_id=?', [id, a.org]);
+    await dbRun('DELETE FROM ac_endpoints WHERE id=? AND org_id=? AND environment=?', [
+      id,
+      a.org,
+      a.environment,
+    ]);
+    await audit(a.org, a.actor, 'webhook.deleted', id);
+    res.json({ deleted: true, id });
+  }),
+);
+platform.post(
+  '/organizations/:org/webhooks/:id/test',
+  route(async (req, res) => {
+    const a = await access(req, 'admin'),
+      id = String(req.params.id);
+    const ep = await dbGet(
+      'SELECT * FROM ac_endpoints WHERE id=? AND org_id=? AND environment=?',
+      [id, a.org, a.environment],
+    );
+    if (!ep) fail(404, 'Endpoint not found');
+    const deliveryId = randomUUID();
+    const payloadObj = {
+      id: deliveryId,
+      type: 'webhook.test',
+      organization_id: a.org,
+      environment: a.environment,
+      sent_at: now(),
+      data: { message: 'AfriCore signed webhook test ping' },
+    };
+    await dbRun(
+      'INSERT INTO ac_deliveries(id,org_id,endpoint_id,event_type,payload,attempts,status,next_at,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      [deliveryId, a.org, id, 'webhook.test', JSON.stringify(payloadObj), 0, 'pending', now(), now()],
+    );
+    const processed = await deliverWebhooks(a.org, undefined, undefined, a.environment);
+    const latest = await dbGet('SELECT status,attempts,last_error FROM ac_deliveries WHERE id=?', [
+      deliveryId,
+    ]);
+    await audit(a.org, a.actor, 'webhook.tested', id);
+    res.json({
+      delivery_id: deliveryId,
+      endpoint_id: id,
+      payload: payloadObj,
+      delivery_status: latest?.status || 'pending',
+      last_error: latest?.last_error || null,
+      processed,
     });
   }),
 );

@@ -38,13 +38,20 @@ bind(
 bind(
   ['business', 'developer'],
   ['reconciliation'],
-  ['POST /payment-events/:id/allocate', 'GET /reconciliation/:id/candidates'],
+  [
+    'POST /payment-events/:id/allocate',
+    'GET /reconciliation/:id/candidates',
+    'POST /reconciliation/auto-match',
+    'POST /reconciliation/:id/resolve',
+  ],
 );
 bind(
   ['business', 'personal'],
   ['cash_flow', 'expenses'],
-  ['POST /obligations/:id/fulfill', 'GET /obligations/:id/history'],
+  ['POST /obligations/:id/fulfill', 'GET /obligations/:id/history', 'GET /cash-flow/overview'],
 );
+bind(all, ['intelligence'], ['GET /intelligence/deep']);
+bind(['business', 'personal'], ['forecasting'], ['POST /forecasts/compare']);
 
 bind(
   all,

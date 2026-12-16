@@ -17,7 +17,12 @@ import {
   conversationMessages,
   conversationMessage,
 } from './conversations';
-import { importAuthorizedData, dataQuality } from './data-platform';
+import {
+  importAuthorizedData,
+  dataQuality,
+  parseAuthorizedStatement,
+  routeImportedOutflowsToExpenses,
+} from './data-platform';
 import { alertPolicy, intelligenceAlerts, evaluateIntelligenceAlerts } from './alerts';
 import { trustAssessment } from '../trust/assessment';
 export const connected = Router();
@@ -128,6 +133,21 @@ connected.post(
       .status(201)
       .json(await importAuthorizedData(await access(req, 'finance'), req.body, key(req))),
   ),
+);
+connected.post(
+  '/organizations/:org/data/parse-statement',
+  route(async (req, res) => {
+    await access(req, 'finance');
+    res.json(parseAuthorizedStatement(req.body));
+  }),
+);
+connected.post(
+  '/organizations/:org/data/route-expenses',
+  route(async (req, res) => {
+    const a = await access(req, 'finance');
+    const limit = Number((req.body && req.body.limit) || 50);
+    res.json(await routeImportedOutflowsToExpenses(a, limit));
+  }),
 );
 connected.get(
   '/organizations/:org/intelligence/alerts',

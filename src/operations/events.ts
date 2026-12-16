@@ -41,6 +41,15 @@ export const stage2Events = [
   'stock.released',
   'integration.sync_failed',
   'integration.synced',
+  'data.sync_completed',
+  'pay.intent.created',
+  'pay.intent.succeeded',
+  'pay.intent.failed',
+  'pay.intent.requires_review',
+  'pay.intent.refunded',
+  'pay.dispute.opened',
+  'pay.dispute.evidence_submitted',
+  'webhook.test',
 ] as const;
 /** Append-only provenance record. Caller and outbox participate in the same transaction. */
 export async function capture(

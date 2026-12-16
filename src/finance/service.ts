@@ -230,12 +230,10 @@ export async function fulfillObligation(a: Access, id: string, input: unknown, k
   return financialOperation(a, 'obligation.fulfill:' + id, key, d, async () => {
     const obligation = await get(a, id, 'obligations');
     if (obligation.status !== 'active') fail(409, 'Only an active obligation can be fulfilled');
-    if (
-      obligation.next_due_date >
-      new Intl.DateTimeFormat('en-CA', {
-        timeZone: obligation.timezone || 'Africa/Nairobi',
-      }).format(new Date())
-    )
+    const todayLocal = new Intl.DateTimeFormat('en-CA', {
+      timeZone: obligation.timezone || 'Africa/Nairobi',
+    }).format(new Date());
+    if (!d.allow_early && obligation.next_due_date > todayLocal)
       fail(409, 'This occurrence is not due yet');
     const existing = await dbGet(
       'SELECT id FROM ac_obligation_occurrences WHERE org_id=? AND environment=? AND obligation_id=? AND due_on=?',
@@ -245,11 +243,13 @@ export async function fulfillObligation(a: Access, id: string, input: unknown, k
     let expense_id: string | null = null;
     if (d.action === 'fulfill' && d.record_expense) {
       const { addExpense } = await import('../operations/intelligence');
+      const occurredOn =
+        obligation.next_due_date > todayLocal ? todayLocal : obligation.next_due_date;
       const expense = await addExpense(a, {
         description: obligation.description,
         amount_minor: obligation.amount_minor,
         currency: obligation.currency,
-        occurred_on: obligation.next_due_date,
+        occurred_on: occurredOn,
         category: obligation.category || 'other',
         obligation_id: id,
       });

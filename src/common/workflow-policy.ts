@@ -6,7 +6,15 @@ export function workflowAction(template: string) {
       : 'in_app_notification';
 }
 export function workflowActions(template: string) {
-  return [...new Set(['in_app_notification', workflowAction(template), 'skip'])];
+  return [
+    ...new Set([
+      'in_app_notification',
+      workflowAction(template),
+      'create_work_task',
+      'create_calendar_event',
+      'skip',
+    ]),
+  ];
 }
 export function workflowBranchFields(template: string): string[] {
   if (template === 'crm_stage_follow_up') return ['stage', 'kind', 'currency', 'amount_minor'];
@@ -19,6 +27,8 @@ export function workflowBranchFields(template: string): string[] {
       'obligation_due',
       'payment_confirmation',
       'payment_failed',
+      'pay_settlement_alert',
+      'pay_radar_review',
     ].includes(template)
   )
     return ['currency', 'amount_minor'];

@@ -11,5 +11,6 @@ export const marketplaceRouteKinds: Record<string, readonly string[]> = {
   'POST /organizations/:org/billing/statements': kinds,
   'GET /organizations/:org/billing/statements/:id': kinds,
   'POST /organizations/:org/verification': ['business', 'developer'],
+  'GET /organizations/:org/verification/history': ['business', 'developer'],
   'GET /organizations/:org/overview': ['business'],
 };

@@ -197,19 +197,23 @@ export function DeveloperPanels({
       {tab === 'API Explorer' && (
         <>
           <p>
-            Send a read-only request with a scoped sandbox key. Keys stay in memory and are sent
-            only to this workspace API.
+            Send live sandbox requests across AfriCore Pay, Intelligence, Cash Flow, Fulfillment,
+            Trust, and Canonical Records with a scoped API key.
           </p>
           <form
             className="account-inline-form"
             onSubmit={async (e: FormEvent<HTMLFormElement>) => {
               e.preventDefault();
               const d = new FormData(e.currentTarget);
+              const method = String(d.get('method') || 'GET');
+              const endpoint = String(d.get('resource') || '/records/customers');
+              const rawBody = String(d.get('body') || '').trim();
               try {
+                const parsedBody = method !== 'GET' && rawBody ? JSON.parse(rawBody) : undefined;
                 const response = await api(
-                  '/api/v1/organizations/' + workspace.id + '/records/' + d.get('resource'),
-                  'GET',
-                  undefined,
+                  '/api/v1/organizations/' + workspace.id + endpoint,
+                  method,
+                  parsedBody,
                   'sandbox',
                   { Authorization: 'Bearer ' + String(d.get('api_key')) },
                 );
@@ -222,15 +226,29 @@ export function DeveloperPanels({
             <Field label="Sandbox API key">
               <input name="api_key" type="password" required autoComplete="off" />
             </Field>
-            <Field label="Resource">
-              <select name="resource">
-                <option value="customers">Customers</option>
-                <option value="orders">Orders</option>
-                <option value="invoices">Invoices</option>
-                <option value="transactions">Payment records</option>
-                <option value="integrations">Integration records</option>
-                <option value="applications">Applications</option>
+            <Field label="Method">
+              <select name="method" defaultValue="GET">
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+                <option value="PATCH">PATCH</option>
               </select>
+            </Field>
+            <Field label="Endpoint">
+              <select name="resource" defaultValue="/pay/overview?currency=KES">
+                <option value="/pay/overview?currency=KES">AfriCore Pay Overview</option>
+                <option value="/intelligence/deep?currency=KES">CFO Deep Intelligence</option>
+                <option value="/cash-flow/overview?currency=KES">Cash Flow Statement</option>
+                <option value="/reconciliation/auto-match">Smart Auto-Reconcile (POST)</option>
+                <option value="/forecasts/compare">Multi-Scenario Forecast (POST)</option>
+                <option value="/shipments">Fulfillment Shipments</option>
+                <option value="/records/customers">Customers</option>
+                <option value="/records/orders">Orders</option>
+                <option value="/records/invoices">Invoices</option>
+                <option value="/records/transactions">Transactions</option>
+              </select>
+            </Field>
+            <Field label="JSON Body (for POST/PATCH)">
+              <textarea name="body" rows={3} placeholder='{"currency":"KES"}' />
             </Field>
             <button className="button">Send sandbox request</button>
           </form>

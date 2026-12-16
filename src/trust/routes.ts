@@ -822,3 +822,62 @@ trust.get(
     res.json({ data: await list(await access(req), 'verification_result') }),
   ),
 );
+trust.post(
+  '/organizations/:org/trust/sandbox/self-verify',
+  route(async (req, res) => {
+    const a = await admin(req);
+    const opAccess: Access = {
+      actor: a.actor,
+      org: a.org,
+      environment: 'sandbox',
+      role: 'operator',
+      api: false,
+    };
+    const reviews = await list(a, 'identity_review');
+    let approvedReviews = 0;
+    for (const r of reviews) {
+      if (r.status === 'submitted' || r.status === 'pending') {
+        try {
+          await reviewIdentity(opAccess, r.id, {
+            decision: 'approved',
+            notes: 'Sandbox self-verification test approval',
+          });
+          approvedReviews++;
+        } catch {
+          // skip already reviewed
+        }
+      }
+    }
+    const issuers = await dbAll(
+      "SELECT id, status FROM ac3_issuers WHERE org_id=? AND environment='sandbox'",
+      [a.org],
+    );
+    let approvedIssuers = 0;
+    for (const iss of issuers) {
+      if (iss.status === 'pending') {
+        try {
+          await reviewIssuer(opAccess, iss.id, {
+            decision: 'approved',
+            notes: 'Sandbox self-verification issuer approval',
+          });
+          approvedIssuers++;
+        } catch {
+          // skip
+        }
+      }
+    }
+    let batch: any = null;
+    try {
+      batch = await makeBatch(opAccess);
+    } catch {
+      batch = { status: 'no_unbatched_credentials' };
+    }
+    await audit(a.org, a.actor, 'trust.sandbox_self_verify', a.org);
+    res.json({
+      sandbox: true,
+      approved_reviews: approvedReviews,
+      approved_issuers: approvedIssuers,
+      batch,
+    });
+  }),
+);

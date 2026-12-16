@@ -3,9 +3,11 @@ import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { access, user, route, fail, type Access } from '../platform/auth';
 import { dbAll, dbGet, dbRun, dbTransaction } from '../db/adapter';
-import { safeCSV } from '../operations/store';
+import { safeCSV, create as createDomainObj, list as listDomainObjs } from '../operations/store';
 import { financialSnapshot, analyticsQuery } from '../operations/intelligence';
 import { verifyCredential } from '../trust/credentials';
+import { verifyPresentation } from '../trust/sharing';
+import { verifyProof } from '../trust/proofs';
 import {
   catalogFor,
   activate,
@@ -19,6 +21,7 @@ import {
   definitions,
   collection,
   billingPeriod,
+  recordUsage,
 } from './engine';
 import { serviceCatalog } from './catalog';
 export const marketplace = Router();
@@ -245,15 +248,57 @@ marketplace.get(
 marketplace.post(
   '/organizations/:org/verification',
   route(async (req, res) => {
-    await access(req);
+    const a = await access(req);
     const d = z
       .object({
-        credential: z.string().min(20).max(100000),
+        credential: z.string().min(20).max(100000).optional(),
+        presentation: z.string().min(20).max(200000).optional(),
+        audience: z.string().trim().max(200).optional(),
+        nonce: z.string().trim().max(200).optional(),
+        proof: z.record(z.string(), z.unknown()).optional(),
         issuer_jwk: z.record(z.string(), z.unknown()).optional(),
       })
       .strict()
+      .refine((v) => Boolean(v.credential || v.presentation), {
+        message: 'Provide either credential or presentation JWT',
+      })
       .parse(req.body);
-    res.json(await verifyCredential(d.credential, d.issuer_jwk));
+    let kind: 'credential' | 'presentation' | 'proof' = 'credential';
+    let result: any;
+    if (d.presentation) {
+      kind = 'presentation';
+      result = await verifyPresentation(d.presentation, d.audience || a.org, d.nonce || '');
+    } else if (d.credential && d.proof) {
+      kind = 'proof';
+      result = await verifyProof(d.credential, d.proof);
+    } else {
+      result = await verifyCredential(d.credential!, d.issuer_jwk);
+    }
+    const logId = randomUUID();
+    await createDomainObj(
+      a,
+      'verification_logs',
+      {
+        check_kind: kind,
+        overall: result.overall || (result.verified ? 'verified' : 'checked'),
+        valid: Boolean(result.valid ?? result.verified ?? result.overall === 'meets_sandbox_policy'),
+        checked_by: a.actor,
+        summary: result,
+      },
+      logId,
+    );
+    await recordUsage(a, 'verification_api', 'verify:' + logId, 1, 'verification_checked').catch(
+      () => {},
+    );
+    res.json({ log_id: logId, check_kind: kind, ...result });
+  }),
+);
+marketplace.get(
+  '/organizations/:org/verification/history',
+  route(async (req, res) => {
+    const a = await access(req);
+    const rows = await listDomainObjs(a, 'verification_logs', 50, 0);
+    res.json({ data: rows });
   }),
 );
 async function internal(req: any): Promise<Access> {

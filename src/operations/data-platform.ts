@@ -6,6 +6,7 @@ import { now, hash } from '../platform/crypto';
 import { financialOperation, canonical } from '../finance/service';
 import { entitlement, checkLimits, recordUsage } from '../marketplace/engine';
 import { emit } from './events';
+import { parseStatement, STATEMENT_SOURCE_TYPES, type StatementSourceType } from '../services/statement/parser';
 export const dataImportInput = z
   .object({
     source_id: z
@@ -25,6 +26,9 @@ export const dataImportInput = z
             currency: z.enum(['KES', 'USD', 'EUR', 'GBP', 'UGX', 'TZS', 'RWF']),
             type: z.enum(['inflow', 'outflow']),
             occurred_at: z.string().datetime({ offset: true }),
+            counterparty: z.string().trim().max(160).optional(),
+            category: z.string().trim().max(80).optional(),
+            description: z.string().trim().max(300).optional(),
           })
           .strict(),
       )
@@ -32,6 +36,93 @@ export const dataImportInput = z
       .max(1000),
   })
   .strict();
+
+export const parseStatementInput = z
+  .object({
+    source_type: z.enum(['auto', 'individual_mpesa', 'business_till', 'business_paybill', 'bank']).default('auto'),
+    csv: z.string().min(10).max(2_000_000),
+    currency: z.enum(['KES', 'USD', 'EUR', 'GBP', 'UGX', 'TZS', 'RWF']).default('KES'),
+    shortcode: z.string().trim().max(40).optional(),
+  })
+  .strict();
+
+export function parseAuthorizedStatement(input: unknown) {
+  const d = parseStatementInput.parse(input);
+  const tryTypes: StatementSourceType[] =
+    d.source_type === 'auto' ? [...STATEMENT_SOURCE_TYPES] : [d.source_type];
+  let parsed = null;
+  let lastError: any = null;
+  for (const t of tryTypes) {
+    try {
+      parsed = parseStatement(t, d.csv, d.shortcode ? { shortcode: d.shortcode } : {});
+      break;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  if (!parsed) {
+    return fail(400, lastError?.message || 'Unable to detect or parse statement CSV');
+  }
+  const rows = parsed.rows.slice(0, 1000).map((r) => ({
+    external_id: r.external_id,
+    amount_minor: Math.max(1, Math.round(Number(r.amount) * 100)),
+    currency: d.currency,
+    type: r.type === 'credit' ? ('inflow' as const) : ('outflow' as const),
+    occurred_at: new Date(r.occurred_at).toISOString(),
+    counterparty: r.counterparty || undefined,
+    category: r.category || undefined,
+  }));
+  return {
+    detected_source_type: parsed.sourceType,
+    shortcode: parsed.shortcode,
+    period_start: parsed.periodStart,
+    period_end: parsed.periodEnd,
+    warnings: parsed.warnings,
+    row_count: rows.length,
+    rows,
+  };
+}
+
+export async function routeImportedOutflowsToExpenses(a: Access, limit = 50) {
+  if (a.api) fail(403, 'Human session required');
+  const rows = await dbAll(
+    "SELECT id, data, created_at FROM ac_records WHERE org_id=? AND environment=? AND kind='transactions' ORDER BY created_at DESC LIMIT ?",
+    [a.org, a.environment, Math.min(200, Math.max(1, limit))],
+  );
+  const { addExpense } = await import('./intelligence');
+  const created: Array<{ transaction_id: string; expense_id: string; amount_minor: number }> = [];
+  for (const row of rows) {
+    try {
+      const td = JSON.parse(row.data || '{}');
+      if (td.type !== 'outflow' || td.routed_expense_id) continue;
+      const amt = Number(td.amount_minor || 0);
+      if (amt <= 0) continue;
+      const exp = await addExpense(a, {
+        description: String(
+          td.description ||
+            (td.counterparty ? `Imported payment to ${td.counterparty}` : `Imported outflow ${td.external_id || row.id.slice(0, 8)}`),
+        ).slice(0, 240),
+        amount_minor: amt,
+        currency: String(td.currency || 'KES'),
+        occurred_on: String(td.occurred_at || row.created_at).slice(0, 10),
+        category: 'other',
+      });
+      td.routed_expense_id = exp.id;
+      await dbRun('UPDATE ac_records SET data=?, updated_at=? WHERE id=? AND org_id=? AND environment=?', [
+        JSON.stringify(td),
+        now(),
+        row.id,
+        a.org,
+        a.environment,
+      ]);
+      created.push({ transaction_id: row.id, expense_id: exp.id, amount_minor: amt });
+    } catch {
+      // skip invalid rows
+    }
+  }
+  await audit(a.org, a.actor, 'data.routed_to_expenses', String(created.length));
+  return { routed: created.length, items: created };
+}
 export async function importAuthorizedData(a: Access, input: unknown, key: string) {
   const d = dataImportInput.parse(input);
   if (a.api) fail(403, 'A human member must authorize a file import');

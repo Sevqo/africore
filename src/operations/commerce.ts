@@ -13,7 +13,7 @@ import { notify, requireApproval } from './automation';
 import { quantityMilli } from '../inventory/quantity';
 import { dispatchShipmentStock } from '../inventory/service';
 
-const shipmentNext: Record<string, string[]> = {
+export const shipmentNext: Record<string, string[]> = {
   pending: ['processing', 'cancelled'],
   processing: ['ready_for_dispatch', 'cancelled'],
   ready_for_dispatch: ['shipped', 'cancelled'],
@@ -65,8 +65,13 @@ export async function shipmentCreate(a: Access, input: unknown) {
       if (sale.order_id !== order.id || !['awaiting_shipment', 'shipped'].includes(sale.state))
         fail(409, 'Protected arrangement must be confirmed before shipment');
     }
+    const trackingToken = secret().slice(0, 20).toLowerCase();
+    const deliveryOtp = String(100000 + (parseInt(secret().slice(0, 6), 16) % 900000));
     const result = await create(a, 'shipments', {
       ...d,
+      tracking_token: trackingToken,
+      tracking_path: `/track/${trackingToken}`,
+      delivery_otp: deliveryOtp,
       status: 'pending',
       delivery_assurance: 'seller_reported',
       history: [
@@ -769,6 +774,37 @@ export async function sellerSaleAction(a: Access, id: string, input: unknown, ke
           settlement_reference: proof.reference,
         },
       );
+      if (outcome === 'release') {
+        const providerRef = `protected:${id}`;
+        const existingEv = await dbGet(
+          'SELECT id FROM ac_events WHERE environment=? AND provider_ref=?',
+          [a.environment, providerRef],
+        );
+        if (!existingEv) {
+          await dbRun(
+            'INSERT INTO ac_events(id,org_id,environment,request_id,provider_ref,status,amount_minor,currency,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+            [
+              randomUUID(),
+              a.org,
+              a.environment,
+              id,
+              providerRef,
+              'succeeded',
+              Number(s.amount_minor || 0),
+              String(s.currency || 'KES'),
+              now(),
+            ],
+          );
+        }
+        if (s.order_id) {
+          try {
+            const ord = await record(a, s.order_id, 'orders');
+            await update(a, s.order_id, { ...ord, payment_status: 'paid' });
+          } catch {
+            // order may be archived
+          }
+        }
+      }
       await emit(
         a,
         'protected_payment.' + (outcome === 'release' ? 'release_confirmed' : 'refund_confirmed'),
@@ -788,4 +824,63 @@ export async function sellerSaleAction(a: Access, id: string, input: unknown, ke
     }
     return { id: s.id, state: s.state, settlement_state: s.settlement_state };
   });
+}
+
+export async function publicShipmentTrack(token: string) {
+  const clean = z.string().trim().min(10).max(80).parse(token);
+  const rows = await dbAll("SELECT * FROM ac2_objects WHERE kind='shipments' ORDER BY created_at DESC LIMIT 500", []);
+  const found = rows
+    .map((r) => ({ row: r, data: JSON.parse(r.data || '{}') }))
+    .find((x) => x.data.tracking_token === clean);
+  if (!found) return fail(404, 'Shipment tracking link not found');
+  return {
+    id: found.row.id,
+    order_id: found.data.order_id,
+    carrier: found.data.carrier,
+    tracking_number: found.data.tracking_number,
+    status: found.data.status,
+    delivery_assurance: found.data.delivery_assurance,
+    history: found.data.history || [],
+    items_count: Array.isArray(found.data.items) ? found.data.items.length : 0,
+    updated_at: found.row.updated_at,
+  };
+}
+
+export async function publicShipmentConfirm(token: string, input: unknown) {
+  const clean = z.string().trim().min(10).max(80).parse(token);
+  const d = z
+    .object({
+      otp: z.string().trim().length(6),
+      note: z.string().trim().max(400).default(''),
+    })
+    .strict()
+    .parse(input);
+  const rows = await dbAll("SELECT * FROM ac2_objects WHERE kind='shipments' ORDER BY created_at DESC LIMIT 500", []);
+  const found = rows
+    .map((r) => ({ row: r, data: JSON.parse(r.data || '{}') }))
+    .find((x) => x.data.tracking_token === clean);
+  if (!found) return fail(404, 'Shipment tracking link not found');
+  if (found.data.delivery_otp !== d.otp) fail(403, 'Invalid delivery confirmation OTP');
+  if (!['shipped', 'out_for_delivery'].includes(found.data.status)) {
+    fail(409, `Shipment in status '${found.data.status}' cannot be confirmed delivered`);
+  }
+  const a: Access = {
+    org: found.row.org_id,
+    environment: found.row.environment,
+    actor: 'public:recipient',
+    role: 'member',
+    api: false,
+  };
+  const current = await get(a, found.row.id, 'shipments');
+  const history = [
+    ...(Array.isArray(current.history) ? current.history : []),
+    { state: 'delivered', actor: 'recipient_otp', source: 'recipient_otp', note: d.note, at: now() },
+  ];
+  const updated = await change(a, current, {
+    status: 'delivered',
+    delivery_assurance: 'recipient_otp_confirmed',
+    history,
+  });
+  await emit(a, 'delivery.confirmed', { id: updated.id, order_id: updated.order_id, source: 'recipient_otp' });
+  return { id: updated.id, status: updated.status, delivery_assurance: updated.delivery_assurance };
 }

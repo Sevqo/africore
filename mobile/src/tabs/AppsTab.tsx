@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  Activity,
   Bell,
   Check,
   ChevronLeft,
   ChevronRight,
   CreditCard,
+  Database,
+  Lock,
   LogOut,
   Monitor,
   Moon,
@@ -13,8 +16,11 @@ import {
   Search,
   Shield,
   Sun,
+  TrendingUp,
+  Truck,
   Users,
   Wallet,
+  Webhook,
   X,
 } from 'lucide-react';
 import { appCatalog, type AppDefinition } from '../../../src/apps/catalog';
@@ -46,6 +52,10 @@ import {
   SmartExtendedAppView,
   WebsiteMobileView,
 } from '../modules/ExtendedAppWorkspaces';
+import {
+  PlatformServiceMobileView,
+  type PlatformServiceModule,
+} from '../modules/ServicesMobileHub';
 
 export type ModuleView =
   | null
@@ -74,7 +84,19 @@ export type ModuleView =
   | 'studio'
   | 'integrations_hub'
   | 'website'
-  | 'analytics';
+  | 'analytics'
+  | PlatformServiceModule;
+
+const PLATFORM_SERVICE_MODULES = new Set<string>([
+  'reconciliation',
+  'intelligence',
+  'forecasts',
+  'cash_flow',
+  'data_connect',
+  'fulfillment',
+  'protected_payments',
+  'webhooks_verify',
+]);
 
 const DEDICATED_MODULES = new Set<string>([
   'calendar',
@@ -97,10 +119,18 @@ const DEDICATED_MODULES = new Set<string>([
   'studio',
   'integrations_hub',
   'analytics',
+  'reconciliation',
+  'intelligence',
+  'forecasts',
+  'cash_flow',
+  'data_connect',
+  'fulfillment',
+  'protected_payments',
+  'webhooks_verify',
 ]);
 
 const MODULE_TITLES: Record<string, string> = {
-  expenses: 'Expenses & Cash Flow',
+  expenses: 'Expenses',
   accounting: 'Accounting',
   work: 'Work & Projects',
   people: 'People & HR',
@@ -126,6 +156,14 @@ const MODULE_TITLES: Record<string, string> = {
   integrations_hub: 'Integrations Hub',
   website: 'Website',
   analytics: 'Analytics',
+  reconciliation: 'Smart Reconciliation',
+  intelligence: 'Financial Intelligence',
+  forecasts: 'Multi-Scenario Forecasts',
+  cash_flow: 'Cash Flow & Obligations',
+  data_connect: 'AfriCore Data & Connect',
+  fulfillment: 'Fulfillment & Delivery',
+  protected_payments: 'Protected Payments',
+  webhooks_verify: 'Webhooks & Verification',
 };
 
 export function AppsTab({
@@ -359,7 +397,15 @@ export function AppsTab({
             </button>
             {(
               [
-                ['expenses', 'Expenses & Cash Flow', 'Log costs and inspect outflows', Wallet],
+                ['reconciliation', 'Smart Reconciliation', 'Auto-match Pay, M-Pesa & bank inflows', RefreshCw],
+                ['intelligence', 'Financial Intelligence', 'CFO health score, DSO, burn & anomalies', Activity],
+                ['forecasts', 'Forecasts & Runway', 'Conservative, expected & optimistic scenarios', TrendingUp],
+                ['cash_flow', 'Cash Flow & Bills', 'O/I/F statement & recurring obligations', Wallet],
+                ['data_connect', 'Data & Connect', 'M-Pesa/Bank CSV import & connectors', Database],
+                ['fulfillment', 'Fulfillment & POD', 'Shipments, transitions & recipient OTP', Truck],
+                ['protected_payments', 'Protected Payments', 'Escrow agreements & dispute resolution', Lock],
+                ['webhooks_verify', 'Webhooks & Verify API', 'Signed event pings & W3C VC verification', Webhook],
+                ['expenses', 'Expenses', 'Log costs and inspect outflows', Wallet],
                 ['notifications', 'Notifications', 'Workspace alerts & activity', Bell],
                 ['automations', 'Approvals & Automations', 'Pending reviews and workflow runs', Shield],
                 ['team', 'Team & Roles', 'Members, usernames, and RBAC invites', Users],
@@ -716,6 +762,13 @@ function ModuleSubView({
         <WebsiteMobileView api={api} scope={scope} />
       ) : module === 'business_id' ? (
         <PassportMobileView api={api} scope={scope} />
+      ) : PLATFORM_SERVICE_MODULES.has(module) ? (
+        <PlatformServiceMobileView
+          service={module as PlatformServiceModule}
+          api={api}
+          scope={scope}
+          currency={currency}
+        />
       ) : isDedicated ? (
         <SmartExtendedAppView module={module} api={api} scope={scope} currency={currency} />
       ) : loading ? (
@@ -805,9 +858,33 @@ function ModuleSubView({
                 <div key={r.id} className="m-flat-row">
                   <div className="m-row-main">
                     <div className="m-row-title">{r.name || r.trigger || 'Rule'}</div>
-                    <div className="m-row-sub">{r.description || r.event_type || 'Active workflow'}</div>
+                    <div className="m-row-sub">{r.description || r.template || r.event_type || 'Workflow rule'}</div>
                   </div>
-                  <StatusPill status={r.enabled === false ? 'paused' : 'active'} />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="m-btn m-btn-ghost m-btn-sm"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        setError('');
+                        try {
+                          await api(`/automations/${r.id}`, 'PATCH', {
+                            enabled: r.enabled === false,
+                          });
+                          setNotice(r.enabled === false ? 'Rule enabled.' : 'Rule paused.');
+                          setRevision((n) => n + 1);
+                        } catch (err) {
+                          setError((err as Error).message);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      {r.enabled === false ? 'Resume' : 'Pause'}
+                    </button>
+                    <StatusPill status={r.enabled === false ? 'paused' : 'active'} />
+                  </div>
                 </div>
               ))}
             </div>

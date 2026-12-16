@@ -68,12 +68,14 @@ export function FocusedMobileWorkspace({
   const [expenses, setExpenses] = useState<any[]>([]);
   const [invoices, setInvoices] = useState<any[]>([]);
   const [keys, setKeys] = useState<any[]>([]);
+  const [apps, setApps] = useState<any[]>([]);
+  const [obligations, setObligations] = useState<any[]>([]);
   const [webhooks, setWebhooks] = useState<any[]>([]);
   const [logs, setLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [createOpen, setCreateOpen] = useState<'income' | 'expense' | 'key' | null>(null);
+  const [createOpen, setCreateOpen] = useState<'income' | 'expense' | 'obligation' | 'key' | null>(null);
   const [createdSecret, setCreatedSecret] = useState('');
   const [revision, setRevision] = useState(0);
 
@@ -87,12 +89,14 @@ export function FocusedMobileWorkspace({
         api('/personal-income'),
         api('/expenses'),
         api('/records/invoices?limit=30'),
-      ]).then(([sum, inc, exp, inv]) => {
+        api('/obligations'),
+      ]).then(([sum, inc, exp, inv, obs]) => {
         if (!alive) return;
         if (sum.status === 'fulfilled') setSummary(sum.value);
         if (inc.status === 'fulfilled') setIncome(inc.value?.data || []);
         if (exp.status === 'fulfilled') setExpenses(exp.value?.data || []);
         if (inv.status === 'fulfilled') setInvoices(inv.value?.data || []);
+        if (obs.status === 'fulfilled') setObligations(obs.value?.data || []);
         setLoading(false);
       });
     } else {
@@ -100,11 +104,13 @@ export function FocusedMobileWorkspace({
         api('/credentials'),
         api('/webhooks'),
         api('/request-logs'),
-      ]).then(([kRes, wRes, lRes]) => {
+        api('/records/applications?limit=30'),
+      ]).then(([kRes, wRes, lRes, aRes]) => {
         if (!alive) return;
         if (kRes.status === 'fulfilled') setKeys(kRes.value?.data || []);
         if (wRes.status === 'fulfilled') setWebhooks(wRes.value?.data || []);
         if (lRes.status === 'fulfilled') setLogs(lRes.value?.data || []);
+        if (aRes.status === 'fulfilled') setApps(aRes.value?.data || []);
         setLoading(false);
       });
     }
@@ -136,10 +142,28 @@ export function FocusedMobileWorkspace({
           occurred_on: String(fd.occurred_on || todayISO()),
         });
         setNotice('Expense recorded.');
+      } else if (createOpen === 'obligation') {
+        await api('/obligations', 'POST', {
+          description: String(fd.description || '').trim(),
+          amount_minor: parseMoneyInput(String(fd.amount || '0'), cur),
+          currency: cur,
+          next_due_date: String(fd.occurred_on || todayISO()),
+          recurrence: String(fd.recurrence || 'monthly'),
+          category: 'personal',
+        });
+        setNotice('Recurring bill scheduled.');
       } else if (createOpen === 'key') {
+        let appId = apps[0]?.id as string | undefined;
+        if (!appId) {
+          const createdApp = await api('/records/applications', 'POST', {
+            name: String(fd.name || 'Mobile Integration').trim(),
+            description: 'Created from AfriCore Mobile',
+          });
+          appId = createdApp?.id;
+        }
         const res = await api('/credentials', 'POST', {
-          name: String(fd.name || 'Mobile Key').trim(),
-          scopes: ['read', 'write'],
+          application_id: appId,
+          scopes: ['read', 'finance', 'operations'],
         });
         setCreatedSecret(res?.key || res?.token || res?.secret || '');
         setNotice('API key generated. Copy it now — shown once.');
@@ -220,7 +244,48 @@ export function FocusedMobileWorkspace({
               <button type="button" className="m-action-pill" onClick={() => setCreateOpen('expense')}>
                 <Plus size={13} /> Expense
               </button>
+              <button type="button" className="m-action-pill" onClick={() => setCreateOpen('obligation')}>
+                <Plus size={13} /> Recurring Bill
+              </button>
             </div>
+            {obligations.length > 0 && (
+              <>
+                <h3 className="m-section-title">Subscriptions &amp; recurring bills · {obligations.length}</h3>
+                <div className="m-flat-list">
+                  {obligations.map((ob) => (
+                    <div key={ob.id} className="m-flat-row">
+                      <div className="m-row-main">
+                        <div className="m-row-title">{ob.description}</div>
+                        <div className="m-row-sub">
+                          {formatMoney(ob.amount_minor, ob.currency || currency)} · {ob.recurrence} · Due {formatShortDate(ob.next_due_date)}
+                        </div>
+                      </div>
+                      {ob.status === 'active' && (
+                        <button
+                          type="button"
+                          className="m-btn m-btn-secondary m-btn-sm"
+                          onClick={async () => {
+                            try {
+                              await api(`/obligations/${ob.id}/fulfill`, 'POST', {
+                                action: 'fulfill',
+                                record_expense: true,
+                                allow_early: true,
+                              });
+                              setNotice('Bill paid and logged to expenses.');
+                              setRevision((n) => n + 1);
+                            } catch (err) {
+                              setError((err as Error).message);
+                            }
+                          }}
+                        >
+                          Pay
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
             <h3 className="m-section-title">Recent income</h3>
             <div className="m-flat-list">
               {income.map((r) => (
@@ -303,7 +368,26 @@ export function FocusedMobileWorkspace({
                     <div className="m-row-title">{k.name || k.prefix || 'API Key'}</div>
                     <div className="m-row-sub mono">{k.prefix || String(k.id).slice(0, 10)}</div>
                   </div>
-                  <StatusPill status={k.revoked_at ? 'cancelled' : 'active'} />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {!k.revoked_at && (
+                      <button
+                        type="button"
+                        className="m-btn m-btn-ghost m-btn-sm"
+                        onClick={async () => {
+                          try {
+                            await api(`/credentials/${k.id}`, 'DELETE', {});
+                            setNotice('API key revoked.');
+                            setRevision((n) => n + 1);
+                          } catch (err) {
+                            setError((err as Error).message);
+                          }
+                        }}
+                      >
+                        Revoke
+                      </button>
+                    )}
+                    <StatusPill status={k.revoked_at ? 'cancelled' : 'active'} />
+                  </div>
                 </div>
               ))}
               {keys.length === 0 && <div className="m-empty">No API keys yet.</div>}
@@ -321,7 +405,20 @@ export function FocusedMobileWorkspace({
                     <div className="m-row-title mono" style={{ fontSize: 13 }}>{w.url}</div>
                     <div className="m-row-sub">{formatShortDate(w.created_at)}</div>
                   </div>
-                  <StatusPill status="active" />
+                  <button
+                    type="button"
+                    className="m-btn m-btn-secondary m-btn-sm"
+                    onClick={async () => {
+                      try {
+                        await api(`/webhooks/${w.id}/test`, 'POST', {});
+                        setNotice('Test webhook ping sent.');
+                      } catch (err) {
+                        setError((err as Error).message);
+                      }
+                    }}
+                  >
+                    Ping
+                  </button>
                 </div>
               ))}
               {webhooks.length === 0 && <div className="m-empty">No webhooks configured.</div>}
@@ -490,13 +587,21 @@ export function FocusedMobileWorkspace({
 
       <BottomSheet
         open={Boolean(createOpen)}
-        title={createOpen === 'income' ? 'Log Income' : createOpen === 'expense' ? 'Log Expense' : 'New API Key'}
+        title={
+          createOpen === 'income'
+            ? 'Log Income'
+            : createOpen === 'expense'
+              ? 'Log Expense'
+              : createOpen === 'obligation'
+                ? 'Schedule Recurring Bill'
+                : 'New API Key'
+        }
         onClose={() => setCreateOpen(null)}
       >
         <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
           {createOpen === 'key' ? (
             <label className="m-field">
-              <span className="m-field-label">Key label</span>
+              <span className="m-field-label">Application / Key label</span>
               <input className="m-input" name="name" placeholder="e.g. Mobile CI key" required />
             </label>
           ) : (
@@ -522,9 +627,20 @@ export function FocusedMobileWorkspace({
                 </label>
               </div>
               <label className="m-field">
-                <span className="m-field-label">Date</span>
+                <span className="m-field-label">{createOpen === 'obligation' ? 'Next due date' : 'Date'}</span>
                 <input className="m-input" name="occurred_on" type="date" defaultValue={todayISO()} />
               </label>
+              {createOpen === 'obligation' && (
+                <label className="m-field">
+                  <span className="m-field-label">Recurrence</span>
+                  <select className="m-select" name="recurrence" defaultValue="monthly">
+                    <option value="weekly">Weekly</option>
+                    <option value="monthly">Monthly</option>
+                    <option value="quarterly">Quarterly</option>
+                    <option value="yearly">Yearly</option>
+                  </select>
+                </label>
+              )}
             </>
           )}
           <button type="submit" className="m-btn m-btn-accent m-btn-block">

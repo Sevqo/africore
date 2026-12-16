@@ -35,6 +35,13 @@ import {
   submitPayDisputeEvidence,
   togglePayLink,
 } from './pay-orchestrator';
+import {
+  getCashFlowOverview,
+  getDeepIntelligence,
+  resolveReconciliationException,
+  runForecastCompare,
+  runSmartReconcile,
+} from './services-engine';
 import { financialSnapshot } from '../operations/intelligence';
 import { safeCSV } from '../operations/store';
 import { currencySchema } from '../platform/domain';
@@ -633,5 +640,54 @@ finance.post(
         req.body,
       ),
     ),
+  ),
+);
+finance.post(
+  '/organizations/:org/reconciliation/auto-match',
+  route(async (req, res) =>
+    res.json(
+      await runSmartReconcile(
+        await access(req, 'finance'),
+        req.body,
+        typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : undefined,
+      ),
+    ),
+  ),
+);
+finance.post(
+  '/organizations/:org/reconciliation/:id/resolve',
+  route(async (req, res) =>
+    res.json(
+      await resolveReconciliationException(
+        await access(req, 'finance'),
+        String(req.params.id),
+        req.body,
+        typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : randomUUID(),
+      ),
+    ),
+  ),
+);
+finance.get(
+  '/organizations/:org/intelligence/deep',
+  route(async (req, res) =>
+    res.json(
+      await getDeepIntelligence(
+        await access(req),
+        String(req.query.currency || 'KES'),
+        Number(req.query.window_days || 90),
+      ),
+    ),
+  ),
+);
+finance.post(
+  '/organizations/:org/forecasts/compare',
+  route(async (req, res) =>
+    res.json(await runForecastCompare(await access(req), req.body)),
+  ),
+);
+finance.get(
+  '/organizations/:org/cash-flow/overview',
+  route(async (req, res) =>
+    res.json(await getCashFlowOverview(await access(req), String(req.query.currency || 'KES'))),
   ),
 );

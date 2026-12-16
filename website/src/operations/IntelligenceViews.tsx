@@ -1,5 +1,5 @@
 import { DateRange } from '../components/DateRange';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { DataTable } from '../components/DataTable';
 import { Icon } from '../components/Icon';
 import {
@@ -42,11 +42,68 @@ export function IntelligenceView({
   expenseAccess?: boolean;
   obligationAccess?: boolean;
 }) {
+  const [deep, setDeep] = useState<any>(null);
+  useEffect(() => {
+    let live = true;
+    api('/intelligence/deep?currency=' + encodeURIComponent(currency) + '&window_days=90')
+      .then((r) => {
+        if (live) setDeep(r);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [currency, dates.from, dates.to]);
   if (!data) return null;
   return (
     <div className="o-app-sheet">
       {alerts}
       <DateRange from={dates.from} to={dates.to} onApply={onDates} />
+
+      {deep && (
+        <section className="o-flat-section" style={{ marginBottom: 14 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <h2 style={{ margin: 0 }}>CFO Financial Health &amp; Ratios</h2>
+            <span className="badge">Health Score {deep.health_score}/100</span>
+          </div>
+          <div className="o-kpi-row" style={{ marginTop: 10 }}>
+            <div className="o-kpi-cell">
+              <span>DSO / DPO</span>
+              <strong>{deep.kpis?.dso_days ?? 0}d / {deep.kpis?.dpo_days ?? 0}d</strong>
+            </div>
+            <div className="o-kpi-cell">
+              <span>Net Margin</span>
+              <strong>{((deep.kpis?.net_margin_bps || 0) / 100).toFixed(1)}%</strong>
+            </div>
+            <div className="o-kpi-cell">
+              <span>Monthly Burn / Runway</span>
+              <strong>
+                {money(deep.kpis?.monthly_burn_minor || 0, currency)} ·{' '}
+                {deep.kpis?.runway_months === 99
+                  ? 'Cash-positive'
+                  : deep.kpis?.runway_months != null
+                    ? `${deep.kpis.runway_months}m`
+                    : '—'}
+              </strong>
+            </div>
+            <div className="o-kpi-cell">
+              <span>Recurring MRR / Pay Volume</span>
+              <strong>
+                {money(deep.kpis?.mrr_minor || 0, currency)} · {money(deep.pay_intelligence?.settled_volume_minor || 0, currency)}
+              </strong>
+            </div>
+          </div>
+          {Array.isArray(deep.anomalies) && deep.anomalies.length > 0 && (
+            <div style={{ marginTop: 10, display: 'grid', gap: 6 }}>
+              {deep.anomalies.map((an: any, idx: number) => (
+                <div key={idx} className="alert" style={{ margin: 0 }}>
+                  <strong>{an.title}</strong> — {an.detail}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       <div className="o-kpi-row" aria-label="Financial intelligence summary">
         {[
@@ -380,8 +437,71 @@ export function ForecastView({
   setData: (data: any) => void;
 }) {
   const [scenario, setScenario] = useState('expected');
+  const [compare, setCompare] = useState<any>(null);
+  const [startCash, setStartCash] = useState('');
+  const [cmpBusy, setCmpBusy] = useState(false);
+
+  async function runCompare(horizonDays: number) {
+    setCmpBusy(true);
+    try {
+      const startMinor = startCash.trim() ? Math.round(Number(startCash) * 100) : null;
+      setCompare(
+        await api('/forecasts/compare', 'POST', {
+          currency,
+          horizon_days: horizonDays,
+          starting_balance_minor: Number.isFinite(startMinor as number) ? startMinor : null,
+        }),
+      );
+    } finally {
+      setCmpBusy(false);
+    }
+  }
+
   return (
     <>
+      <section className="panel" style={{ marginBottom: 14 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <h2 style={{ margin: 0 }}>Multi-Scenario Cash Runway &amp; P10–P90 Compare</h2>
+            <p className="muted" style={{ margin: '4px 0 0' }}>
+              Compares Conservative, Expected, and Optimistic trajectories across Open Invoices, CRM Pipeline, MRR, AP Bills, and Obligations.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input
+              type="number"
+              placeholder={`Opening cash (${currency})`}
+              value={startCash}
+              onChange={(e) => setStartCash(e.target.value)}
+              style={{ width: 170 }}
+            />
+            <button type="button" className="button" disabled={cmpBusy} onClick={() => runCompare(90)}>
+              {cmpBusy ? 'Modeling…' : 'Compare 90-Day Scenarios'}
+            </button>
+          </div>
+        </div>
+        {compare?.scenarios && (
+          <div style={{ marginTop: 12 }}>
+            <div className="metric-grid">
+              {(['conservative', 'expected', 'optimistic'] as const).map((k) => {
+                const sc = compare.scenarios[k];
+                return (
+                  <article className="panel" key={k} style={{ margin: 0 }}>
+                    <h3 style={{ textTransform: 'capitalize', marginTop: 0 }}>{k}</h3>
+                    <p><strong>Ending:</strong> {money(sc.ending_balance_minor, currency)}</p>
+                    <p style={{ fontSize: 12, color: '#475569' }}>
+                      In {money(sc.inflow_total_minor, currency)} · Out {money(sc.outflow_total_minor, currency)}
+                    </p>
+                    <p style={{ fontSize: 12, color: sc.zero_cash_date ? '#b91c1c' : '#166534' }}>
+                      {sc.zero_cash_date ? `Zero-cash risk: ${sc.zero_cash_date}` : `Lowest: ${money(sc.lowest_balance_minor, currency)}`}
+                    </p>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </section>
       <Form
         className="panel"
         submit={async (d) =>

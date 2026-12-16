@@ -265,6 +265,30 @@ export const automationTemplates = [
     group: 'Business Events',
     required_services: ['payments'],
   },
+  {
+    id: 'pay_settlement_alert',
+    name: 'AfriCore Pay settlement follow-up',
+    trigger: 'pay.intent.succeeded',
+    category: 'payments',
+    group: 'Business Events',
+    required_services: ['payments'],
+  },
+  {
+    id: 'pay_radar_review',
+    name: 'AfriCore Pay Radar review alert',
+    trigger: 'pay.intent.requires_review',
+    category: 'payments',
+    group: 'Business Events',
+    required_services: ['payments'],
+  },
+  {
+    id: 'data_sync_notify',
+    name: 'Data import reconciliation alert',
+    trigger: 'data.sync_completed',
+    category: 'integrations',
+    group: 'Business Events',
+    required_services: ['data'],
+  },
 ] as const;
 export const workflowBranch = z
   .object({
@@ -284,6 +308,8 @@ export const workflowBranch = z
       'in_app_notification',
       'create_crm_follow_up',
       'replenishment_suggestion',
+      'create_work_task',
+      'create_calendar_event',
       'skip',
     ]),
   })
@@ -322,7 +348,14 @@ export const automationSchema = z
       .default({ frequency: 'daily', hour: 9, timezone: 'Africa/Nairobi' }),
     branches: z.array(workflowBranch).max(10).default([]),
     fallback_action: z
-      .enum(['in_app_notification', 'create_crm_follow_up', 'replenishment_suggestion', 'skip'])
+      .enum([
+        'in_app_notification',
+        'create_crm_follow_up',
+        'replenishment_suggestion',
+        'create_work_task',
+        'create_calendar_event',
+        'skip',
+      ])
       .optional(),
     retry_policy: z
       .object({
@@ -333,7 +366,13 @@ export const automationSchema = z
       .default({ max_attempts: 3, base_delay_seconds: 2 }),
     delay_minutes: z.number().int().min(0).max(10080).default(0),
     action: z
-      .enum(['in_app_notification', 'create_crm_follow_up', 'replenishment_suggestion'])
+      .enum([
+        'in_app_notification',
+        'create_crm_follow_up',
+        'replenishment_suggestion',
+        'create_work_task',
+        'create_calendar_event',
+      ])
       .optional(),
   })
   .strict()

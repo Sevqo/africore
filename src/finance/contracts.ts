@@ -31,7 +31,11 @@ export const returnInput = z
   })
   .strict();
 export const fulfillmentInput = z
-  .object({ action: z.enum(['fulfill', 'skip']), record_expense: z.boolean().default(false) })
+  .object({
+    action: z.enum(['fulfill', 'skip']),
+    record_expense: z.boolean().default(false),
+    allow_early: z.boolean().default(false),
+  })
   .strict();
 export const requestInput = z
   .object({

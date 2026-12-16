@@ -87,6 +87,9 @@ bind(
   [
     'POST /webhooks',
     'GET /webhooks',
+    'PATCH /webhooks/:id',
+    'DELETE /webhooks/:id',
+    'POST /webhooks/:id/test',
     'POST /webhooks/process',
     'POST /webhooks/:id/rotate',
     'POST /deliveries/:id/replay',
@@ -142,6 +145,7 @@ bind(
     'POST /connectors/:id/sync',
     'POST /connectors/:id/action',
     'POST /connectors/:id/import',
+    'GET /connectors/:id/runs',
   ],
 );
 bind(
@@ -186,7 +190,7 @@ bind(
     'POST /trust/issuance-requests/:id/cancel',
   ],
 );
-bind(['blockchain'], ['GET /trust/credentials/:id/proof']);
+bind(['blockchain'], ['GET /trust/credentials/:id/proof', 'POST /trust/sandbox/self-verify']);
 bind(
   ['trust_network'],
   [
@@ -201,6 +205,9 @@ bind(['trust_network'], ['POST /trust/relationships'], 'trust_network');
 servicePolicies['POST ' + root + '/verification'] = {
   services: ['verification_api'],
   meter: 'verification_api',
+};
+servicePolicies['GET ' + root + '/verification/history'] = {
+  services: ['verification_api'],
 };
 servicePolicies['POST ' + root + '/trust/verify'] = {
   services: ['credentials', 'verification_api'],

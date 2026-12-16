@@ -113,31 +113,36 @@ export function FulfillmentView({
                 <p>
                   {s.courier} · {s.status.replaceAll('_', ' ')}
                 </p>
+                {s.tracking_token && (
+                  <p style={{ fontSize: 12, color: '#475569', margin: '4px 0' }}>
+                    Tracking: <code>/api/v1/track/{s.tracking_token}</code>
+                    {s.delivery_otp ? (
+                      <>
+                        {' '}· Recipient OTP: <strong>{s.delivery_otp}</strong>
+                      </>
+                    ) : null}
+                  </p>
+                )}
                 <Provenance label={s.delivery_assurance} />
                 <p className="record-id">Shipment: {s.id}</p>
               </div>
               <div className="row-actions">
                 <button onClick={() => onDetail(s)}>History & evidence</button>
-                <Form
-                  className="compact-form"
-                  submit={(d) => action(() => api('/shipments/' + s.id + '/transition', 'POST', d))}
-                >
-                  <select name="status">
-                    {[
-                      'processing',
-                      'ready_for_dispatch',
-                      'shipped',
-                      'out_for_delivery',
-                      'delivered',
-                      'delivery_exception',
-                      'returned',
-                      'cancelled',
-                    ].map((t) => (
-                      <option key={t}>{t}</option>
-                    ))}
-                  </select>
-                  <button>Record milestone</button>
-                </Form>
+                {(Array.isArray(s.allowed_next_states) ? s.allowed_next_states : []).length > 0 && (
+                  <Form
+                    className="compact-form"
+                    submit={(d) => action(() => api('/shipments/' + s.id + '/transition', 'POST', d))}
+                  >
+                    <select name="status">
+                      {(s.allowed_next_states as string[]).map((t: string) => (
+                        <option key={t} value={t}>
+                          {t.replaceAll('_', ' ')}
+                        </option>
+                      ))}
+                    </select>
+                    <button>Record milestone</button>
+                  </Form>
+                )}
               </div>
             </article>
           ))

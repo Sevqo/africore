@@ -37,6 +37,9 @@ export const kinds = [
   'pay_radar_rule',
   'pay_split_rule',
   'pay_dispute',
+  'work_automation_tasks',
+  'calendar_automation_reminders',
+  'verification_logs',
 ] as const;
 export type Kind = (typeof kinds)[number];
 export interface DomainObject {
