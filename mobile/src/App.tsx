@@ -2,15 +2,22 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   Bot,
+  Briefcase,
+  Check,
   ChevronDown,
+  Code2,
   Grid2x2,
   Home,
+  LayoutGrid,
+  LogOut,
+  Menu,
   MessageSquare,
+  Monitor,
   Moon,
-  Package,
   Search,
   ShoppingBag,
   Sun,
+  User,
 } from 'lucide-react';
 import { appCatalog } from '../../src/apps/catalog';
 import { isDemo, startDemo } from '../../website/src/demo/transport';
@@ -21,8 +28,14 @@ import { useTheme } from './lib/theme';
 import { useFontSize } from './lib/font-size';
 import { AuthScreen } from './auth/AuthScreen';
 import { WorkspaceHub } from './auth/WorkspaceHub';
-import { BrandLogo, BrandMark } from './components/BrandLogo';
+import { BrandLogo } from './components/BrandLogo';
+import { BottomSheet } from './components/BottomSheet';
 import { CommandPalette, type CommandItem } from './components/CommandPalette';
+import { AppLauncherSheet } from './components/AppLauncherSheet';
+import {
+  DesktopSidebarDrawer,
+  type SidebarDestination,
+} from './components/DesktopSidebarDrawer';
 import { HomeTab, type QuickActionTarget } from './tabs/HomeTab';
 import { ChatTab } from './tabs/ChatTab';
 import { OrdersTab, type OrdersSegment } from './tabs/OrdersTab';
@@ -49,8 +62,10 @@ export function App() {
   if (path === '/demo') {
     return (
       <main className="m-auth-page" role="status">
-        <BrandLogo />
-        <p style={{ color: 'var(--fg-secondary)' }}>Launching sandbox demo…</p>
+        <div className="m-auth-card">
+          <BrandLogo />
+          <p style={{ color: 'var(--fg-secondary)', margin: 0 }}>Launching sandbox demo…</p>
+        </div>
       </main>
     );
   }
@@ -59,8 +74,10 @@ export function App() {
     window.location.replace('/login' + route.search);
     return (
       <main className="m-auth-page" role="status">
-        <BrandLogo />
-        <p style={{ color: 'var(--fg-secondary)' }}>Opening sign-in…</p>
+        <div className="m-auth-card">
+          <BrandLogo />
+          <p style={{ color: 'var(--fg-secondary)', margin: 0 }}>Opening sign-in…</p>
+        </div>
       </main>
     );
   }
@@ -68,8 +85,10 @@ export function App() {
     window.location.replace('/get-started' + route.search);
     return (
       <main className="m-auth-page" role="status">
-        <BrandLogo />
-        <p style={{ color: 'var(--fg-secondary)' }}>Opening account setup…</p>
+        <div className="m-auth-card">
+          <BrandLogo />
+          <p style={{ color: 'var(--fg-secondary)', margin: 0 }}>Opening account setup…</p>
+        </div>
       </main>
     );
   }
@@ -108,6 +127,7 @@ function AuthenticatedMobileApp({
   const [account, setAccount] = useState<any>(null);
   const [demoOrg, setDemoOrg] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingNote, setLoadingNote] = useState('Loading your workspace…');
   const [error, setError] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -123,6 +143,10 @@ function AuthenticatedMobileApp({
   const [autoCreateOrder, setAutoCreateOrder] = useState<'order' | 'invoice' | null>(null);
   const [autoCreateCustomer, setAutoCreateCustomer] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [launcherOpen, setLauncherOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [switchingWs, setSwitchingWs] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [focusedNotifTick, setFocusedNotifTick] = useState(0);
 
@@ -135,6 +159,7 @@ function AuthenticatedMobileApp({
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setLoadingNote('Loading your workspace…');
     setError('');
 
     if (demo) {
@@ -162,7 +187,17 @@ function AuthenticatedMobileApp({
     }
 
     const controller = new AbortController();
-    retryAccountBootstrap(() => api('/api/auth/account'), controller.signal)
+    retryAccountBootstrap(
+      (sig) => api('/api/auth/account', 'GET', undefined, 'sandbox', {}, sig),
+      controller.signal,
+      (attempt) => {
+        if (alive) {
+          setLoadingNote(
+            `Waking up AfriCore server (attempt ${attempt + 1} of 4)…`,
+          );
+        }
+      },
+    )
       .then((acc) => {
         if (!alive) return;
         setAccount(acc);
@@ -171,7 +206,7 @@ function AuthenticatedMobileApp({
         setLoading(false);
       })
       .catch((err) => {
-        if (!alive) return;
+        if (!alive || controller.signal.aborted) return;
         if (err?.status === 401) {
           window.location.replace('/login');
           return;
@@ -233,7 +268,7 @@ function AuthenticatedMobileApp({
   );
   const scope = `${workspace?.id || ''}\0${environment}\0${demo ? 'demo' : 'live'}`;
 
-  // Preload account-synced apps immediately so Apps tab opens in 0ms with real install status
+  // Preload account-synced apps immediately so Launcher & Apps tab open in 0ms
   const refreshApps = useCallback(() => {
     if (!orgApi || workspace?.kind !== 'business') return;
     setAppsError('');
@@ -303,6 +338,104 @@ function AuthenticatedMobileApp({
   function selectModule(mod: ModuleView) {
     if (mod !== activeModule) pushNavState('apps', mod);
     setActiveModule(mod);
+  }
+
+  function openAppById(appId: string) {
+    if (appId === 'pos') {
+      openTab('orders');
+      setOrdersSegment('pos');
+    } else if (appId === 'sales') {
+      openTab('orders');
+      setOrdersSegment('orders');
+    } else if (appId === 'finance') {
+      openTab('orders');
+      setOrdersSegment('invoices');
+    } else if (appId === 'crm') {
+      openTab('catalog');
+      setCatalogSegment('crm');
+    } else if (appId === 'inventory') {
+      openTab('catalog');
+      setCatalogSegment('inventory');
+    } else {
+      openTab('apps');
+      selectModule(appId as ModuleView);
+    }
+  }
+
+  function handleSidebarNavigate(dest: SidebarDestination) {
+    switch (dest) {
+      case 'home':
+        openTab('home');
+        break;
+      case 'chat':
+        openTab('chat');
+        break;
+      case 'apps':
+        setActiveModule(null);
+        openTab('apps');
+        break;
+      case 'services':
+        openTab('apps');
+        selectModule('services');
+        break;
+      case 'pay':
+        openTab('orders');
+        setOrdersSegment('payments');
+        break;
+      case 'analytics':
+        openTab('apps');
+        selectModule('analytics');
+        break;
+      case 'automations':
+        openTab('apps');
+        selectModule('automations');
+        break;
+      case 'notifications':
+        openTab('apps');
+        selectModule('notifications');
+        break;
+      case 'invoices':
+        openTab('orders');
+        setOrdersSegment('invoices');
+        setOrdersStatusFilter('all');
+        break;
+      case 'orders':
+        openTab('orders');
+        setOrdersSegment('orders');
+        setOrdersStatusFilter('all');
+        break;
+      case 'pos':
+        openTab('orders');
+        setOrdersSegment('pos');
+        break;
+      case 'customers':
+        openTab('catalog');
+        setCatalogSegment('customers');
+        break;
+      case 'products':
+        openTab('catalog');
+        setCatalogSegment('products');
+        break;
+      case 'expenses':
+        openTab('apps');
+        selectModule('expenses');
+        break;
+      case 'agent':
+        openTab('agent');
+        break;
+      case 'database':
+        openTab('apps');
+        selectModule('database');
+        break;
+      case 'team':
+        openTab('apps');
+        selectModule('team');
+        break;
+      case 'settings':
+        openTab('apps');
+        selectModule('settings');
+        break;
+    }
   }
 
   const commandItems = useMemo<CommandItem[]>(() => {
@@ -407,7 +540,7 @@ function AuthenticatedMobileApp({
       },
       {
         id: 'act-settings',
-        label: 'Settings & Desktop View',
+        label: 'Workspace Settings & Desktop View',
         sub: 'Theme, account, or switch to desktop',
         category: 'System',
         icon: 'settings',
@@ -425,27 +558,7 @@ function AuthenticatedMobileApp({
       sub: app.description || '',
       category: app.installation?.status === 'installed' ? 'Installed' : 'App',
       icon: app.id,
-      action: () => {
-        if (app.id === 'pos') {
-          openTab('orders');
-          setOrdersSegment('pos');
-        } else if (app.id === 'sales') {
-          openTab('orders');
-          setOrdersSegment('orders');
-        } else if (app.id === 'finance') {
-          openTab('orders');
-          setOrdersSegment('invoices');
-        } else if (app.id === 'crm') {
-          openTab('catalog');
-          setCatalogSegment('crm');
-        } else if (app.id === 'inventory') {
-          openTab('catalog');
-          setCatalogSegment('inventory');
-        } else {
-          openTab('apps');
-          selectModule(app.id as ModuleView);
-        }
-      },
+      action: () => openAppById(app.id),
     }));
 
     return [...quick, ...appEntries];
@@ -454,6 +567,22 @@ function AuthenticatedMobileApp({
   async function handleSignOut() {
     await managedSignOut();
     window.location.replace('/login');
+  }
+
+  async function handleSwitchWorkspaceInline(ws: any) {
+    if (switchingWs) return;
+    setSwitchingWs(true);
+    try {
+      await api('/api/auth/account/workspace', 'POST', { workspace_id: ws.id });
+      setAccountMenuOpen(false);
+      navigateMobile(ws.kind === 'business' ? `/app/business/${ws.id}` : `/app/${ws.kind}`);
+      setReloadTick((n) => n + 1);
+    } catch {
+      setAccountMenuOpen(false);
+      navigateMobile('/app/workspaces');
+    } finally {
+      setSwitchingWs(false);
+    }
   }
 
   function handleQuickAction(target: QuickActionTarget) {
@@ -509,10 +638,12 @@ function AuthenticatedMobileApp({
   if (loading) {
     return (
       <main className="m-auth-page" role="status">
-        <BrandLogo />
-        <div className="m-skeleton" />
-        <div className="m-skeleton" />
-        <div className="m-skeleton" />
+        <div className="m-auth-card">
+          <BrandLogo />
+          <p style={{ margin: 0, fontSize: 13.5, color: 'var(--fg-secondary)' }}>{loadingNote}</p>
+          <div className="m-skeleton" />
+          <div className="m-skeleton" />
+        </div>
       </main>
     );
   }
@@ -520,24 +651,32 @@ function AuthenticatedMobileApp({
   if (error) {
     return (
       <main className="m-auth-page">
-        <BrandLogo />
-        <div className="m-alert is-error" role="alert">
-          {error}
+        <div className="m-auth-card">
+          <BrandLogo />
+          <div>
+            <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>Workspace unavailable</h1>
+            <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--fg-muted)' }}>
+              If the backend was asleep, tapping Retry usually reconnects within a few seconds.
+            </p>
+          </div>
+          <div className="m-alert is-error" role="alert">
+            {error}
+          </div>
+          <button
+            type="button"
+            className="m-btn m-btn-primary m-btn-block"
+            onClick={() => setReloadTick((n) => n + 1)}
+          >
+            Retry loading account
+          </button>
+          <button
+            type="button"
+            className="m-btn m-btn-secondary m-btn-block"
+            onClick={() => window.location.replace('/login')}
+          >
+            Sign in
+          </button>
         </div>
-        <button
-          type="button"
-          className="m-btn m-btn-primary m-btn-block"
-          onClick={() => setReloadTick((n) => n + 1)}
-        >
-          Retry
-        </button>
-        <button
-          type="button"
-          className="m-btn m-btn-secondary m-btn-block"
-          onClick={() => window.location.replace('/login')}
-        >
-          Go to Sign in
-        </button>
       </main>
     );
   }
@@ -558,41 +697,118 @@ function AuthenticatedMobileApp({
       ? 'Personal'
       : 'Business';
   const userEmail = account?.user?.email || '';
+  const displayName = account?.profile?.display_name || userEmail.split('@')[0] || 'Account';
+  const initials = displayName
+    .split(/[\s._-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p: string) => p[0]?.toUpperCase() || '')
+    .join('') || 'AC';
+
+  const activeHeaderTitle = (() => {
+    if (workspace.kind !== 'business') {
+      return workspace.kind === 'personal' ? 'Personal Workspace' : 'Developer Workspace';
+    }
+    if (tab === 'home') return 'Home';
+    if (tab === 'chat') return 'Team Chat';
+    if (tab === 'agent') return 'AI Assistant';
+    if (tab === 'orders') {
+      if (ordersSegment === 'invoices') return 'Invoices';
+      if (ordersSegment === 'payments') return 'AfriCore Pay';
+      if (ordersSegment === 'pos') return 'Point of Sale';
+      if (ordersSegment === 'quotations') return 'Quotations';
+      return 'Orders';
+    }
+    if (tab === 'catalog') {
+      if (catalogSegment === 'customers') return 'Customers';
+      if (catalogSegment === 'inventory') return 'Inventory';
+      if (catalogSegment === 'crm') return 'CRM Pipeline';
+      return 'Products';
+    }
+    if (tab === 'apps' && activeModule) {
+      const found = (workspaceApps || appCatalog).find((a: any) => a.id === activeModule);
+      if (found) return String(found.name).replace(/^AfriCore\s+/, '');
+      return activeModule
+        .replaceAll('_', ' ')
+        .replace(/\b\w/g, (m) => m.toUpperCase());
+    }
+    return 'Apps';
+  })();
+
+  const activeSidebarDest = (() => {
+    if (tab === 'home') return 'home';
+    if (tab === 'chat') return 'chat';
+    if (tab === 'agent') return 'agent';
+    if (tab === 'orders') {
+      if (ordersSegment === 'invoices') return 'invoices';
+      if (ordersSegment === 'payments') return 'pay';
+      if (ordersSegment === 'pos') return 'pos';
+      return 'orders';
+    }
+    if (tab === 'catalog') {
+      if (catalogSegment === 'customers') return 'customers';
+      return 'products';
+    }
+    if (tab === 'apps' && activeModule) return activeModule;
+    return 'apps';
+  })();
+
+  const allWorkspaces: any[] = account?.workspaces || [];
 
   return (
     <div className="m-shell">
-      {/* Top Bar: Clean Workspace Pill + Unified Glass Action Capsule */}
+      {/* Desktop-Parity Sticky Flat White Top Header Bar: [☰] [⊞] Title/Workspace ... [🔍] [🔔] [Profile] */}
       <header className="m-topbar">
-        <button
-          type="button"
-          className="m-ws-pill"
-          onClick={() => navigateMobile('/app/workspaces')}
-          aria-label="Switch workspace"
-        >
-          <BrandMark size={24} />
-          <span className="m-ws-meta">
-            <span className="m-ws-name">{wsName}</span>
-            <span className="m-ws-sub">
-              {demo ? 'Interactive Demo' : `${wsRole} · ${environment}`}
+        <div className="m-topbar-left">
+          {workspace.kind === 'business' && (
+            <>
+              <button
+                type="button"
+                className="m-header-icon-btn"
+                aria-label="Open workspace navigation"
+                onClick={() => setDrawerOpen(true)}
+              >
+                <Menu size={19} />
+              </button>
+              <button
+                type="button"
+                className="m-header-icon-btn"
+                aria-label="Switch app"
+                onClick={() => setLauncherOpen(true)}
+              >
+                <LayoutGrid size={18} />
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="m-header-context"
+            onClick={() => setAccountMenuOpen(true)}
+            aria-label="Workspace and account options"
+          >
+            <span className="m-header-title">{activeHeaderTitle}</span>
+            <span className="m-header-sub">
+              <span>{wsName}</span>
+              <span>· {demo ? 'Demo' : environment}</span>
+              <ChevronDown size={11} />
             </span>
-          </span>
-          <ChevronDown size={13} color="var(--fg-muted)" />
-        </button>
+          </button>
+        </div>
 
-        <div className="m-glass-cluster" role="group" aria-label="Workspace tools">
+        <div className="m-topbar-right">
           {workspace.kind === 'business' && (
             <button
               type="button"
-              className="m-cluster-btn"
+              className="m-header-icon-btn"
               aria-label="Quick search"
               onClick={() => setCommandOpen(true)}
             >
-              <Search size={16} />
+              <Search size={17} />
             </button>
           )}
           <button
             type="button"
-            className="m-cluster-btn"
+            className="m-header-icon-btn"
             aria-label="Notifications"
             onClick={() => {
               if (workspace.kind === 'business') {
@@ -603,18 +819,18 @@ function AuthenticatedMobileApp({
               }
             }}
           >
-            <Bell size={16} />
+            <Bell size={17} />
             {unreadCount > 0 && (
               <span className="m-badge-dot">{unreadCount > 9 ? '9+' : unreadCount}</span>
             )}
           </button>
           <button
             type="button"
-            className="m-cluster-btn"
-            aria-label="Toggle dark or light mode"
-            onClick={theme.toggle}
+            className="m-account-btn"
+            aria-label="Account menu"
+            onClick={() => setAccountMenuOpen(true)}
           >
-            {theme.resolved === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            <span className="m-avatar-circle">{initials}</span>
           </button>
         </div>
       </header>
@@ -639,14 +855,19 @@ function AuthenticatedMobileApp({
       ) : (
         orgApi && (
           <>
-            <main className={`m-main${tab === 'agent' || (tab === 'chat' && inChatChannel) ? ' is-agent' : ''}`}>
+            <main
+              className={`m-main${tab === 'agent' || (tab === 'chat' && inChatChannel) ? ' is-agent' : ''}`}
+            >
               {tab === 'home' && (
                 <HomeTab
                   api={orgApi}
                   scope={scope}
                   currency={currency}
+                  workspaceName={wsName}
+                  environment={environment}
                   onCurrencyChange={setCurrency}
                   onNavigateAction={handleQuickAction}
+                  onOpenLauncher={() => setLauncherOpen(true)}
                 />
               )}
 
@@ -724,50 +945,62 @@ function AuthenticatedMobileApp({
               )}
             </main>
 
-            {/* Labeled Floating Glass Dock: Home · Chat · Orders · Catalog · Apps + Detached AI FAB */}
+            {/* Flush White Desktop-Styled Bottom Tab Bar */}
             {tab !== 'agent' && !(tab === 'chat' && inChatChannel) && (
-              <>
-                <div className="m-dock-fade" aria-hidden="true" />
-                <div className="m-dock-wrap">
-                  <nav className="m-dock-pill cols-5" aria-label="Primary navigation">
-                    {(
-                      [
-                        ['home', 'Home', Home],
-                        ['chat', 'Chat', MessageSquare],
-                        ['orders', 'Orders', ShoppingBag],
-                        ['catalog', 'Catalog', Package],
-                        ['apps', 'Apps', Grid2x2],
-                      ] as [Exclude<BusinessTab, 'agent'>, string, typeof Home][]
-                    ).map(([id, label, IconComp]) => {
-                      const isActive = tab === id;
-                      return (
-                        <button
-                          key={id}
-                          type="button"
-                          className={`m-dock-btn${isActive ? ' is-active' : ''}`}
-                          aria-label={label}
-                          aria-current={isActive ? 'page' : undefined}
-                          onClick={() => openTab(id)}
-                        >
-                          <IconComp size={17} strokeWidth={isActive ? 2.2 : 1.75} />
-                          <span className="m-dock-label">{label}</span>
-                        </button>
-                      );
-                    })}
-                  </nav>
-
-                  <button
-                    type="button"
-                    className="m-dock-fab"
-                    aria-label="Open AfriCore AI Agent"
-                    onClick={() => openTab('agent')}
-                  >
-                    <Bot size={18} strokeWidth={1.9} />
-                    <span className="m-dock-label">AI</span>
-                  </button>
-                </div>
-              </>
+              <nav className="m-bottom-nav" aria-label="Primary navigation">
+                {(
+                  [
+                    ['home', 'Home', Home],
+                    ['apps', 'Apps', Grid2x2],
+                    ['orders', 'Orders', ShoppingBag],
+                    ['chat', 'Chat', MessageSquare],
+                    ['agent', 'Assistant', Bot],
+                  ] as [BusinessTab, string, typeof Home][]
+                ).map(([id, label, IconComp]) => {
+                  const isActive = tab === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`m-bottom-btn${isActive ? ' is-active' : ''}`}
+                      aria-label={label}
+                      aria-current={isActive ? 'page' : undefined}
+                      onClick={() => {
+                        if (id === 'apps') setActiveModule(null);
+                        openTab(id);
+                      }}
+                    >
+                      <IconComp size={18} strokeWidth={isActive ? 2.2 : 1.75} />
+                      <span className="m-bottom-label">{label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
             )}
+
+            <DesktopSidebarDrawer
+              open={drawerOpen}
+              onClose={() => setDrawerOpen(false)}
+              activeDestination={activeSidebarDest}
+              workspaceName={wsName}
+              environment={environment}
+              unreadCount={unreadCount}
+              demo={demo}
+              onNavigate={handleSidebarNavigate}
+              onOpenWorkspaces={() => navigateMobile('/app/workspaces')}
+              onSignOut={handleSignOut}
+            />
+
+            <AppLauncherSheet
+              open={launcherOpen}
+              onClose={() => setLauncherOpen(false)}
+              apps={workspaceApps || appCatalog.filter((a) => a.kinds.includes('business'))}
+              onSelectApp={openAppById}
+              onBrowseAllApps={() => {
+                setActiveModule(null);
+                openTab('apps');
+              }}
+            />
 
             <CommandPalette
               open={commandOpen}
@@ -777,6 +1010,126 @@ function AuthenticatedMobileApp({
           </>
         )
       )}
+
+      {/* Desktop-Parity Account & Workspace Switcher Sheet */}
+      <BottomSheet
+        open={accountMenuOpen}
+        title="Workspace & Account"
+        onClose={() => setAccountMenuOpen(false)}
+      >
+        <div className="m-flat-list">
+          <div className="m-flat-row">
+            <span className="m-avatar-circle" style={{ width: 36, height: 36, fontSize: 13 }}>
+              {initials}
+            </span>
+            <div className="m-row-main">
+              <div className="m-row-title">{displayName}</div>
+              <div className="m-row-sub">
+                {userEmail || wsRole} · {wsRole}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {!demo && allWorkspaces.length > 0 && (
+          <section className="m-section">
+            <div className="m-section-head">
+              <h3 className="m-section-title">Switch workspace</h3>
+              <button
+                type="button"
+                className="m-section-link"
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  navigateMobile('/app/workspaces');
+                }}
+              >
+                Manage all
+              </button>
+            </div>
+            <div className="m-flat-list">
+              {allWorkspaces.map((ws: any) => {
+                const IconComp =
+                  ws.kind === 'business' ? Briefcase : ws.kind === 'developer' ? Code2 : User;
+                const isCurrent = ws.id === workspace.id;
+                return (
+                  <button
+                    key={ws.id}
+                    type="button"
+                    className="m-flat-row"
+                    disabled={switchingWs}
+                    onClick={() => handleSwitchWorkspaceInline(ws)}
+                  >
+                    <span className="m-row-icon tone-green">
+                      <IconComp size={16} />
+                    </span>
+                    <div className="m-row-main">
+                      <div className="m-row-title">{ws.name || ws.kind}</div>
+                      <div className="m-row-sub">
+                        {ws.kind} · {ws.role || 'member'} · {ws.currency || 'KES'}
+                      </div>
+                    </div>
+                    {isCurrent && <Check size={16} color="var(--accent-fg)" />}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        <section className="m-section">
+          <div className="m-section-head">
+            <h3 className="m-section-title">Environment &amp; Appearance</h3>
+          </div>
+          <div className="m-btn-row">
+            <button
+              type="button"
+              className={`m-chip${environment === 'sandbox' ? ' is-active' : ''}`}
+              onClick={() => setEnvironment('sandbox')}
+            >
+              Sandbox
+            </button>
+            <button
+              type="button"
+              className={`m-chip${environment === 'production' ? ' is-active' : ''}`}
+              onClick={() => setEnvironment('production')}
+            >
+              Production
+            </button>
+            <button
+              type="button"
+              className="m-chip"
+              onClick={theme.toggle}
+            >
+              {theme.resolved === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
+              {theme.resolved === 'dark' ? 'Light (Desktop)' : 'Dark mode'}
+            </button>
+          </div>
+        </section>
+
+        <div className="m-btn-row">
+          <button
+            type="button"
+            className="m-btn m-btn-secondary"
+            style={{ flex: 1 }}
+            onClick={() => {
+              window.location.href = '/app?desktop=1';
+            }}
+          >
+            <Monitor size={15} /> Desktop view
+          </button>
+          <button
+            type="button"
+            className="m-btn m-btn-danger"
+            style={{ flex: 1 }}
+            onClick={() => {
+              setAccountMenuOpen(false);
+              void handleSignOut();
+            }}
+          >
+            <LogOut size={15} /> Sign out
+          </button>
+        </div>
+      </BottomSheet>
     </div>
   );
 }

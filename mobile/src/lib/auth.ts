@@ -23,39 +23,95 @@ function currentJWT(token: string | undefined): boolean {
   }
 }
 
+function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
+}
+
+function isTrustedNeonAuthUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.includes('.neonauth.') &&
+      /\.(neon\.tech|neon\.build)$/.test(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.search &&
+      !parsed.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
+const TRANSIENT_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
+
 export async function loadAuthConfiguration(): Promise<AuthConfig> {
   if (!configPromise) {
     configPromise = (async () => {
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        let res: Response;
         try {
-          const res = await fetch('/api/auth/config', {
-            credentials: 'same-origin',
-            signal: AbortSignal.timeout(15_000),
-          });
-          if (res.ok) {
-            const json = await res.json();
-            if (json?.provider === 'neon' && typeof json.auth_url === 'string') {
-              return { provider: 'neon', auth_url: json.auth_url };
-            }
-            if (json?.provider === 'legacy') {
-              return { provider: 'legacy' };
-            }
-          }
-          if (res.status >= 500 && attempt < 2) {
-            await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
-            continue;
-          }
-          return { provider: 'legacy' };
+          res = await fetchWithTimeout(
+            '/api/auth/config',
+            { credentials: 'same-origin', cache: 'no-store' },
+            25_000,
+          );
         } catch {
-          if (attempt < 2) {
-            await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+          if (attempt < 3) {
+            await new Promise((r) => setTimeout(r, [1000, 2500, 5000][attempt]));
             continue;
           }
-          return { provider: 'legacy' };
+          const err = new Error('Sign-in service is temporarily unreachable. Please retry.') as Error & {
+            retryable?: boolean;
+          };
+          err.retryable = true;
+          throw err;
         }
+
+        if (!res.ok) {
+          if (TRANSIENT_STATUSES.has(res.status) && attempt < 3) {
+            const retrySec = Number(res.headers.get('Retry-After') || 0);
+            const delay = Math.max(
+              [1000, 2500, 5000][attempt],
+              Number.isFinite(retrySec) && retrySec > 0 && retrySec <= 20 ? retrySec * 1000 : 0,
+            );
+            await new Promise((r) => setTimeout(r, delay));
+            continue;
+          }
+          const err = new Error(
+            'Sign-in is temporarily unavailable while the server starts. Please retry.',
+          ) as Error & { retryable?: boolean; status?: number };
+          err.retryable = TRANSIENT_STATUSES.has(res.status);
+          err.status = res.status;
+          throw err;
+        }
+
+        const json = await res.json().catch(() => null);
+        if (json?.provider === 'legacy') {
+          return { provider: 'legacy' as const };
+        }
+        if (
+          json?.provider === 'neon' &&
+          typeof json.auth_url === 'string' &&
+          isTrustedNeonAuthUrl(json.auth_url)
+        ) {
+          return { provider: 'neon' as const, auth_url: json.auth_url };
+        }
+        throw new Error('Authentication is not configured correctly. Contact support.');
       }
-      return { provider: 'legacy' };
-    })();
+      const err = new Error('Sign-in service is temporarily unavailable. Please retry.') as Error & {
+        retryable?: boolean;
+      };
+      err.retryable = true;
+      throw err;
+    })().catch((err) => {
+      // Never permanently cache a failed configuration lookup so Retry works cleanly.
+      configPromise = null;
+      throw err;
+    });
   }
   return configPromise;
 }
@@ -94,17 +150,38 @@ export async function managedClient(): Promise<any | null> {
 // The Neon Auth SDK injects set-auth-jwt into session.token. Never call the cached /token endpoint
 // or send an opaque cookie token.
 async function resolveNeonIdentity(client: any): Promise<Record<string, string>> {
-  let result = await client.getSession({ fetchOptions: { credentials: 'include' } });
+  let result: any;
+  try {
+    result = await client.getSession({ fetchOptions: { credentials: 'include' } });
+  } catch {
+    const err = new Error(
+      'Connection was interrupted while restoring your session. Please retry.',
+    ) as Error & { retryable?: boolean };
+    err.retryable = true;
+    throw err;
+  }
   if (result?.error) {
-    throw new Error('Unable to restore your sign-in session. Please retry.');
+    const err = new Error('Unable to restore your sign-in session. Please retry.') as Error & {
+      retryable?: boolean;
+    };
+    err.retryable = true;
+    throw err;
   }
   if (!result?.data?.user) {
     return {};
   }
   if (!currentJWT(result.data.session?.token)) {
-    result = await client.getSession({
-      fetchOptions: { credentials: 'include', headers: { 'X-Force-Fetch': 'true' } },
-    });
+    try {
+      result = await client.getSession({
+        fetchOptions: { credentials: 'include', headers: { 'X-Force-Fetch': 'true' } },
+      });
+    } catch {
+      const err = new Error(
+        'Connection was interrupted while refreshing your session. Please retry.',
+      ) as Error & { retryable?: boolean };
+      err.retryable = true;
+      throw err;
+    }
     if (result?.error || !result?.data?.user || !currentJWT(result.data.session?.token)) {
       throw new Error('Your sign-in session could not be restored. Please sign in again.');
     }

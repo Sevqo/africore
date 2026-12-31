@@ -672,47 +672,36 @@ export function FocusedMobileWorkspace({
       </main>
 
       {tab !== 'agent' && (
-        <>
-          <div className="m-dock-fade" aria-hidden="true" />
-          <div className="m-dock-wrap">
-            <nav className="m-dock-pill" aria-label="Workspace navigation">
-              {(isPersonal
-                ? [
-                    ['home', 'Home', Home],
-                    ['money', 'Money', Wallet],
-                    ['clients', 'Invoices', Receipt],
-                    ['settings', 'More', Settings],
-                  ]
-                : [
-                    ['home', 'Home', Home],
-                    ['api', 'Keys', KeyRound],
-                    ['events', 'Events', Webhook],
-                    ['settings', 'More', Code2],
-                  ]
-              ).map(([id, label, IconComp]: any) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={`m-dock-btn${tab === id ? ' is-active' : ''}`}
-                  aria-label={label}
-                  onClick={() => setTab(id)}
-                >
-                  <IconComp size={17} strokeWidth={tab === id ? 2.2 : 1.75} />
-                  <span className="m-dock-label">{label}</span>
-                </button>
-              ))}
-            </nav>
+        <nav className="m-bottom-nav" aria-label="Workspace navigation">
+          {(isPersonal
+            ? [
+                ['home', 'Home', Home],
+                ['money', 'Money', Wallet],
+                ['clients', 'Invoices', Receipt],
+                ['agent', 'Assistant', Bot],
+                ['settings', 'Settings', Settings],
+              ]
+            : [
+                ['home', 'Home', Home],
+                ['api', 'API Keys', KeyRound],
+                ['events', 'Events', Webhook],
+                ['agent', 'Assistant', Bot],
+                ['settings', 'Settings', Code2],
+              ]
+          ).map(([id, label, IconComp]: any) => (
             <button
+              key={id}
               type="button"
-              className="m-dock-fab"
-              aria-label="Open AfriCore AI Agent"
-              onClick={() => setTab('agent')}
+              className={`m-bottom-btn${tab === id ? ' is-active' : ''}`}
+              aria-label={label}
+              aria-current={tab === id ? 'page' : undefined}
+              onClick={() => setTab(id)}
             >
-              <Bot size={18} strokeWidth={1.9} />
-              <span className="m-dock-label">AI</span>
+              <IconComp size={18} strokeWidth={tab === id ? 2.2 : 1.75} />
+              <span className="m-bottom-label">{label}</span>
             </button>
-          </div>
-        </>
+          ))}
+        </nav>
       )}
 
       <BottomSheet

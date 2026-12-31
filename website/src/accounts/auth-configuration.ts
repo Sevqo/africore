@@ -22,16 +22,20 @@ export async function loadAuthConfiguration({
 }: Options = {}): Promise<AuthConfiguration> {
   for (let attempt = 0; attempt < 4; attempt++) {
     let response: Response;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
     try {
       response = await fetcher('/api/auth/config', {
         credentials: 'same-origin',
         cache: 'no-store',
-        signal: AbortSignal.timeout(15000),
+        signal: controller.signal,
       });
     } catch {
       if (attempt === 3) throw new AuthenticationUnavailable();
       await pause([1000, 3000, 6000][attempt]);
       continue;
+    } finally {
+      clearTimeout(timer);
     }
     if (!response.ok) {
       if (!transient.has(response.status) || attempt === 3)

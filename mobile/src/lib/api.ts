@@ -14,6 +14,7 @@ export class MobileApiError extends Error {
     retryAfterMs?: number,
   ) {
     super(message);
+    this.name = 'MobileApiError';
     this.status = status;
     this.code = code;
     this.retryable = retryable;
@@ -25,39 +26,115 @@ function isAnonymousPath(path: string): boolean {
   return (
     /^\/api\/auth\/(?:config|signin|signup|recover|verify|reset)/.test(path) ||
     /^\/api\/v1\/(?:checkout|storefronts|buyer|trust)\//.test(path) ||
+    /^\/api\/public\//.test(path) ||
     path === '/v1/health' ||
     path === '/v1/readiness'
   );
 }
 
+function isAbortLikeError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return (
+    error.name === 'AbortError' ||
+    error.name === 'TimeoutError' ||
+    /fetch is aborted|the operation was aborted|signal timed out/i.test(error.message)
+  );
+}
+
 function isTransientError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
-  if (error.name === 'AbortError' || error.name === 'TimeoutError') return false;
+  if (isAbortLikeError(error)) return false;
   return (
     error.name === 'TypeError' ||
     /failed to fetch|networkerror|load failed|network request failed/i.test(error.message)
   );
 }
 
-export async function retryAccountBootstrap<T>(
-  read: () => Promise<T>,
-  signal?: AbortSignal,
-): Promise<T> {
-  for (let attempt = 0; attempt < 4; attempt++) {
-    signal?.throwIfAborted();
-    try {
-      return await read();
-    } catch (err) {
-      signal?.throwIfAborted();
-      const e = err as Partial<MobileApiError>;
-      if (attempt === 3 || e?.retryable !== true || (e.retryAfterMs || 0) > 20_000) {
-        throw err;
-      }
-      const delay = Math.max([1000, 3000, 6000][attempt], e.retryAfterMs || 0);
-      await new Promise((resolve) => setTimeout(resolve, delay));
+function createTimedController(timeoutMs: number, externalSignal?: AbortSignal) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
     }
   }
-  throw new Error('Could not reach AfriCore. Please retry.');
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  return {
+    signal: controller.signal,
+    didTimeout: () => timedOut,
+    cleanup: () => {
+      clearTimeout(timer);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    },
+  };
+}
+
+function waitWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason || new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function retryAccountBootstrap<T>(
+  read: (signal?: AbortSignal) => Promise<T>,
+  signal?: AbortSignal,
+  onRetry?: (attempt: number) => void,
+): Promise<T> {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (signal?.aborted) {
+      throw signal.reason || new DOMException('Aborted', 'AbortError');
+    }
+    try {
+      return await read(signal);
+    } catch (err) {
+      if (signal?.aborted) {
+        throw err;
+      }
+      const e = err as Partial<MobileApiError>;
+      const isRetryable =
+        e?.retryable === true || isAbortLikeError(err) || isTransientError(err);
+      if (attempt === 3 || !isRetryable || (e.retryAfterMs || 0) > 25_000) {
+        if (isAbortLikeError(err)) {
+          throw new MobileApiError(
+            504,
+            'request_timeout',
+            'AfriCore took too long to respond (the server may still be waking up). Tap Retry to reconnect.',
+            true,
+          );
+        }
+        throw err;
+      }
+      onRetry?.(attempt + 1);
+      const delay = Math.max([1200, 3000, 6000][attempt], e.retryAfterMs || 0);
+      await waitWithSignal(delay, signal);
+    }
+  }
+  throw new MobileApiError(
+    503,
+    'backend_unavailable',
+    'Could not reach AfriCore. Please tap Retry.',
+    true,
+  );
 }
 
 export async function api(
@@ -66,6 +143,7 @@ export async function api(
   body?: unknown,
   environment = 'sandbox',
   extraHeaders: Record<string, string> = {},
+  externalSignal?: AbortSignal,
 ): Promise<any> {
   const anonymous = isAnonymousPath(path);
   const identity = isDemo() || anonymous ? {} : await identityHeaders();
@@ -87,24 +165,50 @@ export async function api(
         : 'mob-' + Date.now() + '-' + Math.random().toString(36).slice(2);
   }
 
-  const perform = () =>
-    transport(path, {
-      method,
-      credentials: 'same-origin',
-      headers,
-      signal: AbortSignal.timeout(45_000),
-      body: ['GET', 'HEAD'].includes(method.toUpperCase()) ? undefined : JSON.stringify(body ?? {}),
-    });
+  const isRead = ['GET', 'HEAD'].includes(method.toUpperCase());
+  const timeoutMs = isRead ? 75_000 : 60_000;
+
+  const perform = async () => {
+    const timed = createTimedController(timeoutMs, externalSignal);
+    try {
+      return await transport(path, {
+        method,
+        credentials: 'same-origin',
+        headers,
+        signal: timed.signal,
+        body: isRead ? undefined : JSON.stringify(body ?? {}),
+      });
+    } catch (err) {
+      if (externalSignal?.aborted) throw err;
+      if (timed.didTimeout() || isAbortLikeError(err)) {
+        throw new MobileApiError(
+          504,
+          'request_timeout',
+          'AfriCore took too long to respond (the server may still be waking up). Please retry.',
+          true,
+        );
+      }
+      throw err;
+    } finally {
+      timed.cleanup();
+    }
+  };
 
   let response: Response;
   try {
     response = await perform();
   } catch (err) {
-    if (['GET', 'HEAD'].includes(method.toUpperCase()) && isTransientError(err)) {
-      await new Promise((r) => setTimeout(r, 650));
+    if (externalSignal?.aborted) throw err;
+    if (err instanceof MobileApiError && err.code === 'request_timeout') {
+      throw err;
+    }
+    if (isRead && isTransientError(err)) {
+      await waitWithSignal(650, externalSignal);
       try {
         response = await perform();
-      } catch {
+      } catch (retryErr) {
+        if (externalSignal?.aborted) throw retryErr;
+        if (retryErr instanceof MobileApiError) throw retryErr;
         throw new MobileApiError(
           0,
           'network_error',
@@ -139,7 +243,10 @@ export async function api(
     }
     const retryAfterSec = Number(response.headers.get('Retry-After') || 0);
     const retryable =
+      response.status === 502 ||
       response.status === 503 ||
+      response.status === 504 ||
+      response.status === 408 ||
       data?.error === 'backend_starting' ||
       data?.error === 'backend_unavailable';
     const msg =

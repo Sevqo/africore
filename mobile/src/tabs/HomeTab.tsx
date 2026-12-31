@@ -4,10 +4,12 @@ import {
   BarChart2,
   ChevronRight,
   CreditCard,
-  FilePlus2,
+  FileText,
+  Grid2x2,
   Package,
   RefreshCw,
   ShoppingBag,
+  Store,
   TrendingUp,
   UserPlus,
   Wallet,
@@ -42,14 +44,20 @@ export function HomeTab({
   api,
   scope,
   currency,
+  workspaceName = 'AfriCore',
+  environment = 'sandbox',
   onCurrencyChange,
   onNavigateAction,
+  onOpenLauncher,
 }: {
   api: OrgApi;
   scope: string;
   currency: string;
+  workspaceName?: string;
+  environment?: 'sandbox' | 'production';
   onCurrencyChange: (c: string) => void;
   onNavigateAction: (target: QuickActionTarget) => void;
+  onOpenLauncher?: () => void;
 }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -126,7 +134,8 @@ export function HomeTab({
   const net = totals.net_movement_minor ?? inflows - outflows;
   const outstanding = totals.outstanding_minor ?? overview?.outstanding_minor ?? 0;
   const overdue = totals.overdue_minor ?? overview?.overdue_minor ?? 0;
-  const invoicedSales = totals.invoiced_sales_minor ?? overview?.invoiced_sales_minor ?? 0;
+  const agingEntries = Object.entries(overview?.aging || {});
+  const providerEvents: any[] = Array.isArray(overview?.events) ? overview.events : [];
 
   const chartPoints = useMemo<ChartPoint[]>(() => {
     if (Array.isArray(intel?.series) && intel.series.length > 0) {
@@ -191,153 +200,107 @@ export function HomeTab({
         </div>
       )}
 
-      {/* Hero Revenue & Chart Panel */}
-      <section className="m-hero-card">
-        <div className="m-hero-top">
-          <span className="m-hero-label">Confirmed inflows</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button
-              type="button"
-              className="m-icon-btn"
-              style={{ width: 36, height: 36 }}
-              aria-label={chartMode === 'line' ? 'Switch to bar chart' : 'Switch to line chart'}
-              onClick={() => setChartMode((m) => (m === 'line' ? 'bar' : 'line'))}
-            >
-              {chartMode === 'line' ? <BarChart2 size={15} /> : <TrendingUp size={15} />}
-            </button>
-            <select
-              aria-label="Display currency"
-              className="m-select-pill"
-              value={currency}
-              onChange={(e) => onCurrencyChange(e.target.value)}
-            >
-              {SUPPORTED_CURRENCIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="m-icon-btn"
-              style={{ width: 36, height: 36 }}
-              aria-label="Refresh dashboard"
-              onClick={() => setRefreshTick((n) => n + 1)}
-            >
-              <RefreshCw size={14} />
-            </button>
-          </div>
+      {/* Desktop-Parity Workspace Title Header */}
+      <div className="m-ws-heading">
+        <div style={{ minWidth: 0 }}>
+          <span className="m-eyebrow">
+            {workspaceName} · BUSINESS · {environment.toUpperCase()}
+          </span>
+          <h1 className="m-page-title">Business Overview</h1>
+          <p className="m-page-sub">
+            Track payments, outstanding invoices, and activity that needs attention.
+          </p>
         </div>
-
-        <div>
-          <div className="m-hero-amount">
-            {loading && !intel && !overview ? '···' : formatMoney(inflows, currency)}
-          </div>
-          <div className="m-hero-delta">
-            <span
-              className="tabular"
-              style={{ color: net >= 0 ? 'var(--accent-fg)' : 'var(--danger)' }}
-            >
-              Net {net >= 0 ? '+' : ''}
-              {formatMoney(net, currency)}
-            </span>
-            {intel?.as_of && <span>· {formatShortDate(intel.as_of)}</span>}
-          </div>
-        </div>
-
-        <RevenueChart points={chartPoints} mode={chartMode} currency={currency} />
-
-        {/* Embedded hairline stats */}
-        <div className="m-hero-stats">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <select
+            aria-label="Display currency"
+            className="m-select-pill"
+            value={currency}
+            onChange={(e) => onCurrencyChange(e.target.value)}
+          >
+            {SUPPORTED_CURRENCIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
           <button
             type="button"
-            className="m-hero-stat"
-            onClick={() => onNavigateAction('invoices')}
+            className="m-icon-btn"
+            style={{ width: 36, height: 36 }}
+            aria-label="Refresh dashboard"
+            onClick={() => setRefreshTick((n) => n + 1)}
           >
-            <span className="m-hero-stat-label">Invoiced</span>
-            <span className="m-hero-stat-val">{formatMoney(invoicedSales, currency)}</span>
-          </button>
-          <button
-            type="button"
-            className="m-hero-stat"
-            onClick={() => onNavigateAction('invoices')}
-          >
-            <span className="m-hero-stat-label">Receivables</span>
-            <span className="m-hero-stat-val">{formatMoney(outstanding, currency)}</span>
-          </button>
-          <button
-            type="button"
-            className="m-hero-stat"
-            onClick={() => onNavigateAction('new-expense')}
-          >
-            <span className="m-hero-stat-label">Expenses</span>
-            <span className="m-hero-stat-val">{formatMoney(outflows, currency)}</span>
+            <RefreshCw size={14} />
           </button>
         </div>
-      </section>
-
-      {/* Quick Action Pills */}
-      <div className="m-pill-row" aria-label="Quick actions">
-        <button
-          type="button"
-          className="m-action-pill is-primary"
-          onClick={() => onNavigateAction('new-invoice')}
-        >
-          <FilePlus2 size={14} /> Invoice
-        </button>
-        <button
-          type="button"
-          className="m-action-pill"
-          onClick={() => onNavigateAction('payments')}
-        >
-          <CreditCard size={14} /> AfriCore Pay
-        </button>
-        <button
-          type="button"
-          className="m-action-pill"
-          onClick={() => onNavigateAction('pos')}
-        >
-          <ShoppingBag size={14} /> POS
-        </button>
-        <button
-          type="button"
-          className="m-action-pill"
-          onClick={() => onNavigateAction('new-order')}
-        >
-          <Package size={14} /> Order
-        </button>
-        <button
-          type="button"
-          className="m-action-pill"
-          onClick={() => onNavigateAction('new-expense')}
-        >
-          <Wallet size={14} /> Expense
-        </button>
-        <button
-          type="button"
-          className="m-action-pill"
-          onClick={() => onNavigateAction('new-customer')}
-        >
-          <UserPlus size={14} /> Customer
-        </button>
       </div>
 
-      {/* Attention Pills */}
-      {(overdue > 0 || approvalsCount > 0 || lowStockCount > 0) && (
-        <div className="m-pill-row" aria-label="Needs attention">
-          {overdue > 0 && (
-            <button
-              type="button"
-              className="m-action-pill is-danger"
-              onClick={() => onNavigateAction('overdue')}
-            >
-              <AlertTriangle size={13} /> Overdue {formatMoney(overdue, currency)}
-            </button>
-          )}
+      {/* Desktop-Parity Odoo 4-Cell Flat Hairline KPI Strip (.o-kpi-row) */}
+      <section className="m-odoo-kpi-grid" aria-label="Key business metrics">
+        <button
+          type="button"
+          className="m-odoo-kpi-cell"
+          onClick={() => onNavigateAction('payments')}
+        >
+          <span className="m-odoo-kpi-label">Confirmed inflows</span>
+          <strong className="m-odoo-kpi-val">
+            {loading && !intel && !overview ? '···' : formatMoney(inflows, currency)}
+          </strong>
+          <span className="m-odoo-kpi-sub">
+            {environment === 'sandbox' ? 'Test payment events' : `${currency} · covered records`}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="m-odoo-kpi-cell"
+          onClick={() => onNavigateAction('invoices')}
+        >
+          <span className="m-odoo-kpi-label">Receivables</span>
+          <strong className="m-odoo-kpi-val">
+            {loading && !intel && !overview ? '···' : formatMoney(outstanding, currency)}
+          </strong>
+          <span className="m-odoo-kpi-sub">Open issued balance</span>
+        </button>
+
+        <button
+          type="button"
+          className="m-odoo-kpi-cell"
+          onClick={() => onNavigateAction('overdue')}
+        >
+          <span className="m-odoo-kpi-label">Overdue</span>
+          <strong
+            className="m-odoo-kpi-val"
+            style={{ color: overdue > 0 ? 'var(--danger)' : 'var(--fg)' }}
+          >
+            {loading && !intel && !overview ? '···' : formatMoney(overdue, currency)}
+          </strong>
+          <span className="m-odoo-kpi-sub">
+            {overdue > 0 ? 'Needs follow-up' : 'All current'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="m-odoo-kpi-cell"
+          onClick={() => onNavigateAction('new-expense')}
+        >
+          <span className="m-odoo-kpi-label">Recorded outflows</span>
+          <strong className="m-odoo-kpi-val">
+            {loading && !intel && !overview ? '···' : formatMoney(outflows, currency)}
+          </strong>
+          <span className="m-odoo-kpi-sub">Expenses &amp; payouts</span>
+        </button>
+      </section>
+
+      {/* Attention Badges if Pending */}
+      {(approvalsCount > 0 || lowStockCount > 0) && (
+        <div className="m-chips" aria-label="Needs attention">
           {approvalsCount > 0 && (
             <button
               type="button"
-              className="m-action-pill"
+              className="m-chip"
               onClick={() => onNavigateAction('approvals')}
             >
               {approvalsCount} pending approval{approvalsCount === 1 ? '' : 's'}
@@ -355,6 +318,121 @@ export function HomeTab({
         </div>
       )}
 
+      {/* Desktop-Parity Financial Activity Chart Panel */}
+      <section className="m-panel">
+        <div className="m-hero-top">
+          <div>
+            <span className="m-eyebrow">FINANCIAL ACTIVITY</span>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: 16, fontWeight: 700 }} className="tabular">
+                Net {net >= 0 ? '+' : ''}
+                {formatMoney(net, currency)}
+              </strong>
+              {intel?.as_of && (
+                <span style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>
+                  as of {formatShortDate(intel.as_of)}
+                </span>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="m-icon-btn"
+            style={{ width: 34, height: 34 }}
+            aria-label={chartMode === 'line' ? 'Switch to bar chart' : 'Switch to line chart'}
+            onClick={() => setChartMode((m) => (m === 'line' ? 'bar' : 'line'))}
+          >
+            {chartMode === 'line' ? <BarChart2 size={15} /> : <TrendingUp size={15} />}
+          </button>
+        </div>
+
+        <RevenueChart points={chartPoints} mode={chartMode} currency={currency} />
+      </section>
+
+      {/* Desktop-Parity Quick Actions Panel */}
+      <section className="m-panel" aria-label="Business quick actions">
+        <div>
+          <span className="m-eyebrow">WORKSPACE</span>
+          <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>Quick actions</h2>
+        </div>
+        <div className="m-flat-list" style={{ border: 0, borderRadius: 0, margin: '0 -14px -6px' }}>
+          {(
+            [
+              ['new-invoice', 'Create or review invoices', FileText, 'tone-green'],
+              ['payments', 'AfriCore Pay & checkout links', CreditCard, 'tone-green'],
+              ['pos', 'Open POS counter', Store, 'tone-amber'],
+              ['new-order', 'Create a sales order', ShoppingBag, 'tone-blue'],
+              ['new-expense', 'Record an expense', Wallet, 'tone-amber'],
+              ['new-customer', 'Add a customer', UserPlus, 'tone-purple'],
+            ] as [QuickActionTarget, string, typeof FileText, string][]
+          ).map(([target, label, IconComp, tone]) => (
+            <button
+              key={target}
+              type="button"
+              className="m-flat-row"
+              onClick={() => onNavigateAction(target)}
+            >
+              <span className={`m-row-icon ${tone}`}>
+                <IconComp size={16} />
+              </span>
+              <span className="m-row-main">
+                <span className="m-row-title">{label}</span>
+              </span>
+              <ChevronRight size={15} color="var(--fg-muted)" />
+            </button>
+          ))}
+          {onOpenLauncher && (
+            <button type="button" className="m-flat-row" onClick={onOpenLauncher}>
+              <span className="m-row-icon tone-green">
+                <Grid2x2 size={16} />
+              </span>
+              <span className="m-row-main">
+                <span className="m-row-title">Switch app (All 26 business apps)</span>
+              </span>
+              <ChevronRight size={15} color="var(--fg-muted)" />
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Desktop-Parity Receivables Aging Panel */}
+      {agingEntries.length > 0 && (
+        <section className="m-panel">
+          <div className="m-hero-top">
+            <div>
+              <span className="m-eyebrow">INVOICES</span>
+              <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>Receivables aging</h2>
+            </div>
+            <button
+              type="button"
+              className="m-section-link"
+              onClick={() => onNavigateAction('invoices')}
+            >
+              View invoices <ChevronRight size={14} />
+            </button>
+          </div>
+          <div className="m-aging-list">
+            {agingEntries.map(([label, value]) => {
+              const pct = Math.max(
+                0,
+                Math.min(100, (Number(value) / Math.max(1, outstanding)) * 100),
+              );
+              return (
+                <div className="m-aging-row" key={label}>
+                  <span style={{ color: 'var(--fg-secondary)', textTransform: 'capitalize' }}>
+                    {label.replaceAll('_', ' ')}
+                  </span>
+                  <div className="m-aging-bar">
+                    <i style={{ width: `${pct}%` }} />
+                  </div>
+                  <strong className="tabular">{formatMoney(Number(value), currency)}</strong>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Recent Invoices */}
       <section className="m-section">
         <div className="m-section-head">
@@ -364,7 +442,7 @@ export function HomeTab({
             className="m-section-link"
             onClick={() => onNavigateAction('invoices')}
           >
-            All <ChevronRight size={14} />
+            View all <ChevronRight size={14} />
           </button>
         </div>
 
@@ -376,7 +454,7 @@ export function HomeTab({
         ) : invoices.length === 0 ? (
           <div className="m-empty">
             <p className="m-empty-title">No invoices yet</p>
-            <span>Tap Invoice above to create your first one.</span>
+            <span>Use Quick actions above to create and issue your first invoice.</span>
           </div>
         ) : (
           <div className="m-flat-list">
@@ -424,7 +502,7 @@ export function HomeTab({
               className="m-section-link"
               onClick={() => onNavigateAction('orders')}
             >
-              All <ChevronRight size={14} />
+              View all <ChevronRight size={14} />
             </button>
           </div>
           <div className="m-flat-list">
@@ -463,6 +541,37 @@ export function HomeTab({
         </section>
       )}
 
+      {/* Desktop-Parity Recent Provider Events */}
+      {providerEvents.length > 0 && (
+        <section className="m-section">
+          <div className="m-section-head">
+            <h3 className="m-section-title">Recent provider events</h3>
+            <button
+              type="button"
+              className="m-section-link"
+              onClick={() => onNavigateAction('payments')}
+            >
+              View payments <ChevronRight size={14} />
+            </button>
+          </div>
+          <div className="m-flat-list">
+            {providerEvents.slice(0, 5).map((ev: any) => (
+              <div key={ev.id} className="m-flat-row">
+                <div className="m-row-main">
+                  <div className="m-row-title mono" style={{ fontSize: 12.5 }}>
+                    {ev.provider_ref || ev.id}
+                  </div>
+                  <div className="m-row-sub">{formatShortDate(ev.created_at)}</div>
+                </div>
+                <span className="m-row-amount">
+                  {formatMoney(Number(ev.amount_minor || 0), ev.currency || currency)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Inline Record Quick-View Sheet */}
       <BottomSheet
         open={Boolean(inspectRow)}
@@ -477,7 +586,7 @@ export function HomeTab({
           <>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <StatusPill status={inspectRow.row.status} />
-              <strong className="mono" style={{ fontSize: 22 }}>
+              <strong className="mono" style={{ fontSize: 20 }}>
                 {formatMoney(inspectRow.row.total_minor, inspectRow.row.currency || currency)}
               </strong>
             </div>
@@ -503,7 +612,7 @@ export function HomeTab({
               {inspectRow.row.status === 'draft' && (
                 <button
                   type="button"
-                  className="m-btn m-btn-accent"
+                  className="m-btn m-btn-primary"
                   style={{ flex: 1 }}
                   disabled={busy}
                   onClick={() => void quickIssueOrConfirm()}

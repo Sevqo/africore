@@ -242,13 +242,13 @@ export function OrdersTab({
 
   return (
     <>
-      <div className="m-pill-row" role="tablist" aria-label="Sales & orders views">
+      <div className="m-module-bar" role="tablist" aria-label="Sales & orders views">
         {(
           [
             ['orders', 'Orders'],
             ['invoices', 'Invoices'],
-            ['quotations', 'Quotes'],
-            ['payments', 'Payments'],
+            ['quotations', 'Quotations'],
+            ['payments', 'AfriCore Pay'],
             ['pos', 'POS'],
           ] as [OrdersSegment, string][]
         ).map(([id, label]) => (
@@ -257,7 +257,7 @@ export function OrdersTab({
             type="button"
             role="tab"
             aria-selected={segment === id}
-            className={`m-action-pill${segment === id ? ' is-primary' : ''}`}
+            className={`m-module-tab${segment === id ? ' is-active' : ''}`}
             onClick={() => {
               setSegment(id);
               setStatusFilter('all');

@@ -39,6 +39,13 @@ import { AppIcon } from '../components/AppIcon';
 import { BottomSheet } from '../components/BottomSheet';
 import { StatusPill } from '../components/StatusPill';
 import {
+  APP_CATEGORIES,
+  APP_GROUP_MAP,
+  APP_TONE_MAP,
+  renderAppIcon,
+  type LauncherCategory,
+} from '../components/AppLauncherSheet';
+import {
   AccountingMobileView,
   CalendarMobileView,
   DocumentsMobileView,
@@ -325,6 +332,7 @@ export function AppsTab({
   userEmail: string;
 }) {
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<LauncherCategory>('all');
   const [installingId, setInstallingId] = useState('');
   const [installNotice, setInstallNotice] = useState('');
   const [installError, setInstallError] = useState('');
@@ -371,11 +379,15 @@ export function AppsTab({
   const { installedApps, availableApps, filteredEssentials } = useMemo(() => {
     const q = query.trim().toLowerCase();
     const source = workspaceApps || [];
-    const matches = (a: any) =>
-      !q ||
-      String(a.name || '').toLowerCase().includes(q) ||
-      String(a.description || '').toLowerCase().includes(q) ||
-      String(a.id || '').toLowerCase().includes(q);
+    const matches = (a: any) => {
+      if (category !== 'all' && (APP_GROUP_MAP[a.id] || 'team') !== category) return false;
+      if (!q) return true;
+      return (
+        String(a.name || '').toLowerCase().includes(q) ||
+        String(a.description || '').toLowerCase().includes(q) ||
+        String(a.id || '').toLowerCase().includes(q)
+      );
+    };
 
     const installed = source.filter(
       (a) =>
@@ -397,7 +409,7 @@ export function AppsTab({
         item.id.toLowerCase().includes(q),
     );
     return { installedApps: installed, availableApps: available, filteredEssentials: essentials };
-  }, [workspaceApps, query]);
+  }, [workspaceApps, query, category]);
 
   if (activeModule) {
     return (
@@ -423,15 +435,13 @@ export function AppsTab({
 
   return (
     <>
-      <div className="m-search-row">
-        <div className="m-search-box">
-          <Search size={16} />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter apps, tools, pay, database…"
-          />
+      <div className="m-ws-heading">
+        <div>
+          <span className="m-eyebrow">{workspaceName} · APPS</span>
+          <h1 className="m-page-title">Applications</h1>
+          <p className="m-page-sub">
+            Open installed business apps or install modules synced across desktop and mobile.
+          </p>
         </div>
         <button
           type="button"
@@ -443,12 +453,37 @@ export function AppsTab({
         </button>
       </div>
 
+      <div className="m-search-row">
+        <div className="m-search-box">
+          <Search size={16} />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search apps, pay, database, tools…"
+          />
+        </div>
+      </div>
+
+      <div className="m-chips" aria-label="App categories">
+        {APP_CATEGORIES.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            className={`m-chip${category === c.id ? ' is-active' : ''}`}
+            onClick={() => setCategory(c.id)}
+          >
+            {c.label}
+          </button>
+        ))}
+      </div>
+
       {installNotice && <div className="m-alert is-success">{installNotice}</div>}
       {(installError || appsError) && (
         <div className="m-alert is-error">{installError || appsError}</div>
       )}
 
-      {/* Account-Synced Installed Apps */}
+      {/* Desktop-Parity Installed Apps Color-Coded Tile Grid */}
       {(!query || installedApps.length > 0) && (
         <section className="m-section">
           <div className="m-section-head">
@@ -465,28 +500,29 @@ export function AppsTab({
             </div>
           ) : installedApps.length === 0 ? (
             <div className="m-empty">
-              <p className="m-empty-title">No apps installed yet</p>
+              <p className="m-empty-title">No installed apps in this category</p>
               <span>Install apps below — they sync across desktop and mobile.</span>
             </div>
           ) : (
-            <div className="m-flat-list">
-              {installedApps.map((app) => (
-                <button
-                  key={app.id}
-                  type="button"
-                  className="m-flat-row"
-                  onClick={() => openApp(app.id)}
-                >
-                  <span className="m-row-icon tone-blue">
-                    <AppIcon name={app.id} size={16} />
-                  </span>
-                  <span className="m-row-main">
-                    <span className="m-row-title">{String(app.name).replace(/^AfriCore\s+/, '')}</span>
-                    <span className="m-row-sub">{app.description}</span>
-                  </span>
-                  <ChevronRight size={15} color="var(--fg-muted)" />
-                </button>
-              ))}
+            <div className="m-app-grid">
+              {installedApps.map((app) => {
+                const tone = APP_TONE_MAP[app.id] || 'green';
+                return (
+                  <button
+                    key={app.id}
+                    type="button"
+                    className="m-app-tile"
+                    onClick={() => openApp(app.id)}
+                  >
+                    <span className={`m-app-tile-icon tone-${tone}`}>
+                      {renderAppIcon(app.id, 19)}
+                    </span>
+                    <span className="m-app-tile-name">
+                      {String(app.name).replace(/^AfriCore\s+/, '')}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
         </section>
