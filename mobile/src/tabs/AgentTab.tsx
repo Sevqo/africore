@@ -250,6 +250,7 @@ export function AgentTab({
         credits_used: result?.credits_used ?? 0,
         created_at: result?.created_at || new Date().toISOString(),
       };
+      setActiveConvId(savedRun.conversation_id);
       setRuns((prev) => [savedRun, ...prev.filter((r) => r.id !== savedRun.id)]);
       setRevision((n) => n + 1);
     } catch (err) {

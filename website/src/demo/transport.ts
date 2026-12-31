@@ -810,6 +810,10 @@ export async function transport(path: string, options: RequestInit = {}): Promis
         : null;
       const run: any = {
         id: runId,
+        conversation_id: String(input.conversation_id || `conv_${runId}`),
+        conversation_title: String(
+          input.conversation_title || prompt.replace(/\s+/g, ' ').trim().slice(0, 60) || 'Agent conversation',
+        ),
         prompt,
         tool_name: toolName,
         status: shouldStage ? 'awaiting_approval' : 'completed',

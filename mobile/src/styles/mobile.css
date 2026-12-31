@@ -1242,16 +1242,24 @@ button:disabled {
 }
 
 .m-search-box {
-  flex: 1;
+  flex: 0 0 auto;
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
   height: 40px;
+  min-height: 40px;
   padding: 0 12px;
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   color: var(--fg-muted);
+}
+
+.m-search-row > .m-search-box {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
 }
 
 .m-search-box:focus-within {
