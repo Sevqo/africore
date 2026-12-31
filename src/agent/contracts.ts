@@ -42,6 +42,8 @@ export const agentRunInput = z
     consent_to_provider: z.boolean().default(false),
     input_modality: z.enum(['text', 'voice', 'image', 'multimodal']).default('text'),
     attachments: z.array(agentImageAttachmentInput).max(3).default([]),
+    conversation_id: z.string().trim().min(4).max(80).optional(),
+    conversation_title: z.string().trim().max(120).optional(),
   })
   .strict();
 

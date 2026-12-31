@@ -4,8 +4,10 @@ import {
   Bot,
   Check,
   ChevronLeft,
+  ChevronRight,
   Hash,
   MessageSquare,
+  MoreHorizontal,
   Paperclip,
   Pencil,
   Pin,
@@ -18,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { OrgApi } from '../lib/api';
 import { BottomSheet } from '../components/BottomSheet';
+import { RichMessageBody } from '../components/RichMessageBody';
 
 interface ChannelItem {
   id: string;
@@ -28,10 +31,6 @@ interface ChannelItem {
   icon: string;
   message_count: number;
   unread_count?: number;
-  peer_id?: string;
-  peer_username?: string;
-  peer_role?: string;
-  peer_avatar_url?: string;
 }
 
 interface MemberProfile {
@@ -101,6 +100,11 @@ const SLASH_COMMANDS = [
   { cmd: '/stock', desc: 'Check inventory stock levels' },
 ];
 
+/** Keep RFC 3986 legal colons unencoded so Cloudflare gateway never blocks channel IDs like default:announcements. */
+function encodeChannelPath(id: string): string {
+  return encodeURIComponent(id).replace(/%3A/gi, ':');
+}
+
 function formatMsgTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
@@ -126,66 +130,6 @@ function initialsOf(name: string): string {
     .map((p) => p[0])
     .join('')
     .toUpperCase();
-}
-
-function renderMessageBody(body: string, agentHandle: string) {
-  return body.split('\n').map((line, lIdx) => {
-    if (!line.trim()) return <div key={lIdx} style={{ height: 4 }} />;
-    const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`|https?:\/\/[^\s]+|@[a-zA-Z0-9._-]+)/g);
-    return (
-      <div key={lIdx}>
-        {tokens.map((part, idx) => {
-          if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-            return <strong key={idx}>{part.slice(2, -2)}</strong>;
-          }
-          if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-            return (
-              <code
-                key={idx}
-                className="mono"
-                style={{
-                  fontSize: '0.9em',
-                  padding: '1px 5px',
-                  borderRadius: 5,
-                  background: 'var(--bg-surface)',
-                }}
-              >
-                {part.slice(1, -1)}
-              </code>
-            );
-          }
-          if (/^https?:\/\/[^\s]+$/i.test(part)) {
-            return (
-              <a
-                key={idx}
-                href={part}
-                target="_blank"
-                rel="noreferrer noopener"
-                style={{ color: 'var(--brand-blue)', textDecoration: 'underline', wordBreak: 'break-all' }}
-              >
-                {part}
-              </a>
-            );
-          }
-          if (part.startsWith('@') && part.length > 2) {
-            const isAgent = part.slice(1).toLowerCase() === agentHandle.toLowerCase();
-            return (
-              <span
-                key={idx}
-                style={{
-                  fontWeight: 600,
-                  color: isAgent ? 'var(--accent-fg)' : 'var(--brand-blue)',
-                }}
-              >
-                {part}
-              </span>
-            );
-          }
-          return <span key={idx}>{part}</span>;
-        })}
-      </div>
-    );
-  });
 }
 
 export function ChatTab({
@@ -230,13 +174,19 @@ export function ChatTab({
 
   const endRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const prevMsgCount = useRef(0);
+  const activeChannelRef = useRef<string | null>(null);
 
   const loadDirectory = useCallback(async () => {
     setError('');
     try {
       const res = await api('/work/channels');
-      setDirectory(res);
+      // Team Chat uses workspace and project channels only (no DMs).
+      const channels = Array.isArray(res?.channels)
+        ? res.channels.filter((c: ChannelItem) => !String(c.id || '').startsWith('dm:'))
+        : [];
+      setDirectory({ ...res, channels });
     } catch (err) {
       setError((err as Error).message || 'Could not load workspace channels.');
     } finally {
@@ -246,10 +196,14 @@ export function ChatTab({
 
   const loadMessages = useCallback(
     async (channelId: string, silent = false, before?: string) => {
-      if (!silent) setLoadingMsgs(true);
+      if (!silent) {
+        setLoadingMsgs(true);
+        setError('');
+      }
       try {
         const qs = before ? `?before=${encodeURIComponent(before)}` : '';
-        const res = await api(`/work/channels/${encodeURIComponent(channelId)}/messages${qs}`);
+        const res = await api(`/work/channels/${encodeChannelPath(channelId)}/messages${qs}`);
+        if (activeChannelRef.current !== channelId) return;
         setHasMore(!!res.has_more);
         if (before) {
           setMessages((prev) => {
@@ -259,7 +213,7 @@ export function ChatTab({
           });
         } else {
           setMessages(res.data || []);
-          void api(`/work/channels/${encodeURIComponent(channelId)}/read`, 'POST', {})
+          void api(`/work/channels/${encodeChannelPath(channelId)}/read`, 'POST', {})
             .then(() => {
               setDirectory((prev) =>
                 prev
@@ -275,15 +229,20 @@ export function ChatTab({
             .catch(() => undefined);
         }
       } catch (err) {
-        if (!silent) setError((err as Error).message || 'Could not load messages.');
+        if (!silent && activeChannelRef.current === channelId) {
+          setError((err as Error).message || 'Could not load messages.');
+        }
       } finally {
-        if (!silent) setLoadingMsgs(false);
+        if (!silent && activeChannelRef.current === channelId) {
+          setLoadingMsgs(false);
+        }
       }
     },
     [api],
   );
 
   useEffect(() => {
+    activeChannelRef.current = null;
     setActiveChannelId(null);
     setMessages([]);
     setLoadingDir(true);
@@ -296,7 +255,13 @@ export function ChatTab({
   }, [activeChannelId, onChannelModeChange]);
 
   useEffect(() => {
+    activeChannelRef.current = activeChannelId;
     if (!activeChannelId) return;
+    // Clear previous channel messages immediately so stale messages never bleed across channels
+    setMessages([]);
+    setHasMore(false);
+    setError('');
+    setNotice('');
     setReplyTo(null);
     setEditingMsg(null);
     setShowPinnedOnly(false);
@@ -305,7 +270,9 @@ export function ChatTab({
     prevMsgCount.current = 0;
     void loadMessages(activeChannelId, false);
     const id = window.setInterval(() => {
-      if (!document.hidden) void loadMessages(activeChannelId, true);
+      if (!document.hidden && activeChannelRef.current === activeChannelId) {
+        void loadMessages(activeChannelId, true);
+      }
     }, 10_000);
     return () => window.clearInterval(id);
   }, [activeChannelId, loadMessages]);
@@ -323,6 +290,7 @@ export function ChatTab({
   );
 
   const agentHandle = directory?.agent?.handle || 'workspace-agent';
+  const currentUserId = directory?.current_user?.id || '';
   const canCreateChannel = ['owner', 'admin', 'operations'].includes(
     directory?.current_user?.role || '',
   );
@@ -340,11 +308,24 @@ export function ChatTab({
   const mentionSuggestions = useMemo(() => {
     if (mentionToken === null) return [];
     const items = [
-      { handle: agentHandle, label: directory?.agent?.display_name || 'Workspace Agent', isAgent: true },
-      ...(directory?.members || []).map((m) => ({ handle: m.username, label: m.display_name, isAgent: false })),
+      {
+        handle: agentHandle,
+        label: directory?.agent?.display_name || 'Workspace Agent',
+        isAgent: true,
+      },
+      ...(directory?.members || []).map((m) => ({
+        handle: m.username,
+        label: m.display_name,
+        isAgent: false,
+      })),
     ];
     return items
-      .filter((x) => !mentionToken || x.handle.toLowerCase().includes(mentionToken) || x.label.toLowerCase().includes(mentionToken))
+      .filter(
+        (x) =>
+          !mentionToken ||
+          x.handle.toLowerCase().includes(mentionToken) ||
+          x.label.toLowerCase().includes(mentionToken),
+      )
       .slice(0, 5);
   }, [mentionToken, agentHandle, directory]);
 
@@ -359,6 +340,7 @@ export function ChatTab({
         ? prev.replace(/@[a-zA-Z0-9._-]*$/, `@${handle} `)
         : `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@${handle} `,
     );
+    window.setTimeout(() => composerRef.current?.focus(), 40);
   }
 
   function handleAttachFile(e: ChangeEvent<HTMLInputElement>) {
@@ -390,15 +372,15 @@ export function ChatTab({
     reader.readAsDataURL(file);
   }
 
-  async function sendMessage(e: FormEvent) {
-    e.preventDefault();
+  async function sendMessage(e?: FormEvent) {
+    e?.preventDefault();
     const clean = draft.trim();
-    if (!clean || !activeChannelId || sending) return;
+    if ((!clean && pendingAttachments.length === 0) || !activeChannelId || sending) return;
     setSending(true);
     setError('');
     try {
-      const res = await api(`/work/channels/${encodeURIComponent(activeChannelId)}/messages`, 'POST', {
-        body: clean,
+      const res = await api(`/work/channels/${encodeChannelPath(activeChannelId)}/messages`, 'POST', {
+        body: clean || 'Shared an attachment',
         reply_to: replyTo?.id || null,
         mentions: [],
         attachments: pendingAttachments,
@@ -410,7 +392,9 @@ export function ChatTab({
       setMessages((prev) => {
         const next = [...prev];
         if (res.message && !next.some((m) => m.id === res.message.id)) next.push(res.message);
-        if (res.agent_reply && !next.some((m) => m.id === res.agent_reply.id)) next.push(res.agent_reply);
+        if (res.agent_reply && !next.some((m) => m.id === res.agent_reply.id)) {
+          next.push(res.agent_reply);
+        }
         return next;
       });
       void loadDirectory();
@@ -446,7 +430,7 @@ export function ChatTab({
     if (!activeChannelId) return;
     try {
       const updated = await api(
-        `/work/channels/${encodeURIComponent(activeChannelId)}/messages/${encodeURIComponent(msg.id)}/reactions`,
+        `/work/channels/${encodeChannelPath(activeChannelId)}/messages/${encodeChannelPath(msg.id)}/reactions`,
         'POST',
         { emoji },
       );
@@ -461,7 +445,7 @@ export function ChatTab({
     if (!activeChannelId) return;
     try {
       const updated = await api(
-        `/work/channels/${encodeURIComponent(activeChannelId)}/messages/${encodeURIComponent(msg.id)}`,
+        `/work/channels/${encodeChannelPath(activeChannelId)}/messages/${encodeChannelPath(msg.id)}`,
         'PATCH',
         { pinned: !msg.pinned },
       );
@@ -478,7 +462,7 @@ export function ChatTab({
     if (!activeChannelId || !editingMsg || !editDraft.trim()) return;
     try {
       const updated = await api(
-        `/work/channels/${encodeURIComponent(activeChannelId)}/messages/${encodeURIComponent(editingMsg.id)}`,
+        `/work/channels/${encodeChannelPath(activeChannelId)}/messages/${encodeChannelPath(editingMsg.id)}`,
         'PATCH',
         { body: editDraft.trim() },
       );
@@ -496,7 +480,7 @@ export function ChatTab({
     if (!window.confirm('Delete this message? This cannot be undone.')) return;
     try {
       await api(
-        `/work/channels/${encodeURIComponent(activeChannelId)}/messages/${encodeURIComponent(msg.id)}`,
+        `/work/channels/${encodeChannelPath(activeChannelId)}/messages/${encodeChannelPath(msg.id)}`,
         'DELETE',
       );
       setMessages((prev) => prev.filter((m) => m.id !== msg.id));
@@ -523,45 +507,64 @@ export function ChatTab({
   const groupedChannels = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = (directory?.channels || []).filter(
-      (c) => !q || c.name.toLowerCase().includes(q) || c.topic.toLowerCase().includes(q),
+      (c) =>
+        !String(c.id || '').startsWith('dm:') &&
+        (!q || c.name.toLowerCase().includes(q) || (c.topic || '').toLowerCase().includes(q)),
     );
-    const dms = list.filter((c) => c.id.startsWith('dm:'));
     const projects = list.filter((c) => c.id.startsWith('project:'));
-    const regular = list.filter((c) => !c.id.startsWith('dm:') && !c.id.startsWith('project:'));
-    return { regular, projects, dms };
+    const regular = list.filter((c) => !c.id.startsWith('project:'));
+    return { regular, projects };
   }, [directory, query]);
 
+  const totalUnread = useMemo(
+    () =>
+      (directory?.channels || []).reduce((sum, c) => sum + Number(c.unread_count || 0), 0),
+    [directory],
+  );
+
   // =========================================================================
-  // VIEW 1: CHANNELS & DIRECT MESSAGES DIRECTORY
+  // VIEW 1: CHANNELS DIRECTORY (No DMs — Crisp Left-Aligned Discord Channels)
   // =========================================================================
   if (!activeChannelId) {
     return (
       <>
-        <div className="m-section-head">
-          <div>
-            <h2 className="m-section-title" style={{ textTransform: 'none', fontSize: 'var(--fs-hero)', color: 'var(--fg)' }}>
-              Team Chat
-            </h2>
-            <div className="m-row-sub">
-              {directory?.workspace?.name || 'Workspace'} · {directory?.members?.length || 1} members · @{agentHandle}
-            </div>
+        <div className="m-ws-heading">
+          <div style={{ minWidth: 0 }}>
+            <span className="m-eyebrow">
+              {directory?.workspace?.name || 'WORKSPACE'} · TEAM CHAT
+            </span>
+            <h1 className="m-page-title">Channels</h1>
+            <p className="m-page-sub">
+              {directory?.members?.length || 1} members · Mention @{agentHandle} in any channel
+              {totalUnread > 0 ? ` · ${totalUnread} unread` : ''}
+            </p>
           </div>
           {canCreateChannel && (
-            <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={() => setCreateOpen(true)}>
+            <button
+              type="button"
+              className="m-btn m-btn-primary m-btn-sm"
+              style={{ flexShrink: 0 }}
+              onClick={() => setCreateOpen(true)}
+            >
               <Plus size={14} /> Channel
             </button>
           )}
         </div>
 
-        <div className="m-search-bar" style={{ marginBottom: 14 }}>
-          <Search size={15} color="var(--fg-muted)" />
+        <div className="m-search-box">
+          <Search size={15} />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search channels, projects, or teammates…"
+            placeholder="Search workspace or project channels…"
             aria-label="Search channels"
           />
+          {query && (
+            <button type="button" aria-label="Clear search" onClick={() => setQuery('')}>
+              <X size={14} />
+            </button>
+          )}
         </div>
 
         {error && <div className="m-alert is-error">{error}</div>}
@@ -576,40 +579,54 @@ export function ChatTab({
           <>
             <section className="m-section">
               <div className="m-section-head">
-                <h3 className="m-section-title">Channels</h3>
+                <h3 className="m-section-title">Workspace channels</h3>
                 <span className="m-row-sub">{groupedChannels.regular.length}</span>
               </div>
-              <div className="m-flat-list">
-                {groupedChannels.regular.map((ch) => (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    className="m-row"
-                    onClick={() => setActiveChannelId(ch.id)}
-                  >
-                    <span className="m-row-icon tone-green">
-                      <Hash size={15} />
-                    </span>
-                    <div className="m-row-body">
-                      <div className="m-row-title" style={ch.unread_count ? { fontWeight: 700 } : undefined}>
-                        #{ch.name}
+              {groupedChannels.regular.length === 0 ? (
+                <div className="m-empty">
+                  <Hash size={20} />
+                  <p className="m-empty-title">No matching channels</p>
+                  <span>Try another search term or create a new channel above.</span>
+                </div>
+              ) : (
+                <div className="m-flat-list">
+                  {groupedChannels.regular.map((ch) => (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      className="m-chat-channel-row"
+                      onClick={() => setActiveChannelId(ch.id)}
+                    >
+                      <span className="m-row-icon tone-green">
+                        <Hash size={16} />
+                      </span>
+                      <div className="m-chat-channel-body">
+                        <div
+                          className="m-row-title"
+                          style={ch.unread_count ? { fontWeight: 700 } : undefined}
+                        >
+                          #{ch.name}
+                        </div>
+                        <div className="m-row-sub">{ch.topic || ch.category}</div>
                       </div>
-                      <div className="m-row-sub">{ch.topic || ch.category}</div>
-                    </div>
-                    {ch.unread_count ? (
-                      <span className="m-unread-badge">{ch.unread_count}</span>
-                    ) : (
-                      <span className="m-row-sub tabular">{ch.message_count || ''}</span>
-                    )}
-                  </button>
-                ))}
-              </div>
+                      <div className="m-chat-channel-meta">
+                        {ch.unread_count ? (
+                          <span className="m-unread-badge">{ch.unread_count}</span>
+                        ) : ch.message_count > 0 ? (
+                          <span className="m-row-sub tabular">{ch.message_count}</span>
+                        ) : null}
+                        <ChevronRight size={15} color="var(--fg-muted)" />
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </section>
 
             {groupedChannels.projects.length > 0 && (
               <section className="m-section">
                 <div className="m-section-head">
-                  <h3 className="m-section-title">Project Channels</h3>
+                  <h3 className="m-section-title">Project channels</h3>
                   <span className="m-row-sub">{groupedChannels.projects.length}</span>
                 </div>
                 <div className="m-flat-list">
@@ -617,70 +634,34 @@ export function ChatTab({
                     <button
                       key={ch.id}
                       type="button"
-                      className="m-row"
+                      className="m-chat-channel-row"
                       onClick={() => setActiveChannelId(ch.id)}
                     >
                       <span className="m-row-icon tone-blue">
-                        <Hash size={15} />
+                        <Hash size={16} />
                       </span>
-                      <div className="m-row-body">
-                        <div className="m-row-title">#{ch.name}</div>
-                        <div className="m-row-sub">{ch.topic}</div>
+                      <div className="m-chat-channel-body">
+                        <div
+                          className="m-row-title"
+                          style={ch.unread_count ? { fontWeight: 700 } : undefined}
+                        >
+                          #{ch.name}
+                        </div>
+                        <div className="m-row-sub">{ch.topic || 'Project workspace stream'}</div>
                       </div>
-                      {ch.unread_count ? (
-                        <span className="m-unread-badge">{ch.unread_count}</span>
-                      ) : (
-                        <span className="m-row-sub tabular">{ch.message_count || ''}</span>
-                      )}
+                      <div className="m-chat-channel-meta">
+                        {ch.unread_count ? (
+                          <span className="m-unread-badge">{ch.unread_count}</span>
+                        ) : ch.message_count > 0 ? (
+                          <span className="m-row-sub tabular">{ch.message_count}</span>
+                        ) : null}
+                        <ChevronRight size={15} color="var(--fg-muted)" />
+                      </div>
                     </button>
                   ))}
                 </div>
               </section>
             )}
-
-            <section className="m-section">
-              <div className="m-section-head">
-                <h3 className="m-section-title">Direct Messages</h3>
-                <span className="m-row-sub">{groupedChannels.dms.length}</span>
-              </div>
-              {groupedChannels.dms.length === 0 ? (
-                <div className="m-empty">
-                  <Users size={20} />
-                  <p className="m-empty-title">No teammates yet</p>
-                  <span>Invite team members in Apps → Team to start private 1:1 conversations.</span>
-                </div>
-              ) : (
-                <div className="m-flat-list">
-                  {groupedChannels.dms.map((dm) => (
-                    <button
-                      key={dm.id}
-                      type="button"
-                      className="m-row"
-                      onClick={() => setActiveChannelId(dm.id)}
-                    >
-                      <span className="m-row-icon tone-purple" style={{ borderRadius: 999, overflow: 'hidden', fontSize: 12, fontWeight: 700 }}>
-                        {dm.peer_avatar_url ? (
-                          <img src={dm.peer_avatar_url} alt={dm.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        ) : (
-                          initialsOf(dm.name)
-                        )}
-                      </span>
-                      <div className="m-row-body">
-                        <div className="m-row-title" style={dm.unread_count ? { fontWeight: 700 } : undefined}>
-                          {dm.name}
-                        </div>
-                        <div className="m-row-sub">@{dm.peer_username} · {dm.peer_role}</div>
-                      </div>
-                      {dm.unread_count ? (
-                        <span className="m-unread-badge">{dm.unread_count}</span>
-                      ) : (
-                        <span className="m-row-sub tabular">{dm.message_count || ''}</span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
           </>
         )}
 
@@ -713,7 +694,7 @@ export function ChatTab({
   }
 
   // =========================================================================
-  // VIEW 2: ACTIVE CHANNEL / DM STREAM WITH DISCORD POLISH
+  // VIEW 2: ACTIVE CHANNEL CONVERSATION (Bubbles + Structured AI Agent Cards)
   // =========================================================================
   const pinnedCount = messages.filter((m) => m.pinned).length;
   const visibleMessages = messages.filter((m) => {
@@ -726,7 +707,7 @@ export function ChatTab({
       m.author_username.toLowerCase().includes(q)
     );
   });
-  const isDmChannel = activeChannelId.startsWith('dm:');
+  const agentMentionedInDraft = draft.toLowerCase().includes(`@${agentHandle.toLowerCase()}`);
 
   return (
     <>
@@ -740,9 +721,7 @@ export function ChatTab({
           <ChevronLeft size={18} />
         </button>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <h2 className="m-subbar-title">
-            {isDmChannel ? activeChannel?.name || 'Direct Message' : `#${activeChannel?.name || 'channel'}`}
-          </h2>
+          <h2 className="m-subbar-title">#{activeChannel?.name || 'channel'}</h2>
           <div className="m-row-sub">
             {activeChannel?.topic || `Tag @${agentHandle} or type /recap`}
           </div>
@@ -778,8 +757,8 @@ export function ChatTab({
       </div>
 
       {msgSearchOpen && (
-        <div className="m-search-bar" style={{ marginBottom: 10 }}>
-          <Search size={14} color="var(--fg-muted)" />
+        <div className="m-search-box">
+          <Search size={14} />
           <input
             type="search"
             value={msgSearchQuery}
@@ -799,7 +778,7 @@ export function ChatTab({
       {error && <div className="m-alert is-error">{error}</div>}
 
       {hasMore && messages.length > 0 && (
-        <div style={{ textAlign: 'center', marginBottom: 10 }}>
+        <div style={{ textAlign: 'center' }}>
           <button
             type="button"
             className="m-btn m-btn-secondary m-btn-sm"
@@ -824,7 +803,7 @@ export function ChatTab({
               ? 'No pinned messages'
               : msgSearchQuery
                 ? 'No matching messages'
-                : `Welcome to ${isDmChannel ? activeChannel?.name : '#' + (activeChannel?.name || 'channel')}`}
+                : `Welcome to #${activeChannel?.name || 'channel'}`}
           </p>
           <span>
             {showPinnedOnly
@@ -833,79 +812,108 @@ export function ChatTab({
           </span>
         </div>
       ) : (
-        <div className="m-agent-feed" style={{ gap: 6 }}>
+        <div className="m-chat-stream">
           {visibleMessages.map((msg, idx) => {
             const prev = idx > 0 ? visibleMessages[idx - 1] : null;
             const day = formatDayLabel(msg.created_at);
             const showDay = !prev || formatDayLabel(prev.created_at) !== day;
-            const isGrouped =
-              !showDay &&
-              !!prev &&
-              prev.author_id === msg.author_id &&
-              !msg.reply_preview &&
-              !msg.is_agent &&
-              Date.parse(msg.created_at) - Date.parse(prev.created_at) < 5 * 60_000;
+            const isSelf = !msg.is_agent && !!currentUserId && msg.author_id === currentUserId;
+            const variant = msg.is_agent ? 'is-agent' : isSelf ? 'is-self' : 'is-peer';
 
             return (
-              <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {showDay && (
-                  <div
-                    style={{
-                      textAlign: 'center',
-                      fontSize: 'var(--fs-sub)',
-                      color: 'var(--fg-muted)',
-                      padding: '8px 0 4px',
-                      fontWeight: 600,
-                    }}
-                  >
-                    {day}
+                  <div className="m-chat-day-divider" role="separator">
+                    <span>{day}</span>
                   </div>
                 )}
 
                 <article
+                  className={`m-chat-msg-wrap ${variant}`}
                   onClick={() => setActionMsg(msg)}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 4,
-                    padding: isGrouped ? '2px 0' : '8px 0 4px',
-                    cursor: 'pointer',
-                  }}
                 >
                   {msg.reply_preview && (
-                    <div
-                      style={{
-                        fontSize: 'var(--fs-sub)',
-                        color: 'var(--fg-muted)',
-                        paddingLeft: 8,
-                        marginLeft: 34,
-                        borderLeft: '2px solid var(--border-strong)',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      Replying to <strong>@{msg.reply_preview.author_username}</strong>: {msg.reply_preview.body}
+                    <div className="m-chat-reply-quote">
+                      <Reply size={11} style={{ flexShrink: 0 }} />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <strong>@{msg.reply_preview.author_username}</strong>:{' '}
+                        {msg.reply_preview.body}
+                      </span>
                     </div>
                   )}
 
-                  {!isGrouped && (
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                        <span
-                          className={`m-row-icon ${msg.is_agent ? 'tone-green' : 'tone-blue'}`}
-                          style={{
-                            width: 28,
-                            height: 28,
-                            borderRadius: 999,
-                            fontSize: 11,
-                            fontWeight: 700,
-                            overflow: 'hidden',
-                          }}
-                        >
-                          {msg.is_agent ? (
-                            <Bot size={14} />
-                          ) : msg.author_avatar_url ? (
+                  {msg.is_agent ? (
+                    <div className="m-chat-card-agent">
+                      <div className="m-chat-card-agent-head">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                          <span className="m-chat-avatar is-agent">
+                            <Bot size={13} />
+                          </span>
+                          <strong style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-fg)' }}>
+                            {msg.author_name}
+                          </strong>
+                          <span className="m-chat-agent-badge">AI Agent</span>
+                          {msg.pinned && <Pin size={11} color="var(--accent-fg)" />}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                          <span style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
+                            {formatMsgTime(msg.created_at)}
+                          </span>
+                          <MoreHorizontal size={14} color="var(--fg-muted)" />
+                        </div>
+                      </div>
+                      <div className="m-chat-card-agent-body">
+                        <RichMessageBody body={msg.body} agentHandle={agentHandle} />
+
+                        {msg.agent_run?.approval_id &&
+                          msg.agent_run.status === 'awaiting_approval' && (
+                            <div
+                              onClick={(ev) => ev.stopPropagation()}
+                              style={{ display: 'flex', gap: 8, marginTop: 10 }}
+                            >
+                              <button
+                                type="button"
+                                className="m-btn m-btn-primary m-btn-sm"
+                                style={{ flex: 1 }}
+                                disabled={decidingId === msg.agent_run.approval_id}
+                                onClick={() =>
+                                  void decideApproval(msg.agent_run!.approval_id!, 'approve')
+                                }
+                              >
+                                <Check size={14} /> Approve
+                              </button>
+                              <button
+                                type="button"
+                                className="m-btn m-btn-secondary m-btn-sm"
+                                style={{ flex: 1 }}
+                                disabled={decidingId === msg.agent_run.approval_id}
+                                onClick={() =>
+                                  void decideApproval(msg.agent_run!.approval_id!, 'reject')
+                                }
+                              >
+                                <X size={14} /> Reject
+                              </button>
+                            </div>
+                          )}
+                      </div>
+                    </div>
+                  ) : isSelf ? (
+                    <>
+                      <div className="m-chat-bubble-self">
+                        <RichMessageBody body={msg.body} agentHandle={agentHandle} />
+                      </div>
+                      <div className="m-chat-meta-line">
+                        <span>You</span>
+                        <span>· {formatMsgTime(msg.created_at)}</span>
+                        {msg.edited_at && <span>· edited</span>}
+                        {msg.pinned && <Pin size={11} color="var(--accent-fg)" />}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="m-chat-bubble-peer">
+                      <div className="m-chat-peer-head">
+                        <span className="m-chat-avatar">
+                          {msg.author_avatar_url ? (
                             <img
                               src={msg.author_avatar_url}
                               alt={msg.author_name}
@@ -915,39 +923,19 @@ export function ChatTab({
                             initialsOf(msg.author_name)
                           )}
                         </span>
-                        <strong
-                          style={{
-                            fontSize: 'var(--fs-title)',
-                            fontWeight: 650,
-                            color: msg.is_agent ? 'var(--accent-fg)' : 'var(--fg)',
-                          }}
-                        >
-                          {msg.author_name}
-                        </strong>
-                        {msg.pinned && <Pin size={11} color="var(--accent-fg)" />}
-                        <span style={{ fontSize: 'var(--fs-sub)', color: 'var(--fg-muted)' }}>
+                        <strong style={{ fontSize: 13, fontWeight: 650 }}>{msg.author_name}</strong>
+                        <span style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
                           {formatMsgTime(msg.created_at)}
                           {msg.edited_at ? ' · edited' : ''}
                         </span>
+                        {msg.pinned && <Pin size={11} color="var(--accent-fg)" />}
                       </div>
-                      <span
-                        aria-hidden="true"
-                        style={{ fontSize: 16, color: 'var(--fg-muted)', padding: '0 6px', lineHeight: 1 }}
-                      >
-                        ···
-                      </span>
+                      <RichMessageBody body={msg.body} agentHandle={agentHandle} />
                     </div>
                   )}
 
-                  <div className="m-agent-answer" style={{ paddingLeft: 36 }}>
-                    {renderMessageBody(msg.body, agentHandle)}
-                    {isGrouped && msg.edited_at && (
-                      <span style={{ fontSize: 11, color: 'var(--fg-muted)', marginLeft: 5 }}>(edited)</span>
-                    )}
-                  </div>
-
                   {Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, paddingLeft: 36, marginTop: 4 }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
                       {msg.attachments.map((att, aIdx) =>
                         att.mime.startsWith('image/') ? (
                           <img
@@ -955,7 +943,12 @@ export function ChatTab({
                             src={att.data_url}
                             alt={att.name}
                             onClick={(ev) => ev.stopPropagation()}
-                            style={{ maxWidth: 220, maxHeight: 160, borderRadius: 10, border: '1px solid var(--border)' }}
+                            style={{
+                              maxWidth: 220,
+                              maxHeight: 160,
+                              borderRadius: 10,
+                              border: '1px solid var(--border)',
+                            }}
                           />
                         ) : (
                           <a
@@ -972,42 +965,17 @@ export function ChatTab({
                     </div>
                   )}
 
-                  {msg.agent_run?.approval_id && msg.agent_run.status === 'awaiting_approval' && (
-                    <div
-                      onClick={(ev) => ev.stopPropagation()}
-                      style={{ marginLeft: 36, marginTop: 6, display: 'flex', gap: 8 }}
-                    >
-                      <button
-                        type="button"
-                        className="m-btn m-btn-primary m-btn-sm"
-                        style={{ flex: 1 }}
-                        disabled={decidingId === msg.agent_run.approval_id}
-                        onClick={() => void decideApproval(msg.agent_run!.approval_id!, 'approve')}
-                      >
-                        <Check size={14} /> Approve
-                      </button>
-                      <button
-                        type="button"
-                        className="m-btn m-btn-secondary m-btn-sm"
-                        style={{ flex: 1 }}
-                        disabled={decidingId === msg.agent_run.approval_id}
-                        onClick={() => void decideApproval(msg.agent_run!.approval_id!, 'reject')}
-                      >
-                        <X size={14} /> Reject
-                      </button>
-                    </div>
-                  )}
-
                   {Array.isArray(msg.reactions) && msg.reactions.length > 0 && (
                     <div
                       onClick={(ev) => ev.stopPropagation()}
-                      style={{ display: 'flex', flexWrap: 'wrap', gap: 6, paddingLeft: 36, marginTop: 4 }}
+                      style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}
                     >
                       {msg.reactions.map((rx) => (
                         <button
                           key={rx.emoji}
                           type="button"
                           className={`m-chip${rx.reacted ? ' is-active' : ''}`}
+                          style={{ minHeight: 28, padding: '0 8px', fontSize: 12 }}
                           onClick={() => void toggleReaction(msg, rx.emoji)}
                         >
                           {rx.emoji} {rx.count}
@@ -1023,48 +991,39 @@ export function ChatTab({
         </div>
       )}
 
-      {/* Floating Glass Channel Composer */}
+      {/* Clean Sticky Desktop-Styled Channel Composer Bar */}
       <div className="m-composer-dock">
         {(mentionSuggestions.length > 0 || slashSuggestions.length > 0) && (
-          <div
-            style={{
-              background: 'var(--bg-elevated)',
-              border: '1px solid var(--border)',
-              borderRadius: 14,
-              padding: 6,
-              marginBottom: 8,
-              boxShadow: 'var(--shadow-float)',
-            }}
-          >
+          <div className="m-composer-suggest">
             {slashSuggestions.map((sc) => (
               <button
                 key={sc.cmd}
                 type="button"
-                className="m-row"
-                style={{ minHeight: 40, padding: '6px 10px' }}
+                className="m-composer-suggest-row"
                 onClick={() => setDraft(`${sc.cmd} `)}
               >
-                <strong style={{ fontSize: 13 }}>{sc.cmd}</strong>
-                <span className="m-row-sub" style={{ marginLeft: 8 }}>{sc.desc}</span>
+                <strong style={{ color: 'var(--accent-fg)' }}>{sc.cmd}</strong>
+                <span className="m-row-sub">{sc.desc}</span>
               </button>
             ))}
             {mentionSuggestions.map((mc) => (
               <button
                 key={mc.handle}
                 type="button"
-                className="m-row"
-                style={{ minHeight: 40, padding: '6px 10px' }}
+                className="m-composer-suggest-row"
                 onClick={() => applyMention(mc.handle)}
               >
-                <strong style={{ fontSize: 13 }}>@{mc.handle}</strong>
-                <span className="m-row-sub" style={{ marginLeft: 8 }}>{mc.label}</span>
+                <strong style={{ color: mc.isAgent ? 'var(--accent-fg)' : 'var(--brand-blue)' }}>
+                  @{mc.handle}
+                </strong>
+                <span className="m-row-sub">{mc.label}</span>
               </button>
             ))}
           </div>
         )}
 
         {pendingAttachments.length > 0 && (
-          <div className="m-chips" style={{ marginBottom: 6 }}>
+          <div className="m-chips" style={{ margin: '0 0 8px', padding: 0 }}>
             {pendingAttachments.map((att, idx) => (
               <span key={idx} className="m-chip">
                 📎 {att.name}
@@ -1082,22 +1041,19 @@ export function ChatTab({
 
         {replyTo && (
           <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '6px 12px',
-              marginBottom: 6,
-              borderRadius: 12,
-              background: 'var(--bg-surface)',
-              fontSize: 12.5,
-            }}
+            className="m-chat-reply-quote"
+            style={{ justifyContent: 'space-between', marginBottom: 8, padding: '6px 10px' }}
           >
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
               Replying to <strong>@{replyTo.author_username}</strong>: {replyTo.body.slice(0, 60)}
             </span>
-            <button type="button" aria-label="Cancel reply" onClick={() => setReplyTo(null)}>
-              <X size={15} />
+            <button
+              type="button"
+              aria-label="Cancel reply"
+              style={{ flexShrink: 0 }}
+              onClick={() => setReplyTo(null)}
+            >
+              <X size={14} />
             </button>
           </div>
         )}
@@ -1116,25 +1072,38 @@ export function ChatTab({
             aria-label="Attach file or image"
             onClick={() => fileInputRef.current?.click()}
           >
-            <Paperclip size={17} />
+            <Paperclip size={16} />
           </button>
           <button
             type="button"
-            className="m-composer-tool"
+            className={`m-composer-tool${agentMentionedInDraft ? ' is-active' : ''}`}
             aria-label={`Mention @${agentHandle}`}
+            title={`Mention @${agentHandle}`}
             onClick={() => applyMention(agentHandle)}
           >
-            <Bot size={17} />
+            <Bot size={16} />
           </button>
-          <input
-            type="text"
+          <textarea
+            ref={composerRef}
+            rows={1}
             className="m-composer-input"
             value={draft}
             disabled={sending}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder={`Message ${isDmChannel ? activeChannel?.name : '#' + (activeChannel?.name || 'channel')}…`}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                void sendMessage();
+              }
+            }}
+            placeholder={`Message #${activeChannel?.name || 'channel'}…`}
           />
-          <button type="submit" className="m-composer-send" disabled={sending || !draft.trim()} aria-label="Send message">
+          <button
+            type="submit"
+            className="m-composer-send"
+            disabled={sending || (!draft.trim() && pendingAttachments.length === 0)}
+            aria-label="Send message"
+          >
             <ArrowUp size={17} />
           </button>
         </form>
@@ -1143,14 +1112,14 @@ export function ChatTab({
       {/* Message Actions Sheet */}
       <BottomSheet open={!!actionMsg} onClose={() => setActionMsg(null)} title="Message Actions">
         {actionMsg && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-around', gap: 6 }}>
               {QUICK_EMOJIS.map((em) => (
                 <button
                   key={em}
                   type="button"
                   className="m-btn m-btn-secondary"
-                  style={{ flex: 1, minHeight: 44, fontSize: 18, padding: 0 }}
+                  style={{ flex: 1, minHeight: 42, fontSize: 18, padding: 0 }}
                   onClick={() => void toggleReaction(actionMsg, em)}
                 >
                   {em}
@@ -1167,7 +1136,7 @@ export function ChatTab({
             >
               <Reply size={15} /> Reply
             </button>
-            {actionMsg.author_id === directory?.current_user?.id && !actionMsg.is_agent && (
+            {actionMsg.author_id === currentUserId && !actionMsg.is_agent && (
               <button
                 type="button"
                 className="m-btn m-btn-secondary m-btn-block"
@@ -1180,7 +1149,7 @@ export function ChatTab({
                 <Pencil size={15} /> Edit message
               </button>
             )}
-            {(actionMsg.author_id === directory?.current_user?.id ||
+            {(actionMsg.author_id === currentUserId ||
               ['owner', 'admin'].includes(directory?.current_user?.role || '')) && (
               <>
                 <button
@@ -1207,7 +1176,7 @@ export function ChatTab({
       <BottomSheet open={!!editingMsg} onClose={() => setEditingMsg(null)} title="Edit Message">
         <form onSubmit={saveEdit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <textarea
-            className="m-input"
+            className="m-textarea"
             rows={4}
             value={editDraft}
             onChange={(e) => setEditDraft(e.target.value)}
@@ -1219,38 +1188,65 @@ export function ChatTab({
         </form>
       </BottomSheet>
 
-      {/* Members & Quick DM Sheet */}
-      <BottomSheet open={showMembersSheet} onClose={() => setShowMembersSheet(false)} title="Workspace Members">
-        <div className="m-flat-list" style={{ margin: 0 }}>
-          {(directory?.members || []).map((m) => {
-            const dm = directory?.channels.find((c) => c.id.startsWith('dm:') && c.peer_id === m.id);
-            return (
-              <button
-                key={m.id}
-                type="button"
-                className="m-row"
-                onClick={() => {
-                  if (dm) {
-                    setActiveChannelId(dm.id);
-                    setShowMembersSheet(false);
-                  }
-                }}
+      {/* Workspace Members Sheet (No DMs — Tap to @mention in current channel) */}
+      <BottomSheet
+        open={showMembersSheet}
+        onClose={() => setShowMembersSheet(false)}
+        title="Workspace Members"
+      >
+        <div className="m-flat-list">
+          <button
+            type="button"
+            className="m-chat-channel-row"
+            onClick={() => {
+              applyMention(agentHandle);
+              setShowMembersSheet(false);
+            }}
+          >
+            <span className="m-row-icon tone-green">
+              <Bot size={16} />
+            </span>
+            <div className="m-chat-channel-body">
+              <div className="m-row-title">
+                {directory?.agent?.display_name || 'Workspace Agent'}
+              </div>
+              <div className="m-row-sub">@{agentHandle} · AI Agent</div>
+            </div>
+            <span className="m-pill tone-agent">Mention</span>
+          </button>
+          {(directory?.members || []).map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              className="m-chat-channel-row"
+              onClick={() => {
+                applyMention(m.username);
+                setShowMembersSheet(false);
+              }}
+            >
+              <span
+                className="m-row-icon tone-blue"
+                style={{ borderRadius: 999, overflow: 'hidden', fontSize: 12, fontWeight: 700 }}
               >
-                <span className="m-row-icon tone-blue" style={{ borderRadius: 999, overflow: 'hidden', fontSize: 11, fontWeight: 700 }}>
-                  {m.avatar_url ? (
-                    <img src={m.avatar_url} alt={m.display_name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  ) : (
-                    initialsOf(m.display_name)
-                  )}
-                </span>
-                <div className="m-row-body">
-                  <div className="m-row-title">{m.display_name}</div>
-                  <div className="m-row-sub">@{m.username} · {m.role}</div>
+                {m.avatar_url ? (
+                  <img
+                    src={m.avatar_url}
+                    alt={m.display_name}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                ) : (
+                  initialsOf(m.display_name)
+                )}
+              </span>
+              <div className="m-chat-channel-body">
+                <div className="m-row-title">{m.display_name}</div>
+                <div className="m-row-sub">
+                  @{m.username} · {m.role}
                 </div>
-                {dm && <span className="m-row-sub">DM →</span>}
-              </button>
-            );
-          })}
+              </div>
+              <span className="m-pill">@{m.username}</span>
+            </button>
+          ))}
         </div>
       </BottomSheet>
     </>

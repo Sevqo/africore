@@ -543,3 +543,27 @@ test('hosted AfriCore Pay links and public pay checkout API routes enforce stric
     assert.equal(r.status, 405, `${method} ${path}`);
   }
 });
+
+test('Team Chat channels with unencoded colons forward cleanly while percent-encoded paths stay denied', async () => {
+  for (const path of [
+    '/api/v1/organizations/org_1/work/channels/default:announcements/messages',
+    '/api/v1/organizations/org_1/work/channels/project:sales-123/messages',
+    '/api/v1/organizations/org_1/work/channels/default:announcements/read',
+  ]) {
+    let forwarded = false;
+    const r = await handle(new Request('https://africore.example' + path), env, async (req) => {
+      forwarded = true;
+      assert.equal(new URL(req.url).pathname, path);
+      return Response.json({ ok: true });
+    });
+    assert.equal(forwarded, true, path);
+    assert.equal(r.status, 200, path);
+  }
+  const encoded = await handle(
+    new Request(
+      'https://africore.example/api/v1/organizations/org_1/work/channels/default%3Aannouncements/messages',
+    ),
+    env,
+  );
+  assert.equal(encoded.status, 404);
+});

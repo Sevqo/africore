@@ -296,7 +296,9 @@ export function AfriCorePayHub({
     setBusy(true);
     setError('');
     try {
-      const res = await api(`/pay/customers/${encodeURIComponent(lookupRef.trim())}/entitlements`);
+      const res = await api(
+        `/pay/customers/${encodeURIComponent(lookupRef.trim()).replace(/%40/gi, '@').replace(/%3A/gi, ':')}/entitlements`,
+      );
       setLookupResult(res);
     } catch (err) {
       setError((err as Error).message);

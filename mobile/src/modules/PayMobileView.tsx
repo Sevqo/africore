@@ -302,7 +302,7 @@ export function PayMobileView({
     setError('');
     try {
       const res = await api(
-        `/pay/customers/${encodeURIComponent(entitlementLookup.trim())}/entitlements`,
+        `/pay/customers/${encodeURIComponent(entitlementLookup.trim()).replace(/%40/gi, '@').replace(/%3A/gi, ':')}/entitlements`,
       );
       setEntitlementResult(res);
     } catch (err) {

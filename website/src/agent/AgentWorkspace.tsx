@@ -108,6 +108,7 @@ export function AgentWorkspace({
   const [subTab, setSubTab] = useState<StudioTab>(initialTab);
   const [overview, setOverview] = useState<any>(null);
   const [prompt, setPrompt] = useState('');
+  const [activeConvId, setActiveConvId] = useState<string>(() => 'conv_' + crypto.randomUUID());
   const [driveLive, setDriveLive] = useState(true);
   const [selectedRunId, setSelectedRunId] = useState('');
   const [busy, setBusy] = useState(false);
@@ -139,6 +140,7 @@ export function AgentWorkspace({
   const [agentNameDraft, setAgentNameDraft] = useState('');
 
   const alive = useRef(true);
+  const initializedConv = useRef(false);
 
   const multimodal = useMultimodalInput(
     api,
@@ -155,6 +157,13 @@ export function AgentWorkspace({
       const data = await api('/agent/overview');
       if (!alive.current) return;
       setOverview(data);
+      if (!initializedConv.current) {
+        initializedConv.current = true;
+        const latestConv =
+          data.conversations?.[0]?.id ||
+          (data.runs?.[0] ? String(data.runs[0].conversation_id || `conv_${data.runs[0].id}`) : '');
+        if (latestConv) setActiveConvId(latestConv);
+      }
       if (data.runs?.length && !selectedRunId) {
         setSelectedRunId(data.runs[0].id);
       }
@@ -181,6 +190,8 @@ export function AgentWorkspace({
 
   useEffect(() => {
     alive.current = true;
+    initializedConv.current = false;
+    setActiveConvId('conv_' + crypto.randomUUID());
     void loadOverview();
     return () => {
       alive.current = false;
@@ -205,6 +216,7 @@ export function AgentWorkspace({
             : usedVoice
               ? 'voice'
               : 'text';
+      const existingTitle = (overview?.conversations || []).find((c: any) => c.id === activeConvId)?.title;
       const run = await api(
         '/agent/runs',
         'POST',
@@ -215,6 +227,8 @@ export function AgentWorkspace({
           computer_use: true,
           input_modality: modality,
           attachments: multimodal.attachments,
+          conversation_id: activeConvId,
+          conversation_title: existingTitle || effectivePrompt.replace(/\s+/g, ' ').trim().slice(0, 60),
         },
         { 'Idempotency-Key': crypto.randomUUID() },
       );
@@ -610,45 +624,101 @@ export function AgentWorkspace({
             )}
 
             <div style={{ display: 'grid', gap: 10 }}>
-              <h3>Recent Autonomous Runs ({runs.length})</h3>
-              {!runs.length && (
-                <p className="agent-card-muted">
-                  No runs yet. Tap a quick action above or type any instruction.
-                </p>
-              )}
-              {runs.slice(0, 10).map((run: any) => (
-                <article key={run.id} className="agent-run-card">
-                  <div className="agent-run-top">
-                    <span>
-                      <code>{run.tool_name}</code> · {run.credits_used} cr ·{' '}
-                      {new Date(run.created_at).toLocaleTimeString()}
-                    </span>
-                    <span className={`agent-status-chip agent-status-${run.status}`}>
-                      {run.status.replaceAll('_', ' ')}
-                    </span>
-                  </div>
-                  <p className="agent-run-prompt">{run.prompt}</p>
-                  <p className="agent-run-summary">{run.summary}</p>
-                  <div className="agent-approval-actions">
-                    <button
-                      type="button"
-                      className="quiet-button"
-                      onClick={() => setSelectedRunId(run.id)}
-                    >
-                      Watch Computer Use ({run.steps?.length || 0} steps)
-                    </button>
-                    {run.result?.destination && onOpenDestination && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <h3 style={{ margin: 0 }}>Agent Conversation</h3>
+                  <select
+                    aria-label="Select agent conversation"
+                    value={activeConvId}
+                    onChange={(e) => setActiveConvId(e.target.value)}
+                    style={{
+                      minHeight: 32,
+                      padding: '4px 10px',
+                      borderRadius: 7,
+                      border: '1px solid #d1d5db',
+                      background: '#ffffff',
+                      fontSize: 12.5,
+                      maxWidth: 280,
+                    }}
+                  >
+                    {!(overview?.conversations || []).some((c: any) => c.id === activeConvId) && (
+                      <option value={activeConvId}>New conversation</option>
+                    )}
+                    {(overview?.conversations || []).map((c: any) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title} ({c.message_count})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    setActiveConvId('conv_' + crypto.randomUUID());
+                    setPrompt('');
+                    setNotice('Started a new agent conversation.');
+                  }}
+                >
+                  + New conversation
+                </button>
+              </div>
+              {(() => {
+                const activeConvRuns = runs
+                  .filter((r: any) => String(r.conversation_id || `conv_${r.id}`) === activeConvId)
+                  .sort((a: any, b: any) =>
+                    String(a.created_at || '').localeCompare(String(b.created_at || '')),
+                  );
+                if (!activeConvRuns.length) {
+                  return (
+                    <p className="agent-card-muted">
+                      New conversation started. Tap a quick action above or type any instruction.
+                    </p>
+                  );
+                }
+                return activeConvRuns.map((run: any) => (
+                  <article key={run.id} className="agent-run-card">
+                    <div className="agent-run-top">
+                      <span>
+                        <code>{run.tool_name}</code> · {run.credits_used} cr ·{' '}
+                        {new Date(run.created_at).toLocaleTimeString()}
+                      </span>
+                      <span className={`agent-status-chip agent-status-${run.status}`}>
+                        {run.status.replaceAll('_', ' ')}
+                      </span>
+                    </div>
+                    <p className="agent-run-prompt">{run.prompt}</p>
+                    <p className="agent-run-summary">{run.summary}</p>
+                    <div className="agent-approval-actions">
                       <button
                         type="button"
-                        className="secondary-button"
-                        onClick={() => onOpenDestination(run.result.destination)}
+                        className="quiet-button"
+                        onClick={() => setSelectedRunId(run.id)}
                       >
-                        Open {run.result.destination.tab} <Icon name="right" width={14} height={14} />
+                        Watch Computer Use ({run.steps?.length || 0} steps)
                       </button>
-                    )}
-                  </div>
-                </article>
-              ))}
+                      {run.result?.destination && onOpenDestination && (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          onClick={() => onOpenDestination(run.result.destination)}
+                        >
+                          Open {run.result.destination.tab}{' '}
+                          <Icon name="right" width={14} height={14} />
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ));
+              })()}
             </div>
           </div>
 

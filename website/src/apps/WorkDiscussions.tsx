@@ -136,48 +136,110 @@ function channelIcon(icon: string): IconName | null {
   return null;
 }
 
-function renderFormattedBody(body: string, agentHandle: string) {
-  return body.split('\n').map((line, lIdx) => {
-    if (!line.trim()) return <div key={lIdx} style={{ height: 5 }} />;
-    const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`|https?:\/\/[^\s]+|@[a-zA-Z0-9._-]+)/g);
-    return (
-      <div key={lIdx}>
-        {tokens.map((part, idx) => {
-          if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-            return <strong key={idx}>{part.slice(2, -2)}</strong>;
-          }
-          if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-            return <code key={idx}>{part.slice(1, -1)}</code>;
-          }
-          if (/^https?:\/\/[^\s]+$/i.test(part)) {
-            return (
-              <a
-                key={idx}
-                href={part}
-                target="_blank"
-                rel="noreferrer noopener"
-                style={{ color: '#0f766e', textDecoration: 'underline' }}
-              >
-                {part}
-              </a>
-            );
-          }
-          if (part.startsWith('@') && part.length > 2) {
-            const isAgent = part.slice(1).toLowerCase() === agentHandle.toLowerCase();
-            return (
-              <span
-                key={idx}
-                className={isAgent ? 'dc-mention dc-mention-agent' : 'dc-mention'}
-              >
-                {part}
-              </span>
-            );
-          }
-          return <span key={idx}>{part}</span>;
-        })}
-      </div>
-    );
+function encodeChannelPath(channelId: string): string {
+  return encodeURIComponent(channelId).replace(/%3A/gi, ':');
+}
+
+function renderInlineTokens(text: string, agentHandle: string) {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`|https?:\/\/[^\s]+|@[a-zA-Z0-9._-]+)/g);
+  return tokens.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code key={idx} className="dc-rich-code">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (/^https?:\/\/[^\s]+$/i.test(part)) {
+      return (
+        <a
+          key={idx}
+          href={part}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="dc-rich-link"
+        >
+          {part}
+        </a>
+      );
+    }
+    if (part.startsWith('@') && part.length > 2) {
+      const isAgent = part.slice(1).toLowerCase() === agentHandle.toLowerCase();
+      return (
+        <span
+          key={idx}
+          className={isAgent ? 'dc-mention dc-mention-agent' : 'dc-mention'}
+        >
+          {part}
+        </span>
+      );
+    }
+    return <span key={idx}>{part}</span>;
   });
+}
+
+function renderFormattedBody(body: string, agentHandle: string) {
+  return (
+    <div className="dc-rich-body">
+      {String(body || '')
+        .split('\n')
+        .map((rawLine, lIdx) => {
+          const trimmed = rawLine.trim();
+          if (!trimmed) return <div key={lIdx} className="dc-rich-spacer" />;
+
+          const mdHeading = trimmed.match(/^#{1,3}\s+(.+)$/);
+          if (mdHeading) {
+            return (
+              <h4 key={lIdx} className="dc-rich-heading">
+                {renderInlineTokens(mdHeading[1], agentHandle)}
+              </h4>
+            );
+          }
+
+          const boldHeading = trimmed.match(/^\*\*([^*]+)\*\*:?$/);
+          if (boldHeading && trimmed.length <= 90) {
+            return (
+              <h4 key={lIdx} className="dc-rich-heading">
+                {boldHeading[1].replace(/:$/, '')}
+              </h4>
+            );
+          }
+
+          const bullet = trimmed.match(/^(?:•|-|\*)\s+(.+)$/);
+          if (bullet) {
+            return (
+              <div key={lIdx} className="dc-rich-bullet">
+                <span className="dc-rich-bullet-dot" aria-hidden="true" />
+                <div className="dc-rich-bullet-text">
+                  {renderInlineTokens(bullet[1], agentHandle)}
+                </div>
+              </div>
+            );
+          }
+
+          const numbered = trimmed.match(/^(\d+)\.\s+(.+)$/);
+          if (numbered) {
+            return (
+              <div key={lIdx} className="dc-rich-step">
+                <span className="dc-rich-step-num">{numbered[1]}</span>
+                <div className="dc-rich-bullet-text">
+                  {renderInlineTokens(numbered[2], agentHandle)}
+                </div>
+              </div>
+            );
+          }
+
+          return (
+            <p key={lIdx} className="dc-rich-p">
+              {renderInlineTokens(trimmed, agentHandle)}
+            </p>
+          );
+        })}
+    </div>
+  );
 }
 
 export function WorkDiscussions({
@@ -234,21 +296,27 @@ export function WorkDiscussions({
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const shouldStickBottom = useRef(true);
+  const activeChannelRef = useRef(activeChannelId);
+  activeChannelRef.current = activeChannelId;
 
   async function loadDirectory(keepSelection = true) {
     setError('');
     try {
       const res = await api('/work/channels');
-      setDirectory(res);
+      const nonDmChannels = ((res.channels || []) as ChannelItem[]).filter(
+        (c) => !c.id.startsWith('dm:'),
+      );
+      setDirectory({ ...res, channels: nonDmChannels });
       setAgentHandleInput(res.agent?.handle || 'workspace-agent');
       setAgentNameInput(res.agent?.display_name || 'Workspace Agent');
-      if (!keepSelection || !activeChannelId) {
+      if (!keepSelection || !activeChannelRef.current) {
         const preferred =
           (initialChannelId &&
-            res.channels?.find((c: ChannelItem) => c.id === initialChannelId)) ||
-          res.channels?.find((c: ChannelItem) => c.slug === 'general') ||
-          res.channels?.find((c: ChannelItem) => c.slug === 'general-questions') ||
-          res.channels?.[0];
+            !initialChannelId.startsWith('dm:') &&
+            nonDmChannels.find((c) => c.id === initialChannelId)) ||
+          nonDmChannels.find((c) => c.slug === 'general') ||
+          nonDmChannels.find((c) => c.slug === 'general-questions') ||
+          nonDmChannels[0];
         if (preferred) setActiveChannelId(preferred.id);
       }
     } catch (e) {
@@ -265,7 +333,9 @@ export function WorkDiscussions({
       const qs = new URLSearchParams();
       if (opts?.before) qs.set('before', opts.before);
       const qStr = qs.toString() ? `?${qs.toString()}` : '';
-      const res = await api(`/work/channels/${encodeURIComponent(channelId)}/messages${qStr}`);
+      const res = await api(`/work/channels/${encodeChannelPath(channelId)}/messages${qStr}`);
+      if (activeChannelRef.current !== channelId) return;
+      setError('');
       setHasMore(!!res.has_more);
       if (opts?.append) {
         setMessages((prev) => {
@@ -277,7 +347,7 @@ export function WorkDiscussions({
         setMessages(res.data || []);
       }
       if (!opts?.before) {
-        void api(`/work/channels/${encodeURIComponent(channelId)}/read`, 'POST', {})
+        void api(`/work/channels/${encodeChannelPath(channelId)}/read`, 'POST', {})
           .then(() => {
             setDirectory((prev) =>
               prev
@@ -293,9 +363,13 @@ export function WorkDiscussions({
           .catch(() => undefined);
       }
     } catch (e) {
-      if (!silent) setError((e as Error).message);
+      if (!silent && activeChannelRef.current === channelId) {
+        setError((e as Error).message);
+      }
     } finally {
-      if (!silent) setLoadingMessages(false);
+      if (!silent && activeChannelRef.current === channelId) {
+        setLoadingMessages(false);
+      }
     }
   }
 
@@ -303,7 +377,7 @@ export function WorkDiscussions({
     if (!activeChannelId) return;
     try {
       const updated = await api(
-        `/work/channels/${encodeURIComponent(activeChannelId)}/messages/${encodeURIComponent(msg.id)}/reactions`,
+        `/work/channels/${encodeChannelPath(activeChannelId)}/messages/${encodeURIComponent(msg.id)}/reactions`,
         'POST',
         { emoji },
       );
@@ -317,7 +391,7 @@ export function WorkDiscussions({
     if (!activeChannelId) return;
     try {
       const updated = await api(
-        `/work/channels/${encodeURIComponent(activeChannelId)}/messages/${encodeURIComponent(msg.id)}`,
+        `/work/channels/${encodeChannelPath(activeChannelId)}/messages/${encodeURIComponent(msg.id)}`,
         'PATCH',
         { pinned: !msg.pinned },
       );
@@ -331,7 +405,7 @@ export function WorkDiscussions({
     if (!activeChannelId || !editDraft.trim()) return;
     try {
       const updated = await api(
-        `/work/channels/${encodeURIComponent(activeChannelId)}/messages/${encodeURIComponent(msg.id)}`,
+        `/work/channels/${encodeChannelPath(activeChannelId)}/messages/${encodeURIComponent(msg.id)}`,
         'PATCH',
         { body: editDraft.trim() },
       );
@@ -348,7 +422,7 @@ export function WorkDiscussions({
     if (!window.confirm('Delete this message? This cannot be undone.')) return;
     try {
       await api(
-        `/work/channels/${encodeURIComponent(activeChannelId)}/messages/${encodeURIComponent(msg.id)}`,
+        `/work/channels/${encodeChannelPath(activeChannelId)}/messages/${encodeURIComponent(msg.id)}`,
         'DELETE',
       );
       setMessages((prev) => prev.filter((m) => m.id !== msg.id));
@@ -361,11 +435,15 @@ export function WorkDiscussions({
     setLoadingChannels(true);
     setActiveChannelId('');
     setMessages([]);
+    setError('');
     void loadDirectory(false);
   }, [scope, initialChannelId]);
 
   useEffect(() => {
     if (!activeChannelId) return;
+    setMessages([]);
+    setError('');
+    setHasMore(false);
     setReplyTo(null);
     setEditingMsgId(null);
     setShowEditChannel(false);
@@ -391,7 +469,6 @@ export function WorkDiscussions({
     () => directory?.channels.find((c) => c.id === activeChannelId) || null,
     [directory, activeChannelId],
   );
-  const isDmChannel = !!activeChannel?.id.startsWith('dm:');
   const isProjectChannel = !!activeChannel?.id.startsWith('project:');
   const canManageChannels = ['owner', 'admin', 'operations'].includes(
     directory?.current_user?.role || '',
@@ -400,6 +477,7 @@ export function WorkDiscussions({
   const categories = useMemo(() => {
     const groups = new Map<string, ChannelItem[]>();
     for (const ch of directory?.channels || []) {
+      if (ch.id.startsWith('dm:')) continue;
       const cat = ch.category || 'DISCUSSIONS';
       const list = groups.get(cat) || [];
       list.push(ch);
@@ -503,7 +581,7 @@ export function WorkDiscussions({
     setError('');
     shouldStickBottom.current = true;
     try {
-      const res = await api(`/work/channels/${encodeURIComponent(activeChannelId)}/messages`, 'POST', {
+      const res = await api(`/work/channels/${encodeChannelPath(activeChannelId)}/messages`, 'POST', {
         body: clean,
         reply_to: replyTo?.id || null,
         mentions: [],
@@ -554,7 +632,7 @@ export function WorkDiscussions({
     if (!activeChannelId) return;
     setError('');
     try {
-      await api(`/work/channels/${encodeURIComponent(activeChannelId)}`, 'PATCH', {
+      await api(`/work/channels/${encodeChannelPath(activeChannelId)}`, 'PATCH', {
         name: editChannelName.trim() || undefined,
         topic: editChannelTopic.trim(),
       });
@@ -658,7 +736,7 @@ export function WorkDiscussions({
             }}
           >
             <Icon name="users" width={15} height={15} />
-            <span>Members &amp; DMs</span>
+            <span>Members</span>
           </button>
           {directory?.agent.can_configure && (
             <button
@@ -751,7 +829,6 @@ export function WorkDiscussions({
                   <ul className="dc-category-items">
                     {list.map((ch) => {
                       const active = ch.id === activeChannelId;
-                      const isDm = ch.id.startsWith('dm:');
                       const ic = channelIcon(ch.icon);
                       const unread = Number(ch.unread_count || 0);
                       return (
@@ -771,7 +848,7 @@ export function WorkDiscussions({
                             }}
                           >
                             <span className="dc-channel-prefix" aria-hidden="true">
-                              {isDm ? '@' : ic ? <Icon name={ic} width={15} height={15} /> : '#'}
+                              {ic ? <Icon name={ic} width={15} height={15} /> : '#'}
                             </span>
                             <span
                               className="dc-channel-name"
@@ -852,7 +929,7 @@ export function WorkDiscussions({
               <Icon name="menu" width={17} height={17} />
             </button>
             <span className="dc-topbar-hash" aria-hidden="true">
-              {isDmChannel ? '@' : '#'}
+              #
             </span>
             <strong className="dc-topbar-title">{activeChannel?.name || 'general'}</strong>
             {activeChannel?.topic && (
@@ -863,7 +940,7 @@ export function WorkDiscussions({
             )}
           </div>
           <div className="dc-topbar-right">
-            {canManageChannels && activeChannel && !isDmChannel && !isProjectChannel && (
+            {canManageChannels && activeChannel && !isProjectChannel && (
               <button
                 type="button"
                 className={showEditChannel ? 'dc-top-icon-btn is-active' : 'dc-top-icon-btn'}
@@ -917,7 +994,7 @@ export function WorkDiscussions({
               <input
                 type="search"
                 aria-label="Search channel messages"
-                placeholder={`Search ${isDmChannel ? '@' : '#'}${activeChannel?.name || 'channel'}`}
+                placeholder={`Search #${activeChannel?.name || 'channel'}`}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -955,10 +1032,10 @@ export function WorkDiscussions({
         {showGuide && (
           <div className="dc-guide-banner">
             <div>
-              <strong>How Team Chat, DMs &amp; @{agentHandle} work</strong>
+              <strong>How Team Chat &amp; @{agentHandle} work</strong>
               <p>
-                Collaborate across workspace channels, private 1:1 teammate DMs, and project streams—all
-                strictly scoped to your Business workspace. Tag <code>@{agentHandle}</code> or type{' '}
+                Collaborate across workspace channels and project streams—all strictly scoped to
+                your Business workspace. Tag <code>@{agentHandle}</code> or type{' '}
                 <code>/recap</code>, <code>/brief</code>, <code>/meeting</code>, <code>/task</code>,{' '}
                 <code>/lead</code>, <code>/invoice</code>, or <code>/stock</code> for live workspace actions.
               </p>
@@ -987,12 +1064,8 @@ export function WorkDiscussions({
               }}
             >
               <div className="dc-channel-welcome">
-                <div className="dc-welcome-badge">{isDmChannel ? '@' : '#'}</div>
-                <h3>
-                  {isDmChannel
-                    ? `Direct message with ${activeChannel?.name}`
-                    : `Welcome to #${activeChannel?.name || 'general'}!`}
-                </h3>
+                <div className="dc-welcome-badge">#</div>
+                <h3>{`Welcome to #${activeChannel?.name || 'general'}!`}</h3>
                 <p>
                   {activeChannel?.topic || 'This is the start of this workspace conversation.'} Mention{' '}
                   <button
@@ -1058,17 +1131,32 @@ export function WorkDiscussions({
                 const showDay = dayLabel && dayLabel !== prevDayLabel;
                 const prevMs = prev ? Date.parse(prev.created_at) : 0;
                 const curMs = Date.parse(msg.created_at);
+                const isSelf =
+                  !msg.is_agent &&
+                  !!directory?.current_user?.id &&
+                  msg.author_id === directory.current_user.id;
                 const isCompactFollowUp =
                   !showDay &&
                   !!prev &&
                   prev.author_id === msg.author_id &&
                   !msg.reply_preview &&
                   !msg.is_agent &&
+                  !isSelf &&
                   curMs - prevMs < 5 * 60_000;
                 const isEditing = editingMsgId === msg.id;
 
                 return (
-                  <div key={msg.id} id={`msg-${msg.id}`}>
+                  <div
+                    key={msg.id}
+                    id={`msg-${msg.id}`}
+                    className={
+                      msg.is_agent
+                        ? 'dc-msg-slot is-agent'
+                        : isSelf
+                          ? 'dc-msg-slot is-self'
+                          : 'dc-msg-slot is-peer'
+                    }
+                  >
                     {showDay && (
                       <div className="dc-date-divider" role="separator">
                         <span>{dayLabel}</span>
@@ -1076,10 +1164,14 @@ export function WorkDiscussions({
                     )}
                     <article
                       className={
-                        (msg.is_agent ? 'dc-message dc-message-agent' : 'dc-message') +
+                        (msg.is_agent
+                          ? 'dc-message dc-message-agent'
+                          : isSelf
+                            ? 'dc-message dc-message-self'
+                            : 'dc-message dc-message-peer') +
                         (isCompactFollowUp ? ' dc-message-compact' : '')
                       }
-                      style={isCompactFollowUp ? { paddingTop: 2, paddingBottom: 2, marginTop: 0 } : undefined}
+                      style={isCompactFollowUp ? { paddingTop: 4, paddingBottom: 4, marginTop: 0 } : undefined}
                     >
                       {msg.reply_preview && (
                         <div
@@ -1110,42 +1202,43 @@ export function WorkDiscussions({
                       )}
 
                       <div className="dc-message-row">
-                        {isCompactFollowUp ? (
-                          <div
-                            style={{
-                              width: 40,
-                              flexShrink: 0,
-                              fontSize: 10.5,
-                              color: '#94a3b8',
-                              textAlign: 'right',
-                              paddingTop: 3,
-                            }}
-                          >
-                            {formatShortTime(msg.created_at)}
-                          </div>
-                        ) : (
-                          <div
-                            className={
-                              msg.is_agent
-                                ? 'dc-avatar-wrap dc-avatar-agent'
-                                : 'dc-avatar-wrap'
-                            }
-                          >
-                            {msg.is_agent ? (
-                              <Icon name="bolt" width={19} height={19} />
-                            ) : msg.author_avatar_url ? (
-                              <img
-                                src={msg.author_avatar_url}
-                                alt={msg.author_name}
-                                className="dc-avatar-img"
-                              />
-                            ) : (
-                              <span className="dc-avatar-fallback">
-                                {initialsOf(msg.author_name)}
-                              </span>
-                            )}
-                          </div>
-                        )}
+                        {!isSelf &&
+                          (isCompactFollowUp ? (
+                            <div
+                              style={{
+                                width: 38,
+                                flexShrink: 0,
+                                fontSize: 10.5,
+                                color: '#94a3b8',
+                                textAlign: 'right',
+                                paddingTop: 3,
+                              }}
+                            >
+                              {formatShortTime(msg.created_at)}
+                            </div>
+                          ) : (
+                            <div
+                              className={
+                                msg.is_agent
+                                  ? 'dc-avatar-wrap dc-avatar-agent'
+                                  : 'dc-avatar-wrap'
+                              }
+                            >
+                              {msg.is_agent ? (
+                                <Icon name="bolt" width={18} height={18} />
+                              ) : msg.author_avatar_url ? (
+                                <img
+                                  src={msg.author_avatar_url}
+                                  alt={msg.author_name}
+                                  className="dc-avatar-img"
+                                />
+                              ) : (
+                                <span className="dc-avatar-fallback">
+                                  {initialsOf(msg.author_name)}
+                                </span>
+                              )}
+                            </div>
+                          ))}
 
                         <div className="dc-message-content">
                           {!isCompactFollowUp && (
@@ -1155,16 +1248,16 @@ export function WorkDiscussions({
                                   msg.is_agent ? 'dc-author-name dc-author-agent' : 'dc-author-name'
                                 }
                               >
-                                {msg.author_name}
+                                {isSelf ? 'You' : msg.author_name}
                               </strong>
                               {msg.is_agent ? (
                                 <span className="dc-role-pill dc-role-agent">
-                                  AGENT · @{msg.author_username}
+                                  AI AGENT · @{msg.author_username}
                                 </span>
-                              ) : (
+                              ) : !isSelf ? (
                                 <span className="dc-author-handle">@{msg.author_username}</span>
-                              )}
-                              {!msg.is_agent && ['owner', 'admin'].includes(msg.author_role) && (
+                              ) : null}
+                              {!msg.is_agent && !isSelf && ['owner', 'admin'].includes(msg.author_role) && (
                                 <span className="dc-role-pill">{msg.author_role}</span>
                               )}
                               <time className="dc-timestamp" dateTime={msg.created_at}>
@@ -1510,8 +1603,8 @@ export function WorkDiscussions({
                   ref={composerRef}
                   rows={1}
                   className="dc-composer-input"
-                  aria-label={`Message ${isDmChannel ? '@' : '#'}${activeChannel?.name || 'channel'}`}
-                  placeholder={`Message ${isDmChannel ? '@' + activeChannel?.name : '#' + (activeChannel?.name || 'general')} — type / for commands or @${agentHandle}`}
+                  aria-label={`Message #${activeChannel?.name || 'channel'}`}
+                  placeholder={`Message #${activeChannel?.name || 'general'} — type / for commands or @${agentHandle}`}
                   value={draft}
                   disabled={sending}
                   onChange={(e) => setDraft(e.target.value)}
@@ -1592,7 +1685,12 @@ export function WorkDiscussions({
           {showMembers && (
             <aside className="dc-members-pane" aria-label="Workspace members">
               <h4>AUTONOMOUS AGENT — 1</h4>
-              <div className="dc-member-item">
+              <button
+                type="button"
+                className="dc-member-item dc-member-btn"
+                onClick={() => insertMention(agentHandle)}
+                title={`Mention @${agentHandle} in this channel`}
+              >
                 <div className="dc-avatar-wrap dc-avatar-sm dc-avatar-agent">
                   <Icon name="bolt" width={15} height={15} />
                   <span className="dc-status-dot" />
@@ -1601,40 +1699,33 @@ export function WorkDiscussions({
                   <strong>{agentDisplayName}</strong>
                   <small>@{agentHandle} · Sandboxed</small>
                 </div>
-              </div>
+              </button>
 
               <h4>MEMBERS — {directory?.members.length || 0}</h4>
-              {(directory?.members || []).map((m) => {
-                const dmChan = directory?.channels.find(
-                  (c) => c.id.startsWith('dm:') && c.peer_id === m.id,
-                );
-                return (
-                  <div
-                    key={m.id}
-                    className="dc-member-item"
-                    style={dmChan ? { cursor: 'pointer' } : undefined}
-                    onClick={() => {
-                      if (dmChan) setActiveChannelId(dmChan.id);
-                    }}
-                    title={dmChan ? `Direct message ${m.display_name}` : undefined}
-                  >
-                    <div className="dc-avatar-wrap dc-avatar-sm">
-                      {m.avatar_url ? (
-                        <img src={m.avatar_url} alt={m.display_name} className="dc-avatar-img" />
-                      ) : (
-                        <span className="dc-avatar-fallback">{initialsOf(m.display_name)}</span>
-                      )}
-                      <span className="dc-status-dot" />
-                    </div>
-                    <div>
-                      <strong>{m.display_name}</strong>
-                      <small>
-                        @{m.username} · {m.role}
-                      </small>
-                    </div>
+              {(directory?.members || []).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className="dc-member-item dc-member-btn"
+                  onClick={() => insertMention(m.username)}
+                  title={`Mention @${m.username} in this channel`}
+                >
+                  <div className="dc-avatar-wrap dc-avatar-sm">
+                    {m.avatar_url ? (
+                      <img src={m.avatar_url} alt={m.display_name} className="dc-avatar-img" />
+                    ) : (
+                      <span className="dc-avatar-fallback">{initialsOf(m.display_name)}</span>
+                    )}
+                    <span className="dc-status-dot" />
                   </div>
-                );
-              })}
+                  <div>
+                    <strong>{m.display_name}</strong>
+                    <small>
+                      @{m.username} · {m.role}
+                    </small>
+                  </div>
+                </button>
+              ))}
             </aside>
           )}
         </div>

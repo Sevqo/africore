@@ -639,7 +639,7 @@ export function CalendarWorkspace({
       };
       if (id && scope === 'occurrence' && series_id && occurrence_key) {
         await api(
-          `/calendar/events/${series_id}/occurrences/${encodeURIComponent(occurrence_key)}`,
+          `/calendar/events/${series_id}/occurrences/${encodeURIComponent(occurrence_key).replace(/%3A/gi, ':')}`,
           'PUT',
           {
             expected_version: version,
@@ -680,7 +680,7 @@ export function CalendarWorkspace({
     try {
       if (form.scope === 'occurrence' && form.series_id && form.occurrence_key)
         await api(
-          `/calendar/events/${form.series_id}/occurrences/${encodeURIComponent(form.occurrence_key)}/cancel`,
+          `/calendar/events/${form.series_id}/occurrences/${encodeURIComponent(form.occurrence_key).replace(/%3A/gi, ':')}/cancel`,
           'POST',
           { expected_version: form.version },
           { 'Idempotency-Key': crypto.randomUUID() },

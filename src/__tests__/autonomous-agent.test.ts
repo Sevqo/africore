@@ -417,3 +417,37 @@ test('User profile picture, custom agent @username, and Discord-style Work Discu
     'Agent must synthesize strategic sales & customer growth reasoning instead of a generic KPI readout',
   );
 });
+
+test('Agent harness supports separate multi-conversation threads with conversation_id and overview grouping', async () => {
+  const runA = await api(`/api/v1/organizations/${businessOrg1}/agent/runs`, 'POST', {
+    prompt: 'Analyze my business performance',
+    currency: 'KES',
+    conversation_id: 'conv_q4_review',
+    conversation_title: 'Q4 Performance Review',
+  });
+  assert.equal(runA.status, 201);
+  assert.equal(runA.data.conversation_id, 'conv_q4_review');
+  assert.equal(runA.data.conversation_title, 'Q4 Performance Review');
+
+  const runB = await api(`/api/v1/organizations/${businessOrg1}/agent/runs`, 'POST', {
+    prompt: 'Check low stock inventory levels',
+    currency: 'KES',
+    conversation_id: 'conv_stock_audit',
+    conversation_title: 'Stock Audit',
+  });
+  assert.equal(runB.status, 201);
+  assert.equal(runB.data.conversation_id, 'conv_stock_audit');
+  assert.equal(runB.data.conversation_title, 'Stock Audit');
+
+  const overview = await api(`/api/v1/organizations/${businessOrg1}/agent/overview`);
+  assert.equal(overview.status, 200);
+  assert.ok(Array.isArray(overview.data.conversations));
+  const convA = overview.data.conversations.find((c: any) => c.id === 'conv_q4_review');
+  const convB = overview.data.conversations.find((c: any) => c.id === 'conv_stock_audit');
+  assert.ok(convA, 'Overview must include conv_q4_review thread');
+  assert.ok(convB, 'Overview must include conv_stock_audit thread');
+  assert.equal(convA.title, 'Q4 Performance Review');
+  assert.equal(convB.title, 'Stock Audit');
+  assert.equal(convA.message_count, 1);
+  assert.equal(convB.message_count, 1);
+});

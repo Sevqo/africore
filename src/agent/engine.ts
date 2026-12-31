@@ -367,9 +367,24 @@ export async function runAgent(
     crossDevBridgeEnabled: policy.cross_dev_bridge_enabled,
   });
 
-  // Check if this actor has a recent unresolved `needs_input` slot-filling prompt (<30 min old)
+  const runId = randomUUID();
+  const conversationId = d.conversation_id || `conv_${runId}`;
+  const existingConvRun = existingRuns.find(
+    (r) => r.actor === a.actor && r.conversation_id === conversationId && r.conversation_title,
+  );
+  const rawTitle =
+    d.conversation_title?.trim() ||
+    existingConvRun?.conversation_title ||
+    d.prompt.replace(/\s+/g, ' ').trim().slice(0, 64);
+  const conversationTitle = rawTitle.length >= 64 ? rawTitle.slice(0, 61) + '…' : rawTitle;
+
+  // Check if this actor has a recent unresolved `needs_input` slot-filling prompt (<30 min old) in THIS conversation
   const sortedActorRuns = existingRuns
-    .filter((r) => r.actor === a.actor)
+    .filter(
+      (r) =>
+        r.actor === a.actor &&
+        (!d.conversation_id || (r.conversation_id || `conv_${r.id}`) === conversationId),
+    )
     .sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)));
   const latestActorRun = sortedActorRuns[0];
   let activePendingIntent: any = null;
@@ -418,7 +433,6 @@ export async function runAgent(
     crossDevBridgeEnabled: policy.cross_dev_bridge_enabled,
   });
 
-  const runId = randomUUID();
   const promptSealed = seal(d.prompt, sealCtx(a, 'run', runId));
 
   // Mark prior `needs_input` run as resolved once the user replies!
@@ -435,6 +449,8 @@ export async function runAgent(
         engine: plan.engine || 'python_autonomous_agent_v2',
         workspace_kind: plan.boundary.source_kind,
         actor: a.actor,
+        conversation_id: conversationId,
+        conversation_title: conversationTitle,
         idempotency_key: idempotencyKey,
         fingerprint,
         prompt_sealed: promptSealed,
@@ -493,6 +509,8 @@ export async function runAgent(
         engine: plan.engine || 'python_autonomous_agent_v2',
         workspace_kind: plan.boundary.source_kind,
         actor: a.actor,
+        conversation_id: conversationId,
+        conversation_title: conversationTitle,
         idempotency_key: idempotencyKey,
         fingerprint,
         prompt_sealed: promptSealed,
@@ -648,6 +666,8 @@ export async function runAgent(
       engine: plan.engine || 'python_autonomous_agent_v2',
       workspace_kind: plan.boundary.source_kind,
       actor: a.actor,
+      conversation_id: conversationId,
+      conversation_title: conversationTitle,
       idempotency_key: idempotencyKey,
       fingerprint,
       prompt_sealed: promptSealed,
@@ -1047,7 +1067,7 @@ export async function getAgentOverview(a: Access) {
   const [policy, billing, runs, approvals, routines, memory, memberOverride] = await Promise.all([
     getAgentPolicy(a),
     getAgentBillingSummary(a),
-    listAgentRuns(a, 20),
+    listAgentRuns(a, 60),
     listAgentApprovals(a),
     listAgentRoutines(a),
     listAgentMemory(a),
@@ -1079,6 +1099,56 @@ export async function getAgentOverview(a: Access) {
     policy.floating_agent_roles,
   );
 
+  // Group runs into distinct conversations (like threads in an AI harness)
+  const convMap = new Map<
+    string,
+    {
+      id: string;
+      title: string;
+      updated_at: string;
+      created_at: string;
+      message_count: number;
+      last_status: string;
+      preview: string;
+    }
+  >();
+  for (const r of runs) {
+    const cid = String(r.conversation_id || `conv_${r.id}`);
+    const existing = convMap.get(cid);
+    const title =
+      String(r.conversation_title || r.prompt || 'Agent conversation')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 64) || 'Agent conversation';
+    if (!existing) {
+      convMap.set(cid, {
+        id: cid,
+        title,
+        updated_at: String(r.created_at || ''),
+        created_at: String(r.created_at || ''),
+        message_count: 1,
+        last_status: String(r.status || 'completed'),
+        preview: String(r.summary || r.prompt || '').slice(0, 120),
+      });
+    } else {
+      existing.message_count += 1;
+      if (String(r.created_at || '') < existing.created_at) {
+        existing.created_at = String(r.created_at || '');
+        if (!r.conversation_title && r.prompt) {
+          existing.title = String(r.prompt).replace(/\s+/g, ' ').trim().slice(0, 64);
+        }
+      }
+      if (String(r.created_at || '') > existing.updated_at) {
+        existing.updated_at = String(r.created_at || '');
+        existing.last_status = String(r.status || 'completed');
+        existing.preview = String(r.summary || r.prompt || '').slice(0, 120);
+      }
+    }
+  }
+  const conversations = [...convMap.values()].sort((x, y) =>
+    y.updated_at.localeCompare(x.updated_at),
+  );
+
   return {
     agent_name: 'AfriCore Python Autonomous Agent',
     runtime: 'python3',
@@ -1099,6 +1169,7 @@ export async function getAgentOverview(a: Access) {
     billing,
     tools,
     runs,
+    conversations,
     approvals,
     pending_approvals_count: approvals.filter((item: any) => item.status === 'pending').length,
     routines,
@@ -1108,6 +1179,7 @@ export async function getAgentOverview(a: Access) {
 }
 
 function formatRun(a: Access, row: any) {
+  const prompt = decodePrompt(a, row);
   return {
     id: row.id,
     org_id: row.org_id,
@@ -1115,7 +1187,11 @@ function formatRun(a: Access, row: any) {
     engine: row.engine || 'python_autonomous_agent_v1',
     workspace_kind: row.workspace_kind,
     actor: row.actor,
-    prompt: decodePrompt(a, row),
+    conversation_id: row.conversation_id || `conv_${row.id}`,
+    conversation_title:
+      row.conversation_title ||
+      (prompt ? prompt.replace(/\s+/g, ' ').trim().slice(0, 64) : 'Agent conversation'),
+    prompt,
     status: row.status,
     isolation_boundary: row.isolation_boundary || {},
     target_workspace_id: row.target_workspace_id,

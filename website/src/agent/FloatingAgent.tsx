@@ -73,6 +73,7 @@ export function FloatingAgent({
   const [minimizedForSandbox, setMinimizedForSandbox] = useState(false);
   const [overview, setOverview] = useState<any>(null);
   const [prompt, setPrompt] = useState('');
+  const [activeConvId, setActiveConvId] = useState<string>(() => 'conv_' + crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -90,6 +91,7 @@ export function FloatingAgent({
   const [usedVoice, setUsedVoice] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const initializedConv = useRef(false);
 
   const multimodal = useMultimodalInput(
     api,
@@ -108,6 +110,8 @@ export function FloatingAgent({
 
   useEffect(() => {
     closeAllSandbox();
+    initializedConv.current = false;
+    setActiveConvId('conv_' + crypto.randomUUID());
   }, [workspaceId, workspaceKind, closeAllSandbox]);
 
   async function refresh() {
@@ -115,6 +119,13 @@ export function FloatingAgent({
     try {
       const data = await api('/agent/overview');
       setOverview(data);
+      if (!initializedConv.current) {
+        initializedConv.current = true;
+        const latestConv =
+          data?.conversations?.[0]?.id ||
+          (data?.runs?.[0] ? String(data.runs[0].conversation_id || `conv_${data.runs[0].id}`) : '');
+        if (latestConv) setActiveConvId(latestConv);
+      }
       setError('');
     } catch (e) {
       setError((e as Error).message);
@@ -148,6 +159,7 @@ export function FloatingAgent({
             : usedVoice
               ? 'voice'
               : 'text';
+      const existingTitle = (overview?.conversations || []).find((c: any) => c.id === activeConvId)?.title;
       const run = await api(
         '/agent/runs',
         'POST',
@@ -158,6 +170,8 @@ export function FloatingAgent({
           stage_in_sandbox: true,
           input_modality: modality,
           attachments: multimodal.attachments,
+          conversation_id: activeConvId,
+          conversation_title: existingTitle || effectivePrompt.replace(/\s+/g, ' ').trim().slice(0, 60),
         },
         { 'Idempotency-Key': crypto.randomUUID() },
       );
@@ -385,6 +399,52 @@ export function FloatingAgent({
                   )}
                 </div>
 
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    marginBottom: 8,
+                  }}
+                >
+                  <select
+                    aria-label="Select agent conversation"
+                    value={activeConvId}
+                    onChange={(e) => setActiveConvId(e.target.value)}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      minHeight: 32,
+                      padding: '4px 8px',
+                      borderRadius: 7,
+                      border: '1px solid #d1d5db',
+                      background: '#ffffff',
+                      fontSize: 12,
+                    }}
+                  >
+                    {!(overview?.conversations || []).some((c: any) => c.id === activeConvId) && (
+                      <option value={activeConvId}>New chat</option>
+                    )}
+                    {(overview?.conversations || []).map((c: any) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title} ({c.message_count})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    style={{ minHeight: 32, padding: '4px 10px', fontSize: 12, flexShrink: 0 }}
+                    onClick={() => {
+                      setActiveConvId('conv_' + crypto.randomUUID());
+                      setPrompt('');
+                      setError('');
+                    }}
+                  >
+                    + New chat
+                  </button>
+                </div>
+
                 <div className="agent-quick-chips" aria-label="Quick agent actions">
                   {(FLOAT_PROMPTS[workspaceKind] || FLOAT_PROMPTS.business).map((item) => (
                     <button
@@ -447,7 +507,12 @@ export function FloatingAgent({
               </article>
             ))}
 
-            {runs.slice(0, 5).map((run: any) => (
+            {runs
+              .filter((r: any) => String(r.conversation_id || `conv_${r.id}`) === activeConvId)
+              .sort((a: any, b: any) =>
+                String(a.created_at || '').localeCompare(String(b.created_at || '')),
+              )
+              .map((run: any) => (
               <article
                 key={run.id}
                 className={

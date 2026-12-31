@@ -1792,6 +1792,412 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+/* ==========================================================================
+ * Team Chat — Channel Directory, Chat Bubbles, AI Agent Cards & Composer Bar
+ * ========================================================================== */
+.m-chat-channel-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 11px 13px;
+  min-height: 54px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+  transition: background 110ms ease;
+}
+
+.m-chat-channel-row:last-child {
+  border-bottom: 0;
+}
+
+.m-chat-channel-row:active {
+  background: var(--bg-surface);
+}
+
+.m-chat-channel-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+}
+
+.m-chat-channel-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.m-chat-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 12px;
+}
+
+.m-chat-day-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 4px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.m-chat-day-divider::before,
+.m-chat-day-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.m-chat-day-divider > span {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+
+.m-chat-msg-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.m-chat-msg-wrap.is-self {
+  align-items: flex-end;
+}
+
+.m-chat-msg-wrap.is-peer {
+  align-items: flex-start;
+}
+
+.m-chat-msg-wrap.is-agent {
+  align-items: stretch;
+}
+
+.m-chat-bubble-self {
+  max-width: 86%;
+  padding: 10px 13px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--fg);
+  text-align: left;
+}
+
+.m-chat-bubble-peer {
+  max-width: 88%;
+  padding: 10px 13px;
+  border-radius: 14px 14px 14px 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--fg);
+  text-align: left;
+  box-shadow: var(--shadow-hero);
+}
+
+.m-chat-card-agent {
+  width: 100%;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-left: 3px solid var(--accent);
+  box-shadow: var(--shadow-hero);
+  overflow: hidden;
+  text-align: left;
+}
+
+.m-chat-card-agent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elevated));
+  border-bottom: 1px solid var(--border);
+}
+
+.m-chat-card-agent-body {
+  padding: 11px 13px;
+}
+
+.m-chat-agent-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.m-chat-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  padding: 0 2px;
+}
+
+.m-chat-peer-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 5px;
+}
+
+.m-chat-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--brand-blue-soft);
+  color: var(--brand-blue);
+}
+
+.m-chat-avatar.is-agent {
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+}
+
+.m-chat-reply-quote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  padding: 4px 9px;
+  border-left: 2.5px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  background: var(--bg-surface);
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Rich Structured Message Typography */
+.m-rich-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg);
+  word-break: break-word;
+}
+
+.m-rich-spacer {
+  height: 4px;
+}
+
+.m-rich-p {
+  margin: 0;
+}
+
+.m-rich-heading {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--fg);
+  letter-spacing: -0.01em;
+}
+
+.m-rich-heading:first-child {
+  margin-top: 0;
+}
+
+.m-rich-bullet {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-left: 2px;
+}
+
+.m-rich-bullet-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-top: 8px;
+  flex-shrink: 0;
+}
+
+.m-rich-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.m-rich-step-num {
+  min-width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+  font-size: 11px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  margin-top: 1px;
+  flex-shrink: 0;
+}
+
+.m-rich-bullet-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.m-rich-code {
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.m-rich-link {
+  color: var(--brand-blue);
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.m-mention-chip {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-weight: 600;
+  background: var(--brand-blue-soft);
+  color: var(--brand-blue);
+}
+
+.m-mention-chip.is-agent {
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+}
+
+/* Fixed Sticky Channel Composer Bar (Fixes photo-4.jpg red-circled area) */
+.m-composer-pill {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  transition: border-color 140ms ease;
+}
+
+.m-composer-pill:focus-within {
+  border-color: var(--accent);
+}
+
+.m-composer-tool {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.m-composer-tool:active,
+.m-composer-tool.is-active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--accent-fg);
+}
+
+.m-composer-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  max-height: 112px;
+  padding: 7px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  outline: none;
+  resize: none;
+  font-size: 16px;
+  line-height: 1.38;
+}
+
+.m-composer-input::placeholder {
+  color: var(--fg-muted);
+}
+
+.m-composer-send {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+
+.m-composer-send:disabled {
+  background: var(--bg-surface-hover);
+  color: var(--fg-muted);
+  opacity: 0.7;
+}
+
+.m-composer-suggest {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 4px;
+  margin-bottom: 8px;
+  box-shadow: var(--shadow-float);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.m-composer-suggest-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: var(--radius-xs);
+  text-align: left;
+  font-size: 13px;
+}
+
+.m-composer-suggest-row:active {
+  background: var(--bg-surface);
+}
+
 @keyframes mFadeIn {
   from {
     opacity: 0;
