@@ -12,11 +12,22 @@ import {
 import { all, change, create, get } from '../operations/store';
 import { financialSnapshot } from '../operations/intelligence';
 import { notify } from '../operations/automation';
-import { authorize, insert, read, visible } from './store';
+import { authorize, insert, read, update as updateErp, visible } from './store';
 import { calendarEvents } from '../apps/phase3';
 import { workProjects } from './work';
 import { getAgentPolicy, runAgent } from '../agent/engine';
 import { runPythonAgent } from '../agent/python-bridge';
+
+async function ensureChatAccess(a: Access, write = false): Promise<string> {
+  if (a.api) return fail(403, 'Human workspace session required for team chat');
+  const m = await dbGet('SELECT role FROM ac_memberships WHERE org_id=? AND user_id=?', [
+    a.org,
+    a.actor,
+  ]);
+  if (!m) return fail(403, 'Current workspace membership required');
+  if (write && m.role === 'viewer') return fail(403, 'Write permission required to post in chat');
+  return String(m.role);
+}
 
 export const workChannelCreateInput = z
   .object({
@@ -29,11 +40,42 @@ export const workChannelCreateInput = z
   })
   .strict();
 
+export const workChannelUpdateInput = z
+  .object({
+    name: z.string().trim().min(2).max(50).optional(),
+    category: z.string().trim().min(2).max(32).optional(),
+    topic: z.string().trim().max(300).optional(),
+    icon: z
+      .enum(['hash', 'megaphone', 'book', 'lifebuoy', 'bolt', 'grid', 'layers', 'users'])
+      .optional(),
+  })
+  .strict();
+
+export const workChannelAttachmentInput = z
+  .object({
+    name: z.string().trim().min(1).max(160),
+    mime: z.string().trim().min(3).max(80),
+    size_bytes: z.number().int().min(0).max(512_000),
+    data_url: z
+      .string()
+      .max(600_000)
+      .refine(
+        (v) =>
+          v.startsWith('data:image/') ||
+          v.startsWith('data:application/pdf') ||
+          v.startsWith('data:text/') ||
+          v.startsWith('https://'),
+        'Unsupported attachment URL scheme',
+      ),
+  })
+  .strict();
+
 export const workChannelMessageInput = z
   .object({
     body: z.string().trim().min(1).max(6000),
     reply_to: z.string().uuid().nullable().default(null),
     mentions: z.array(z.string().uuid()).max(30).default([]),
+    attachments: z.array(workChannelAttachmentInput).max(4).default([]),
     currency: z.enum(['KES', 'USD', 'EUR', 'GBP', 'UGX', 'TZS', 'RWF']).default('KES'),
   })
   .strict();
@@ -200,23 +242,42 @@ async function buildProjectChannels(a: Access, countsByChannel: Map<string, numb
 }
 
 export async function listWorkChannels(a: Access) {
-  await authorize(a, 'work');
-  const [channels, allMessages, orgRow, policy, members, eventsRes] = await Promise.all([
+  await ensureChatAccess(a, false);
+  const policy = await getAgentPolicy(a);
+  const [channels, allMessages, readRows, orgRow, members, eventsRes] = await Promise.all([
     ensureDefaultChannels(a),
     all(a, 'work_channel_message'),
+    all(a, 'work_channel_read'),
     dbGet('SELECT id, name FROM ac_organizations WHERE id=?', [a.org]),
-    getAgentPolicy(a),
-    loadWorkspaceMembersWithAvatars(a.org),
+    loadWorkspaceMembersWithAvatars(a.org, policy.agent_handle),
     calendarEvents(a).catch(() => ({ data: [] })),
   ]);
 
-  const countsByChannel = new Map<string, number>();
-  for (const msg of allMessages) {
-    const cid = String(msg.channel_id || '');
-    countsByChannel.set(cid, (countsByChannel.get(cid) || 0) + 1);
+  const readCursorByChannel = new Map<string, string>();
+  for (const r of readRows) {
+    if (String(r.user_id || '') === a.actor && r.channel_id) {
+      readCursorByChannel.set(String(r.channel_id), String(r.last_read_at || ''));
+    }
   }
 
-  const projectChannels = await buildProjectChannels(a, countsByChannel);
+  const countsByChannel = new Map<string, number>();
+  const unreadByChannel = new Map<string, number>();
+  for (const msg of allMessages) {
+    if (msg.deleted) continue;
+    const cid = String(msg.channel_id || '');
+    countsByChannel.set(cid, (countsByChannel.get(cid) || 0) + 1);
+    const lastRead = readCursorByChannel.get(cid) || '';
+    if (String(msg.author_id || '') !== a.actor && (!lastRead || String(msg.created_at || '') > lastRead)) {
+      unreadByChannel.set(cid, (unreadByChannel.get(cid) || 0) + 1);
+    }
+  }
+
+  const projectChannels = (await buildProjectChannels(a, countsByChannel).catch(() => [])).map(
+    (pc: any) => ({
+      ...pc,
+      unread_count: unreadByChannel.get(pc.id) || 0,
+    }),
+  );
 
   // Build 1:1 Direct Message channels for teammates with active DM history or quick DM access
   const dmChannels: any[] = [];
@@ -237,6 +298,7 @@ export async function listWorkChannels(a: Access) {
       peer_role: peer.role,
       peer_avatar_url: peer.avatar_url || '',
       message_count: countsByChannel.get(dmId) || 0,
+      unread_count: unreadByChannel.get(dmId) || 0,
       position: 200 + idx,
       created_at: new Date().toISOString(),
     });
@@ -256,6 +318,7 @@ export async function listWorkChannels(a: Access) {
       topic: c.topic || '',
       icon: c.icon || 'hash',
       message_count: countsByChannel.get(c.id) || 0,
+      unread_count: unreadByChannel.get(c.id) || 0,
       created_at: c.created_at,
     }))
     .concat(projectChannels)
@@ -283,7 +346,7 @@ export async function listWorkChannels(a: Access) {
 }
 
 export async function createWorkChannel(a: Access, input: unknown) {
-  await authorize(a, 'work', undefined, true);
+  await ensureChatAccess(a, true);
   const d = workChannelCreateInput.parse(input);
   const existing = await ensureDefaultChannels(a);
   const slug = slugifyChannel(d.name);
@@ -308,11 +371,64 @@ export async function createWorkChannel(a: Access, input: unknown) {
     topic: row.topic,
     icon: row.icon,
     message_count: 0,
+    unread_count: 0,
     created_at: row.created_at,
   };
 }
 
-async function resolveChannelOrProject(a: Access, channelId: string) {
+export async function updateWorkChannel(a: Access, channelId: string, input: unknown) {
+  const role = await ensureChatAccess(a, true);
+  if (!['owner', 'admin', 'operations'].includes(role)) {
+    return fail(403, 'Owner, admin, or operations role required to edit channel settings');
+  }
+  if (channelId.startsWith('dm:') || channelId.startsWith('project:')) {
+    return fail(400, 'Direct message and project channels cannot be edited here');
+  }
+  const d = workChannelUpdateInput.parse(input);
+  const existing = await ensureDefaultChannels(a);
+  const target = existing.find((c) => c.id === channelId || c.slug === channelId);
+  if (!target) return fail(404, 'Discussion channel not found');
+  const nextSlug = d.name ? slugifyChannel(d.name) : target.slug;
+  if (d.name && existing.some((c) => c.id !== target.id && c.slug === nextSlug)) {
+    return fail(409, `Channel #${nextSlug} already exists`);
+  }
+  const updated = await change(a, target, {
+    ...(d.name ? { slug: nextSlug, name: nextSlug } : {}),
+    ...(d.category ? { category: d.category.toUpperCase() } : {}),
+    ...(d.topic !== undefined ? { topic: d.topic } : {}),
+    ...(d.icon ? { icon: d.icon } : {}),
+  });
+  await audit(a.org, a.actor, 'work.channel.updated', updated.id);
+  return {
+    id: updated.id,
+    slug: updated.slug,
+    name: updated.name,
+    category: updated.category,
+    topic: updated.topic,
+    icon: updated.icon,
+  };
+}
+
+export async function markWorkChannelRead(a: Access, channelId: string) {
+  await ensureChatAccess(a, false);
+  const channel = await resolveChannelOrProject(a, channelId);
+  if (!channel) return fail(404, 'Discussion channel not found');
+  const stamp = new Date().toISOString();
+  const rows = await all(a, 'work_channel_read');
+  const existing = rows.find((r) => r.user_id === a.actor && r.channel_id === channel.id);
+  if (existing) {
+    await change(a, existing, { last_read_at: stamp });
+  } else {
+    await create(a, 'work_channel_read', {
+      user_id: a.actor,
+      channel_id: channel.id,
+      last_read_at: stamp,
+    });
+  }
+  return { channel_id: channel.id, last_read_at: stamp };
+}
+
+async function resolveChannelOrProject(a: Access, channelId: string, agentHandle?: string) {
   if (channelId.startsWith('dm:')) {
     const parts = channelId.split(':');
     if (parts.length !== 3) return null;
@@ -321,7 +437,7 @@ async function resolveChannelOrProject(a: Access, channelId: string) {
     if (!sorted.includes(a.actor) || u1 === u2) {
       return fail(403, 'Direct message channel is private to its two participants');
     }
-    const members = await loadWorkspaceMembersWithAvatars(a.org);
+    const members = await loadWorkspaceMembersWithAvatars(a.org, agentHandle);
     const peerId = sorted[0] === a.actor ? sorted[1] : sorted[0];
     const peer = members.find((m) => m.id === peerId);
     if (!peer) return fail(404, 'Direct message participant not found in this workspace');
@@ -388,6 +504,11 @@ async function loadCombinedChannelHistory(a: Access, resolved: NonNullable<Await
     author_username: '',
     reply_to: em.data?.reply_to || null,
     mentions: Array.isArray(em.data?.mentions) ? em.data.mentions : [],
+    attachments: Array.isArray(em.data?.attachments) ? em.data.attachments : [],
+    reactions: em.data?.reactions && typeof em.data.reactions === 'object' ? em.data.reactions : {},
+    pinned: !!em.data?.pinned,
+    edited_at: em.data?.edited_at || null,
+    deleted: !!em.data?.deleted,
     agent_run: null,
     created_at: em.created_at,
   }));
@@ -397,21 +518,43 @@ async function loadCombinedChannelHistory(a: Access, resolved: NonNullable<Await
   );
 }
 
-export async function listWorkChannelMessages(a: Access, channelId: string) {
-  await authorize(a, 'work');
-  const channel = await resolveChannelOrProject(a, channelId);
+export async function listWorkChannelMessages(
+  a: Access,
+  channelId: string,
+  opts?: { q?: string; before?: string; limit?: number },
+) {
+  await ensureChatAccess(a, false);
+  const policy = await getAgentPolicy(a);
+  const channel = await resolveChannelOrProject(a, channelId, policy.agent_handle);
   if (!channel) return fail(404, 'Discussion channel not found');
 
-  const [channelMsgsRaw, members, policy] = await Promise.all([
+  const [channelMsgsRaw, members] = await Promise.all([
     loadCombinedChannelHistory(a, channel),
-    loadWorkspaceMembersWithAvatars(a.org),
-    getAgentPolicy(a),
+    loadWorkspaceMembersWithAvatars(a.org, policy.agent_handle),
   ]);
 
   const memberById = new Map(members.map((m) => [m.id, m]));
-  const channelMsgs = channelMsgsRaw.filter((m: any) => !m.deleted).slice(-150);
-  const byId = new Map(channelMsgs.map((m) => [m.id, m]));
-  const formatted = channelMsgs.map((m) =>
+  const visibleMsgs = channelMsgsRaw.filter((m: any) => !m.deleted);
+  const byId = new Map(visibleMsgs.map((m) => [m.id, m]));
+
+  const query = String(opts?.q || '').trim().toLowerCase();
+  const beforeIso = String(opts?.before || '').trim();
+  const limit = Math.max(10, Math.min(200, Number(opts?.limit || 150)));
+
+  let filtered = visibleMsgs;
+  if (query) {
+    filtered = filtered.filter((m: any) => {
+      const author = memberById.get(String(m.author_id || ''));
+      const hay = `${m.body || ''} ${author?.display_name || ''} ${author?.username || ''}`.toLowerCase();
+      return hay.includes(query);
+    });
+  }
+  if (beforeIso) {
+    filtered = filtered.filter((m: any) => String(m.created_at || '') < beforeIso);
+  }
+  const hasMore = filtered.length > limit;
+  const page = filtered.slice(-limit);
+  const formatted = page.map((m) =>
     formatChannelMessage(m, memberById, byId, policy, a.actor),
   );
 
@@ -428,6 +571,8 @@ export async function listWorkChannelMessages(a: Access, channelId: string) {
       handle: policy.agent_handle,
       display_name: policy.agent_display_name,
     },
+    has_more: hasMore,
+    total_count: visibleMsgs.length,
     data: formatted,
   };
 }
@@ -454,6 +599,9 @@ function formatChannelMessage(
       emoji,
       count: users.length,
       reacted: viewerActorId ? users.includes(viewerActorId) : false,
+      reactors: users
+        .slice(0, 12)
+        .map((uid) => memberById.get(uid)?.display_name || 'Member'),
     }));
 
   return {
@@ -486,6 +634,7 @@ function formatChannelMessage(
         }
       : null,
     mentions: Array.isArray(m.mentions) ? m.mentions : [],
+    attachments: Array.isArray(m.attachments) ? m.attachments : [],
     reactions,
     pinned: !!m.pinned,
     edited_at: m.edited_at || null,
@@ -530,19 +679,18 @@ function messageMentionsAgent(body: string, agentHandle: string): boolean {
 }
 
 export async function postWorkChannelMessage(a: Access, channelId: string, input: unknown) {
-  await authorize(a, 'work', undefined, true);
-  if (a.api) return fail(403, 'Human workspace session required for channel discussions');
+  await ensureChatAccess(a, true);
   const d = workChannelMessageInput.parse(input);
-  const channel = await resolveChannelOrProject(a, channelId);
+  const policy = await getAgentPolicy(a);
+  const channel = await resolveChannelOrProject(a, channelId, policy.agent_handle);
   if (!channel) return fail(404, 'Discussion channel not found');
 
   if (channel.project_id) {
     await authorize(a, 'work', channel.project_id, true);
   }
 
-  const [members, policy, channelHistory] = await Promise.all([
-    loadWorkspaceMembersWithAvatars(a.org),
-    getAgentPolicy(a),
+  const [members, channelHistory] = await Promise.all([
+    loadWorkspaceMembersWithAvatars(a.org, policy.agent_handle),
     loadCombinedChannelHistory(a, channel),
   ]);
   const memberById = new Map(members.map((m) => [m.id, m]));
@@ -575,6 +723,9 @@ export async function postWorkChannelMessage(a: Access, channelId: string, input
         task_id: null,
         reply_to: d.reply_to,
         mentions: validProjMentions,
+        attachments: d.attachments,
+        reactions: {},
+        pinned: false,
         author_id: a.actor,
       },
       { root: channel.project_id, parent: d.reply_to },
@@ -589,6 +740,9 @@ export async function postWorkChannelMessage(a: Access, channelId: string, input
       author_username: author?.username || 'member',
       reply_to: d.reply_to,
       mentions: [...mentionedMemberIds],
+      attachments: d.attachments,
+      reactions: {},
+      pinned: false,
       agent_run: null,
       created_at: erpMsg.created_at,
     };
@@ -602,6 +756,7 @@ export async function postWorkChannelMessage(a: Access, channelId: string, input
       author_username: author?.username || 'member',
       reply_to: d.reply_to,
       mentions: [...mentionedMemberIds],
+      attachments: d.attachments,
       agent_run: null,
     });
   }
@@ -855,23 +1010,72 @@ export async function postWorkChannelMessage(a: Access, channelId: string, input
   };
 }
 
+async function resolveEditableChannelMessage(
+  a: Access,
+  channel: NonNullable<Awaited<ReturnType<typeof resolveChannelOrProject>>>,
+  messageId: string,
+): Promise<
+  | { store: 'ac2'; msg: any }
+  | { store: 'erp'; erpObj: any; msg: any }
+  | null
+> {
+  try {
+    const msg = await get(a, messageId, 'work_channel_message');
+    if (msg.channel_id === channel.id && !msg.deleted) {
+      return { store: 'ac2', msg };
+    }
+  } catch {
+    // Fall through to project work_message lookup
+  }
+  if (channel.project_id) {
+    try {
+      const erpObj = await read(a, messageId, 'work_message');
+      if (erpObj.root_id === channel.project_id && !erpObj.data?.deleted) {
+        return {
+          store: 'erp',
+          erpObj,
+          msg: {
+            id: erpObj.id,
+            channel_id: channel.id,
+            body: String(erpObj.data?.body || ''),
+            is_agent: false,
+            author_id: String(erpObj.data?.author_id || erpObj.owner_id || ''),
+            reply_to: erpObj.data?.reply_to || null,
+            mentions: Array.isArray(erpObj.data?.mentions) ? erpObj.data.mentions : [],
+            attachments: Array.isArray(erpObj.data?.attachments) ? erpObj.data.attachments : [],
+            reactions:
+              erpObj.data?.reactions && typeof erpObj.data.reactions === 'object'
+                ? erpObj.data.reactions
+                : {},
+            pinned: !!erpObj.data?.pinned,
+            edited_at: erpObj.data?.edited_at || null,
+            created_at: erpObj.created_at,
+          },
+        };
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export async function toggleWorkChannelReaction(
   a: Access,
   channelId: string,
   messageId: string,
   input: unknown,
 ) {
-  await authorize(a, 'work', undefined, true);
-  if (a.api) return fail(403, 'Human workspace session required');
+  await ensureChatAccess(a, true);
   const d = z.object({ emoji: z.string().trim().min(1).max(16) }).strict().parse(input);
-  const channel = await resolveChannelOrProject(a, channelId);
+  const policy = await getAgentPolicy(a);
+  const channel = await resolveChannelOrProject(a, channelId, policy.agent_handle);
   if (!channel) return fail(404, 'Discussion channel not found');
-  const msg = await get(a, messageId, 'work_channel_message');
-  if (msg.channel_id !== channel.id || msg.deleted) {
-    return fail(404, 'Channel message not found');
-  }
+  const found = await resolveEditableChannelMessage(a, channel, messageId);
+  if (!found) return fail(404, 'Channel message not found');
+
   const reactions: Record<string, string[]> =
-    msg.reactions && typeof msg.reactions === 'object' ? { ...msg.reactions } : {};
+    found.msg.reactions && typeof found.msg.reactions === 'object' ? { ...found.msg.reactions } : {};
   const list = Array.isArray(reactions[d.emoji]) ? [...reactions[d.emoji]] : [];
   const idx = list.indexOf(a.actor);
   if (idx >= 0) list.splice(idx, 1);
@@ -879,13 +1083,27 @@ export async function toggleWorkChannelReaction(
   if (list.length === 0) delete reactions[d.emoji];
   else reactions[d.emoji] = list;
 
-  const updated = await change(a, msg, { reactions });
-  const [members, policy] = await Promise.all([
-    loadWorkspaceMembersWithAvatars(a.org),
-    getAgentPolicy(a),
+  let updatedMsg: any;
+  if (found.store === 'ac2') {
+    updatedMsg = await change(a, found.msg, { reactions });
+  } else {
+    const saved = await updateErp(
+      a,
+      found.erpObj,
+      { ...found.erpObj.data, reactions },
+      {},
+      'work_message_reacted',
+    );
+    updatedMsg = { ...found.msg, reactions: saved.data.reactions };
+  }
+
+  const [members, history] = await Promise.all([
+    loadWorkspaceMembersWithAvatars(a.org, policy.agent_handle),
+    loadCombinedChannelHistory(a, channel),
   ]);
   const memberById = new Map(members.map((m) => [m.id, m]));
-  return formatChannelMessage(updated, memberById, new Map(), policy, a.actor);
+  const byId = new Map(history.map((m) => [m.id, m]));
+  return formatChannelMessage(updatedMsg, memberById, byId, policy, a.actor);
 }
 
 export async function updateWorkChannelMessage(
@@ -894,8 +1112,7 @@ export async function updateWorkChannelMessage(
   messageId: string,
   input: unknown,
 ) {
-  await authorize(a, 'work', undefined, true);
-  if (a.api) return fail(403, 'Human workspace session required');
+  await ensureChatAccess(a, true);
   const d = z
     .object({
       body: z.string().trim().min(1).max(6000).optional(),
@@ -903,29 +1120,45 @@ export async function updateWorkChannelMessage(
     })
     .strict()
     .parse(input);
-  const channel = await resolveChannelOrProject(a, channelId);
+  const policy = await getAgentPolicy(a);
+  const channel = await resolveChannelOrProject(a, channelId, policy.agent_handle);
   if (!channel) return fail(404, 'Discussion channel not found');
-  const msg = await get(a, messageId, 'work_channel_message');
-  if (msg.channel_id !== channel.id || msg.deleted) {
-    return fail(404, 'Channel message not found');
-  }
+  const found = await resolveEditableChannelMessage(a, channel, messageId);
+  if (!found) return fail(404, 'Channel message not found');
+
   const isAdmin = ['owner', 'admin'].includes(a.role);
-  if (d.body !== undefined && msg.author_id !== a.actor) {
+  if (d.body !== undefined && found.msg.author_id !== a.actor) {
     return fail(403, 'Only the original author can edit a message');
   }
-  if (d.pinned !== undefined && msg.author_id !== a.actor && !isAdmin) {
+  if (d.pinned !== undefined && found.msg.author_id !== a.actor && !isAdmin) {
     return fail(403, 'Author or workspace owner/admin required to pin messages');
   }
-  const updated = await change(a, msg, {
+  const patch = {
     ...(d.body !== undefined ? { body: d.body, edited_at: new Date().toISOString() } : {}),
     ...(d.pinned !== undefined ? { pinned: d.pinned } : {}),
-  });
-  const [members, policy] = await Promise.all([
-    loadWorkspaceMembersWithAvatars(a.org),
-    getAgentPolicy(a),
+  };
+
+  let updatedMsg: any;
+  if (found.store === 'ac2') {
+    updatedMsg = await change(a, found.msg, patch);
+  } else {
+    const saved = await updateErp(
+      a,
+      found.erpObj,
+      { ...found.erpObj.data, ...patch },
+      {},
+      'work_message_updated',
+    );
+    updatedMsg = { ...found.msg, ...patch, body: saved.data.body };
+  }
+
+  const [members, history] = await Promise.all([
+    loadWorkspaceMembersWithAvatars(a.org, policy.agent_handle),
+    loadCombinedChannelHistory(a, channel),
   ]);
   const memberById = new Map(members.map((m) => [m.id, m]));
-  return formatChannelMessage(updated, memberById, new Map(), policy, a.actor);
+  const byId = new Map(history.map((m) => [m.id, m]));
+  return formatChannelMessage(updatedMsg, memberById, byId, policy, a.actor);
 }
 
 export async function deleteWorkChannelMessage(
@@ -933,19 +1166,28 @@ export async function deleteWorkChannelMessage(
   channelId: string,
   messageId: string,
 ) {
-  await authorize(a, 'work', undefined, true);
-  if (a.api) return fail(403, 'Human workspace session required');
-  const channel = await resolveChannelOrProject(a, channelId);
+  await ensureChatAccess(a, true);
+  const policy = await getAgentPolicy(a);
+  const channel = await resolveChannelOrProject(a, channelId, policy.agent_handle);
   if (!channel) return fail(404, 'Discussion channel not found');
-  const msg = await get(a, messageId, 'work_channel_message');
-  if (msg.channel_id !== channel.id || msg.deleted) {
-    return fail(404, 'Channel message not found');
-  }
+  const found = await resolveEditableChannelMessage(a, channel, messageId);
+  if (!found) return fail(404, 'Channel message not found');
+
   const isAdmin = ['owner', 'admin'].includes(a.role);
-  if (msg.author_id !== a.actor && !isAdmin) {
+  if (found.msg.author_id !== a.actor && !isAdmin) {
     return fail(403, 'Author or workspace owner/admin required to delete a message');
   }
-  await change(a, msg, { deleted: true, pinned: false });
+  if (found.store === 'ac2') {
+    await change(a, found.msg, { deleted: true, pinned: false });
+  } else {
+    await updateErp(
+      a,
+      found.erpObj,
+      { ...found.erpObj.data, deleted: true, pinned: false },
+      { status: 'deleted' },
+      'work_message_deleted',
+    );
+  }
   await audit(a.org, a.actor, 'work.channel_message.deleted', messageId);
   return { deleted: true, id: messageId };
 }

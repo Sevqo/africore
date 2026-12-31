@@ -7,6 +7,7 @@ import {
   Home,
   MessageSquare,
   Moon,
+  Package,
   Search,
   ShoppingBag,
   Sun,
@@ -115,6 +116,7 @@ function AuthenticatedMobileApp({
   const [tab, setTab] = useState<BusinessTab>('home');
   const [prevTab, setPrevTab] = useState<Exclude<BusinessTab, 'agent'>>('home');
   const [ordersSegment, setOrdersSegment] = useState<OrdersSegment>('orders');
+  const [ordersStatusFilter, setOrdersStatusFilter] = useState<string>('all');
   const [catalogSegment, setCatalogSegment] = useState<CatalogSegment>('products');
   const [activeModule, setActiveModule] = useState<ModuleView>(null);
   const [inChatChannel, setInChatChannel] = useState(false);
@@ -122,6 +124,7 @@ function AuthenticatedMobileApp({
   const [autoCreateCustomer, setAutoCreateCustomer] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [focusedNotifTick, setFocusedNotifTick] = useState(0);
 
   // Account-synced workspace apps preloaded at the shell level
   const [workspaceApps, setWorkspaceApps] = useState<any[] | null>(null);
@@ -190,6 +193,23 @@ function AuthenticatedMobileApp({
     window.addEventListener('africore:access-changed', onAccessChanged);
     return () => window.removeEventListener('africore:access-changed', onAccessChanged);
   }, []);
+
+  // Support browser Back button inside mobile tabs/modules
+  useEffect(() => {
+    const onPopState = (ev: PopStateEvent) => {
+      const state = ev.state as { mobileTab?: BusinessTab; mobileModule?: ModuleView } | null;
+      if (state && state.mobileTab) {
+        setTab(state.mobileTab);
+        setActiveModule(state.mobileModule ?? null);
+      } else if (activeModule) {
+        setActiveModule(null);
+      } else if (tab !== 'home') {
+        setTab('home');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [activeModule, tab]);
 
   const workspace = useMemo(() => {
     if (demo) return demoOrg ? { ...demoOrg, kind: 'business', role: 'owner' } : account?.workspace;
@@ -260,10 +280,29 @@ function AuthenticatedMobileApp({
     };
   }, [orgApi, scope]);
 
+  const pushNavState = useCallback((nextTab: BusinessTab, nextModule: ModuleView) => {
+    try {
+      window.history.pushState(
+        { mobileTab: nextTab, mobileModule: nextModule },
+        '',
+        window.location.pathname + window.location.search,
+      );
+    } catch {
+      // ignore restricted history environments
+    }
+  }, []);
+
   function openTab(next: BusinessTab) {
     if (next !== 'agent') setPrevTab(next);
+    const nextMod = next !== 'apps' ? null : activeModule;
     if (next !== 'apps') setActiveModule(null);
+    if (next !== tab) pushNavState(next, nextMod);
     setTab(next);
+  }
+
+  function selectModule(mod: ModuleView) {
+    if (mod !== activeModule) pushNavState('apps', mod);
+    setActiveModule(mod);
   }
 
   const commandItems = useMemo<CommandItem[]>(() => {
@@ -277,7 +316,19 @@ function AuthenticatedMobileApp({
         action: () => {
           openTab('orders');
           setOrdersSegment('invoices');
+          setOrdersStatusFilter('all');
           setAutoCreateOrder('invoice');
+        },
+      },
+      {
+        id: 'act-pay',
+        label: 'AfriCore Pay Orchestrator',
+        sub: 'Stripe, Paystack, M-Pesa, links, routing & refunds',
+        category: 'Action',
+        icon: 'finance',
+        action: () => {
+          openTab('orders');
+          setOrdersSegment('payments');
         },
       },
       {
@@ -300,6 +351,7 @@ function AuthenticatedMobileApp({
         action: () => {
           openTab('orders');
           setOrdersSegment('orders');
+          setOrdersStatusFilter('all');
           setAutoCreateOrder('order');
         },
       },
@@ -323,7 +375,7 @@ function AuthenticatedMobileApp({
         icon: 'accounting',
         action: () => {
           openTab('apps');
-          setActiveModule('expenses');
+          selectModule('expenses');
         },
       },
       {
@@ -333,6 +385,17 @@ function AuthenticatedMobileApp({
         category: 'Action',
         icon: 'work',
         action: () => openTab('chat'),
+      },
+      {
+        id: 'act-database',
+        label: 'Database Manager',
+        sub: 'Neon isolation, backups, clone & sandbox reset',
+        category: 'System',
+        icon: 'settings',
+        action: () => {
+          openTab('apps');
+          selectModule('database');
+        },
       },
       {
         id: 'act-agent',
@@ -350,7 +413,7 @@ function AuthenticatedMobileApp({
         icon: 'settings',
         action: () => {
           openTab('apps');
-          setActiveModule('settings');
+          selectModule('settings');
         },
       },
     ];
@@ -380,7 +443,7 @@ function AuthenticatedMobileApp({
           setCatalogSegment('inventory');
         } else {
           openTab('apps');
-          setActiveModule(app.id as ModuleView);
+          selectModule(app.id as ModuleView);
         }
       },
     }));
@@ -397,20 +460,31 @@ function AuthenticatedMobileApp({
     if (target === 'new-invoice') {
       openTab('orders');
       setOrdersSegment('invoices');
+      setOrdersStatusFilter('all');
       setAutoCreateOrder('invoice');
     } else if (target === 'new-order') {
       openTab('orders');
       setOrdersSegment('orders');
+      setOrdersStatusFilter('all');
       setAutoCreateOrder('order');
     } else if (target === 'pos') {
       openTab('orders');
       setOrdersSegment('pos');
+    } else if (target === 'payments') {
+      openTab('orders');
+      setOrdersSegment('payments');
     } else if (target === 'orders') {
       openTab('orders');
       setOrdersSegment('orders');
-    } else if (target === 'invoices' || target === 'overdue') {
+      setOrdersStatusFilter('all');
+    } else if (target === 'invoices') {
       openTab('orders');
       setOrdersSegment('invoices');
+      setOrdersStatusFilter('all');
+    } else if (target === 'overdue') {
+      openTab('orders');
+      setOrdersSegment('invoices');
+      setOrdersStatusFilter('overdue');
     } else if (target === 'new-customer') {
       openTab('catalog');
       setCatalogSegment('customers');
@@ -422,13 +496,13 @@ function AuthenticatedMobileApp({
       openTab('agent');
     } else if (target === 'new-expense') {
       openTab('apps');
-      setActiveModule('expenses');
+      selectModule('expenses');
     } else if (target === 'approvals') {
       openTab('apps');
-      setActiveModule('automations');
+      selectModule('automations');
     } else if (target === 'notifications') {
       openTab('apps');
-      setActiveModule('notifications');
+      selectModule('notifications');
     }
   }
 
@@ -487,7 +561,7 @@ function AuthenticatedMobileApp({
 
   return (
     <div className="m-shell">
-      {/* T3 Code iOS Top Bar: Clean Workspace Pill + Unified Glass Action Capsule */}
+      {/* Top Bar: Clean Workspace Pill + Unified Glass Action Capsule */}
       <header className="m-topbar">
         <button
           type="button"
@@ -498,7 +572,9 @@ function AuthenticatedMobileApp({
           <BrandMark size={24} />
           <span className="m-ws-meta">
             <span className="m-ws-name">{wsName}</span>
-            <span className="m-ws-sub">{demo ? 'Interactive Demo' : wsRole}</span>
+            <span className="m-ws-sub">
+              {demo ? 'Interactive Demo' : `${wsRole} · ${environment}`}
+            </span>
           </span>
           <ChevronDown size={13} color="var(--fg-muted)" />
         </button>
@@ -511,7 +587,7 @@ function AuthenticatedMobileApp({
               aria-label="Quick search"
               onClick={() => setCommandOpen(true)}
             >
-              <Search size={15.5} />
+              <Search size={16} />
             </button>
           )}
           <button
@@ -519,11 +595,15 @@ function AuthenticatedMobileApp({
             className="m-cluster-btn"
             aria-label="Notifications"
             onClick={() => {
-              openTab('apps');
-              setActiveModule('notifications');
+              if (workspace.kind === 'business') {
+                openTab('apps');
+                selectModule('notifications');
+              } else {
+                setFocusedNotifTick((n) => n + 1);
+              }
             }}
           >
-            <Bell size={15.5} />
+            <Bell size={16} />
             {unreadCount > 0 && (
               <span className="m-badge-dot">{unreadCount > 9 ? '9+' : unreadCount}</span>
             )}
@@ -534,7 +614,7 @@ function AuthenticatedMobileApp({
             aria-label="Toggle dark or light mode"
             onClick={theme.toggle}
           >
-            {theme.resolved === 'dark' ? <Sun size={15.5} /> : <Moon size={15.5} />}
+            {theme.resolved === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
           </button>
         </div>
       </header>
@@ -554,6 +634,7 @@ function AuthenticatedMobileApp({
           onSignOut={handleSignOut}
           onOpenWorkspaces={() => navigateMobile('/app/workspaces')}
           userEmail={userEmail}
+          openNotificationsTick={focusedNotifTick}
         />
       ) : (
         orgApi && (
@@ -584,6 +665,7 @@ function AuthenticatedMobileApp({
                   scope={scope}
                   currency={currency}
                   initialSegment={ordersSegment}
+                  initialStatusFilter={ordersStatusFilter}
                   autoOpenCreate={autoCreateOrder}
                   onClearAutoCreate={() => setAutoCreateOrder(null)}
                 />
@@ -627,7 +709,7 @@ function AuthenticatedMobileApp({
                   appsError={appsError}
                   onRefreshApps={refreshApps}
                   activeModule={activeModule}
-                  onSelectModule={setActiveModule}
+                  onSelectModule={selectModule}
                   onOpenCoreTab={(targetTab, sub) => {
                     setActiveModule(null);
                     openTab(targetTab);
@@ -642,21 +724,22 @@ function AuthenticatedMobileApp({
               )}
             </main>
 
-            {/* Compact (-20%) T3 Code iOS Floating Glass Dock: Home · Chat · Orders · Apps + Detached Agent */}
+            {/* Labeled Floating Glass Dock: Home · Chat · Orders · Catalog · Apps + Detached AI FAB */}
             {tab !== 'agent' && !(tab === 'chat' && inChatChannel) && (
               <>
                 <div className="m-dock-fade" aria-hidden="true" />
                 <div className="m-dock-wrap">
-                  <nav className="m-dock-pill" aria-label="Primary navigation">
+                  <nav className="m-dock-pill cols-5" aria-label="Primary navigation">
                     {(
                       [
                         ['home', 'Home', Home],
-                        ['chat', 'Team Chat', MessageSquare],
+                        ['chat', 'Chat', MessageSquare],
                         ['orders', 'Orders', ShoppingBag],
+                        ['catalog', 'Catalog', Package],
                         ['apps', 'Apps', Grid2x2],
-                      ] as [Exclude<BusinessTab, 'agent' | 'catalog'>, string, typeof Home][]
+                      ] as [Exclude<BusinessTab, 'agent'>, string, typeof Home][]
                     ).map(([id, label, IconComp]) => {
-                      const isActive = tab === id || (id === 'apps' && tab === 'catalog');
+                      const isActive = tab === id;
                       return (
                         <button
                           key={id}
@@ -666,7 +749,8 @@ function AuthenticatedMobileApp({
                           aria-current={isActive ? 'page' : undefined}
                           onClick={() => openTab(id)}
                         >
-                          <IconComp size={18} strokeWidth={isActive ? 2.15 : 1.75} />
+                          <IconComp size={17} strokeWidth={isActive ? 2.2 : 1.75} />
+                          <span className="m-dock-label">{label}</span>
                         </button>
                       );
                     })}
@@ -678,7 +762,8 @@ function AuthenticatedMobileApp({
                     aria-label="Open AfriCore AI Agent"
                     onClick={() => openTab('agent')}
                   >
-                    <Bot size={18.5} strokeWidth={1.85} />
+                    <Bot size={18} strokeWidth={1.9} />
+                    <span className="m-dock-label">AI</span>
                   </button>
                 </div>
               </>

@@ -20,6 +20,8 @@ import {
   SUPPORTED_CURRENCIES,
 } from '../lib/format';
 import { RevenueChart, type ChartPoint } from '../components/RevenueChart';
+import { BottomSheet } from '../components/BottomSheet';
+import { StatusPill } from '../components/StatusPill';
 
 export type QuickActionTarget =
   | 'new-invoice'
@@ -33,7 +35,8 @@ export type QuickActionTarget =
   | 'inventory'
   | 'notifications'
   | 'orders'
-  | 'invoices';
+  | 'invoices'
+  | 'payments';
 
 export function HomeTab({
   api,
@@ -59,6 +62,8 @@ export function HomeTab({
   const [lowStockCount, setLowStockCount] = useState(0);
   const [chartMode, setChartMode] = useState<'line' | 'bar'>('line');
   const [refreshTick, setRefreshTick] = useState(0);
+  const [inspectRow, setInspectRow] = useState<{ kind: 'invoice' | 'order'; row: any } | null>(null);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -157,6 +162,26 @@ export function HomeTab({
     ];
   }, [intel, invoices, inflows]);
 
+  async function quickIssueOrConfirm() {
+    if (!inspectRow) return;
+    setBusy(true);
+    setError('');
+    try {
+      const path =
+        inspectRow.kind === 'invoice'
+          ? `/records/invoices/${inspectRow.row.id}`
+          : `/records/orders/${inspectRow.row.id}`;
+      const nextStatus = inspectRow.kind === 'invoice' ? 'issued' : 'confirmed';
+      const updated = await api(path, 'PATCH', { status: nextStatus });
+      setInspectRow({ ...inspectRow, row: updated });
+      setRefreshTick((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
       {error && (
@@ -170,29 +195,21 @@ export function HomeTab({
       <section className="m-hero-card">
         <div className="m-hero-top">
           <span className="m-hero-label">Confirmed inflows</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <button
               type="button"
               className="m-icon-btn"
-              style={{ width: 26, height: 26 }}
+              style={{ width: 36, height: 36 }}
               aria-label={chartMode === 'line' ? 'Switch to bar chart' : 'Switch to line chart'}
               onClick={() => setChartMode((m) => (m === 'line' ? 'bar' : 'line'))}
             >
-              {chartMode === 'line' ? <BarChart2 size={12} /> : <TrendingUp size={12} />}
+              {chartMode === 'line' ? <BarChart2 size={15} /> : <TrendingUp size={15} />}
             </button>
             <select
               aria-label="Display currency"
+              className="m-select-pill"
               value={currency}
               onChange={(e) => onCurrencyChange(e.target.value)}
-              style={{
-                background: 'var(--bg-surface)',
-                border: '1px solid var(--border)',
-                borderRadius: 999,
-                padding: '0 8px',
-                fontSize: 11.5,
-                fontWeight: 600,
-                height: 26,
-              }}
             >
               {SUPPORTED_CURRENCIES.map((c) => (
                 <option key={c} value={c}>
@@ -203,11 +220,11 @@ export function HomeTab({
             <button
               type="button"
               className="m-icon-btn"
-              style={{ width: 26, height: 26 }}
+              style={{ width: 36, height: 36 }}
               aria-label="Refresh dashboard"
               onClick={() => setRefreshTick((n) => n + 1)}
             >
-              <RefreshCw size={11.5} />
+              <RefreshCw size={14} />
             </button>
           </div>
         </div>
@@ -219,7 +236,7 @@ export function HomeTab({
           <div className="m-hero-delta">
             <span
               className="tabular"
-              style={{ color: net >= 0 ? 'var(--fg-secondary)' : 'var(--danger)' }}
+              style={{ color: net >= 0 ? 'var(--accent-fg)' : 'var(--danger)' }}
             >
               Net {net >= 0 ? '+' : ''}
               {formatMoney(net, currency)}
@@ -230,7 +247,7 @@ export function HomeTab({
 
         <RevenueChart points={chartPoints} mode={chartMode} currency={currency} />
 
-        {/* Embedded hairline stats — zero extra cards */}
+        {/* Embedded hairline stats */}
         <div className="m-hero-stats">
           <button
             type="button"
@@ -259,46 +276,53 @@ export function HomeTab({
         </div>
       </section>
 
-      {/* Monochrome T3 Code Quick Action Pills */}
+      {/* Quick Action Pills */}
       <div className="m-pill-row" aria-label="Quick actions">
         <button
           type="button"
-          className="m-action-pill"
+          className="m-action-pill is-primary"
           onClick={() => onNavigateAction('new-invoice')}
         >
-          <FilePlus2 size={13} /> Invoice
+          <FilePlus2 size={14} /> Invoice
+        </button>
+        <button
+          type="button"
+          className="m-action-pill"
+          onClick={() => onNavigateAction('payments')}
+        >
+          <CreditCard size={14} /> AfriCore Pay
         </button>
         <button
           type="button"
           className="m-action-pill"
           onClick={() => onNavigateAction('pos')}
         >
-          <CreditCard size={13} /> POS
+          <ShoppingBag size={14} /> POS
         </button>
         <button
           type="button"
           className="m-action-pill"
           onClick={() => onNavigateAction('new-order')}
         >
-          <ShoppingBag size={13} /> Order
+          <Package size={14} /> Order
         </button>
         <button
           type="button"
           className="m-action-pill"
           onClick={() => onNavigateAction('new-expense')}
         >
-          <Wallet size={13} /> Expense
+          <Wallet size={14} /> Expense
         </button>
         <button
           type="button"
           className="m-action-pill"
           onClick={() => onNavigateAction('new-customer')}
         >
-          <UserPlus size={13} /> Customer
+          <UserPlus size={14} /> Customer
         </button>
       </div>
 
-      {/* Subtle Attention Pills (Only when overdue / approvals / low stock exist) */}
+      {/* Attention Pills */}
       {(overdue > 0 || approvalsCount > 0 || lowStockCount > 0) && (
         <div className="m-pill-row" aria-label="Needs attention">
           {overdue > 0 && (
@@ -307,7 +331,7 @@ export function HomeTab({
               className="m-action-pill is-danger"
               onClick={() => onNavigateAction('overdue')}
             >
-              <AlertTriangle size={12} /> Overdue {formatMoney(overdue, currency)}
+              <AlertTriangle size={13} /> Overdue {formatMoney(overdue, currency)}
             </button>
           )}
           {approvalsCount > 0 && (
@@ -325,13 +349,13 @@ export function HomeTab({
               className="m-action-pill is-warn"
               onClick={() => onNavigateAction('inventory')}
             >
-              <Package size={12} /> {lowStockCount} low stock
+              <Package size={13} /> {lowStockCount} low stock
             </button>
           )}
         </div>
       )}
 
-      {/* Flat Embedded Recent Invoices */}
+      {/* Recent Invoices */}
       <section className="m-section">
         <div className="m-section-head">
           <h3 className="m-section-title">Recent invoices</h3>
@@ -340,7 +364,7 @@ export function HomeTab({
             className="m-section-link"
             onClick={() => onNavigateAction('invoices')}
           >
-            All <ChevronRight size={13} />
+            All <ChevronRight size={14} />
           </button>
         </div>
 
@@ -364,7 +388,7 @@ export function HomeTab({
                   key={inv.id}
                   type="button"
                   className="m-flat-row"
-                  onClick={() => onNavigateAction('invoices')}
+                  onClick={() => setInspectRow({ kind: 'invoice', row: inv })}
                 >
                   <div className="m-row-main">
                     <div className="m-row-title">
@@ -390,7 +414,7 @@ export function HomeTab({
         )}
       </section>
 
-      {/* Flat Embedded Recent Orders */}
+      {/* Recent Orders */}
       {orders.length > 0 && (
         <section className="m-section">
           <div className="m-section-head">
@@ -400,7 +424,7 @@ export function HomeTab({
               className="m-section-link"
               onClick={() => onNavigateAction('orders')}
             >
-              All <ChevronRight size={13} />
+              All <ChevronRight size={14} />
             </button>
           </div>
           <div className="m-flat-list">
@@ -412,7 +436,7 @@ export function HomeTab({
                   key={ord.id}
                   type="button"
                   className="m-flat-row"
-                  onClick={() => onNavigateAction('orders')}
+                  onClick={() => setInspectRow({ kind: 'order', row: ord })}
                 >
                   <div className="m-row-main">
                     <div className="m-row-title">
@@ -438,6 +462,75 @@ export function HomeTab({
           </div>
         </section>
       )}
+
+      {/* Inline Record Quick-View Sheet */}
+      <BottomSheet
+        open={Boolean(inspectRow)}
+        title={
+          inspectRow?.row?.number ||
+          inspectRow?.row?.reference ||
+          (inspectRow?.kind === 'invoice' ? 'Invoice Details' : 'Order Details')
+        }
+        onClose={() => setInspectRow(null)}
+      >
+        {inspectRow && (
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <StatusPill status={inspectRow.row.status} />
+              <strong className="mono" style={{ fontSize: 22 }}>
+                {formatMoney(inspectRow.row.total_minor, inspectRow.row.currency || currency)}
+              </strong>
+            </div>
+            <div className="m-kv-list">
+              <div className="m-kv-row">
+                <span className="m-kv-label">Customer</span>
+                <span className="m-kv-value">{resolveCustomer(inspectRow.row) || '—'}</span>
+              </div>
+              <div className="m-kv-row">
+                <span className="m-kv-label">Issued</span>
+                <span className="m-kv-value">
+                  {formatShortDate(inspectRow.row.issue_date || inspectRow.row.created_at)}
+                </span>
+              </div>
+              {inspectRow.row.due_date && (
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Due date</span>
+                  <span className="m-kv-value">{formatShortDate(inspectRow.row.due_date)}</span>
+                </div>
+              )}
+            </div>
+            <div className="m-btn-row">
+              {inspectRow.row.status === 'draft' && (
+                <button
+                  type="button"
+                  className="m-btn m-btn-accent"
+                  style={{ flex: 1 }}
+                  disabled={busy}
+                  onClick={() => void quickIssueOrConfirm()}
+                >
+                  {busy
+                    ? 'Updating…'
+                    : inspectRow.kind === 'invoice'
+                      ? 'Issue Invoice'
+                      : 'Confirm Order'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="m-btn m-btn-secondary"
+                style={{ flex: 1 }}
+                onClick={() => {
+                  const kind = inspectRow.kind;
+                  setInspectRow(null);
+                  onNavigateAction(kind === 'invoice' ? 'invoices' : 'orders');
+                }}
+              >
+                Open {inspectRow.kind === 'invoice' ? 'Invoices' : 'Orders'}
+              </button>
+            </div>
+          </>
+        )}
+      </BottomSheet>
     </>
   );
 }

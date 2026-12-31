@@ -33,6 +33,7 @@ export function OrdersTab({
   scope,
   currency,
   initialSegment = 'orders',
+  initialStatusFilter = 'all',
   autoOpenCreate,
   onClearAutoCreate,
 }: {
@@ -40,12 +41,13 @@ export function OrdersTab({
   scope: string;
   currency: string;
   initialSegment?: OrdersSegment;
+  initialStatusFilter?: string;
   autoOpenCreate?: 'order' | 'invoice' | null;
   onClearAutoCreate?: () => void;
 }) {
   const [segment, setSegment] = useState<OrdersSegment>(initialSegment);
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
   const [rows, setRows] = useState<any[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -62,6 +64,10 @@ export function OrdersTab({
   }, [initialSegment]);
 
   useEffect(() => {
+    setStatusFilter(initialStatusFilter);
+  }, [initialStatusFilter]);
+
+  useEffect(() => {
     if (autoOpenCreate) {
       setSegment(autoOpenCreate === 'invoice' ? 'invoices' : 'orders');
       setCreateOpen(autoOpenCreate);
@@ -70,7 +76,7 @@ export function OrdersTab({
   }, [autoOpenCreate, onClearAutoCreate]);
 
   useEffect(() => {
-    if (segment === 'pos') return;
+    if (segment === 'pos' || segment === 'payments') return;
     let alive = true;
     setLoading(true);
     setError('');
@@ -80,9 +86,7 @@ export function OrdersTab({
         ? `/records/orders?limit=60${query ? '&q=' + encodeURIComponent(query) : ''}`
         : segment === 'invoices'
           ? `/records/invoices?limit=60${query ? '&q=' + encodeURIComponent(query) : ''}`
-          : segment === 'quotations'
-            ? `/sales/quotations?limit=60`
-            : `/payments?limit=60`;
+          : `/sales/quotations?limit=60`;
 
     Promise.allSettled([api(path), api('/records/customers?limit=100')]).then(([main, cust]) => {
       if (!alive) return;
@@ -188,10 +192,13 @@ export function OrdersTab({
 
     try {
       if (createOpen === 'quote') {
+        const dueDate = String(fd.due_date || plusDaysISO(14));
         await api('/sales/quotations', 'POST', {
           customer_id: String(fd.customer_id),
           currency: cur,
-          valid_until: String(fd.due_date || plusDaysISO(14)),
+          issue_date: todayISO(),
+          due_date: dueDate,
+          valid_until: dueDate,
           items: [
             {
               description: String(fd.description || 'Line item').trim(),
@@ -199,6 +206,8 @@ export function OrdersTab({
               unit_price_minor: unitPriceMinor,
             },
           ],
+          discount_minor: 0,
+          tax_bps: 0,
           notes: String(fd.notes || '').trim(),
         });
         setNotice('Quotation created.');

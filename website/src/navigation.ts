@@ -126,3 +126,21 @@ export const productSections = [
     ],
   },
 ];
+
+export const footerGroups: Record<string, [string, string][]> = {
+  Capabilities: [
+    ['Browse all 26 apps', '/apps'],
+    ['Browse all 37 services', '/products'],
+    ['Finance & Payments', '/products#finance-payments'],
+    ['Commerce & Customers', '/products#commerce-customers'],
+    ['Inventory & Supply', '/products#inventory-supply'],
+    ['People, Work & Documents', '/products#people-work'],
+    ['Intelligence & Automation', '/products#intelligence-automation'],
+    ['Business Identity & Trust', '/products#identity-trust'],
+    ['Data, APIs & Integrations', '/products#data-integrations'],
+  ],
+  Solutions: groups.Solutions,
+  Developers: groups.Developers,
+  Resources: groups.Resources,
+  Company: groups.Company,
+};

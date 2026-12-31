@@ -134,4 +134,17 @@ export function initialsOf(name?: string | null): string {
     .join('');
 }
 
-export const SUPPORTED_CURRENCIES = ['KES', 'UGX', 'TZS', 'RWF', 'NGN', 'GHS', 'ZAR', 'USD', 'EUR', 'GBP'];
+export function localIsoWithOffset(dateStr: string, timeStr = '09:00'): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const [hh, mm] = timeStr.split(':').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0);
+  if (Number.isNaN(dt.getTime())) return `${dateStr}T${timeStr}:00Z`;
+  const offsetMin = -dt.getTimezoneOffset();
+  const sign = offsetMin >= 0 ? '+' : '-';
+  const abs = Math.abs(offsetMin);
+  const oh = String(Math.floor(abs / 60)).padStart(2, '0');
+  const om = String(abs % 60).padStart(2, '0');
+  return `${dateStr}T${timeStr}:00${sign}${oh}:${om}`;
+}
+
+export const SUPPORTED_CURRENCIES = ['KES', 'USD', 'EUR', 'GBP', 'UGX', 'TZS', 'RWF'];

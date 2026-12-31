@@ -4,8 +4,10 @@ import {
   deleteWorkChannelMessage,
   listWorkChannelMessages,
   listWorkChannels,
+  markWorkChannelRead,
   postWorkChannelMessage,
   toggleWorkChannelReaction,
+  updateWorkChannel,
   updateWorkChannelMessage,
 } from './work-discussions';
 import {
@@ -896,10 +898,34 @@ erp.post(
     res.status(201).json(await createWorkChannel(await access(req, 'operations'), req.body)),
   ),
 );
+erp.patch(
+  '/organizations/:org/work/channels/:channelId',
+  route(async (req, res) =>
+    res.json(
+      await updateWorkChannel(
+        await access(req, 'operations'),
+        String(req.params.channelId),
+        req.body,
+      ),
+    ),
+  ),
+);
+erp.post(
+  '/organizations/:org/work/channels/:channelId/read',
+  route(async (req, res) =>
+    res.json(await markWorkChannelRead(await access(req), String(req.params.channelId))),
+  ),
+);
 erp.get(
   '/organizations/:org/work/channels/:channelId/messages',
   route(async (req, res) =>
-    res.json(await listWorkChannelMessages(await access(req), String(req.params.channelId))),
+    res.json(
+      await listWorkChannelMessages(await access(req), String(req.params.channelId), {
+        q: typeof req.query.q === 'string' ? req.query.q : undefined,
+        before: typeof req.query.before === 'string' ? req.query.before : undefined,
+        limit: req.query.limit ? Number(req.query.limit) : undefined,
+      }),
+    ),
   ),
 );
 erp.post(

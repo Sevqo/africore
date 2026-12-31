@@ -72,6 +72,7 @@ export type ModuleView =
   | 'notifications'
   | 'services'
   | 'team'
+  | 'database'
   | 'settings'
   | 'marketing'
   | 'support'
@@ -143,6 +144,7 @@ const MODULE_TITLES: Record<string, string> = {
   notifications: 'Notifications',
   services: 'Services & Usage',
   team: 'Team & Roles',
+  database: 'Database Manager',
   settings: 'Settings',
   marketing: 'Marketing',
   support: 'Support & Helpdesk',
@@ -165,6 +167,121 @@ const MODULE_TITLES: Record<string, string> = {
   protected_payments: 'Protected Payments',
   webhooks_verify: 'Webhooks & Verification',
 };
+
+const WORKSPACE_ESSENTIALS = [
+  {
+    id: 'pay' as const,
+    label: 'AfriCore Pay',
+    sub: 'Stripe, Paystack, M-Pesa, routing, links & refunds',
+    IconComp: CreditCard,
+    tone: 'tone-green',
+  },
+  {
+    id: 'reconciliation' as const,
+    label: 'Smart Reconciliation',
+    sub: 'Auto-match Pay, M-Pesa & bank inflows',
+    IconComp: RefreshCw,
+    tone: 'tone-green',
+  },
+  {
+    id: 'intelligence' as const,
+    label: 'Financial Intelligence',
+    sub: 'CFO health score, DSO, burn & anomalies',
+    IconComp: Activity,
+    tone: 'tone-blue',
+  },
+  {
+    id: 'forecasts' as const,
+    label: 'Forecasts & Runway',
+    sub: 'Conservative, expected & optimistic scenarios',
+    IconComp: TrendingUp,
+    tone: 'tone-blue',
+  },
+  {
+    id: 'cash_flow' as const,
+    label: 'Cash Flow & Bills',
+    sub: 'O/I/F statement & recurring obligations',
+    IconComp: Wallet,
+    tone: 'tone-green',
+  },
+  {
+    id: 'data_connect' as const,
+    label: 'Data & Connect',
+    sub: 'M-Pesa/Bank CSV import & connectors',
+    IconComp: Database,
+    tone: 'tone-purple',
+  },
+  {
+    id: 'fulfillment' as const,
+    label: 'Fulfillment & POD',
+    sub: 'Shipments, transitions & recipient OTP',
+    IconComp: Truck,
+    tone: 'tone-amber',
+  },
+  {
+    id: 'protected_payments' as const,
+    label: 'Protected Payments',
+    sub: 'Escrow agreements & dispute resolution',
+    IconComp: Lock,
+    tone: 'tone-amber',
+  },
+  {
+    id: 'webhooks_verify' as const,
+    label: 'Webhooks & Verify API',
+    sub: 'Signed event pings & W3C VC verification',
+    IconComp: Webhook,
+    tone: 'tone-purple',
+  },
+  {
+    id: 'expenses' as const,
+    label: 'Expenses',
+    sub: 'Log costs and inspect outflows',
+    IconComp: Wallet,
+    tone: 'tone-amber',
+  },
+  {
+    id: 'notifications' as const,
+    label: 'Notifications',
+    sub: 'Workspace alerts & activity',
+    IconComp: Bell,
+    tone: 'tone-blue',
+  },
+  {
+    id: 'automations' as const,
+    label: 'Approvals & Automations',
+    sub: 'Pending reviews and workflow runs',
+    IconComp: Shield,
+    tone: 'tone-purple',
+  },
+  {
+    id: 'team' as const,
+    label: 'Team & Roles',
+    sub: 'Members, usernames, and RBAC invites',
+    IconComp: Users,
+    tone: 'tone-blue',
+  },
+  {
+    id: 'database' as const,
+    label: 'Database Manager',
+    sub: 'Neon isolation, backups, clone & sandbox reset',
+    IconComp: Database,
+    tone: 'tone-purple',
+  },
+  {
+    id: 'services' as const,
+    label: 'Services & Usage',
+    sub: 'Manage modular services & limits',
+    IconComp: Plus,
+    tone: 'tone-green',
+  },
+  {
+    id: 'settings' as const,
+    label: 'Settings & Appearance',
+    sub: 'Theme, text size & desktop view',
+    IconComp: Moon,
+    tone: '',
+  },
+];
 
 export function AppsTab({
   api,
@@ -251,7 +368,7 @@ export function AppsTab({
     onSelectModule(appId as ModuleView);
   }
 
-  const { installedApps, availableApps } = useMemo(() => {
+  const { installedApps, availableApps, filteredEssentials } = useMemo(() => {
     const q = query.trim().toLowerCase();
     const source = workspaceApps || [];
     const matches = (a: any) =>
@@ -272,7 +389,14 @@ export function AppsTab({
         a.status !== 'installed' &&
         matches(a),
     );
-    return { installedApps: installed, availableApps: available };
+    const essentials = WORKSPACE_ESSENTIALS.filter(
+      (item) =>
+        !q ||
+        item.label.toLowerCase().includes(q) ||
+        item.sub.toLowerCase().includes(q) ||
+        item.id.toLowerCase().includes(q),
+    );
+    return { installedApps: installed, availableApps: available, filteredEssentials: essentials };
   }, [workspaceApps, query]);
 
   if (activeModule) {
@@ -301,12 +425,12 @@ export function AppsTab({
     <>
       <div className="m-search-row">
         <div className="m-search-box">
-          <Search size={15} />
+          <Search size={16} />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter apps and tools…"
+            placeholder="Filter apps, tools, pay, database…"
           />
         </div>
         <button
@@ -324,103 +448,72 @@ export function AppsTab({
         <div className="m-alert is-error">{installError || appsError}</div>
       )}
 
-      {/* Account-Synced Installed Apps (Flat Cardless T3 Code Rows — NO Install spam!) */}
-      <section className="m-section">
-        <div className="m-section-head">
-          <h3 className="m-section-title">
-            Installed apps{workspaceApps ? ` · ${installedApps.length}` : ''}
-          </h3>
-        </div>
-
-        {!workspaceApps && !appsError ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className="m-skeleton" />
-            <div className="m-skeleton" />
-            <div className="m-skeleton" />
-          </div>
-        ) : installedApps.length === 0 ? (
-          <div className="m-empty">
-            <p className="m-empty-title">
-              {query ? 'No matching installed apps' : 'No apps installed yet'}
-            </p>
-            <span>
-              {query
-                ? 'Try a different keyword.'
-                : 'Install apps below — they sync across desktop and mobile.'}
-            </span>
-          </div>
-        ) : (
-          <div className="m-flat-list">
-            {installedApps.map((app) => (
-              <button
-                key={app.id}
-                type="button"
-                className="m-flat-row"
-                onClick={() => openApp(app.id)}
-              >
-                <span className="m-row-icon">
-                  <AppIcon name={app.id} size={15} />
-                </span>
-                <span className="m-row-main">
-                  <span className="m-row-title">{String(app.name).replace(/^AfriCore\s+/, '')}</span>
-                  <span className="m-row-sub">{app.description}</span>
-                </span>
-                <ChevronRight size={15} color="var(--fg-muted)" />
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Workspace Essentials (Flat Hairline Rows — Zero Cards!) */}
-      {!query && (
+      {/* Account-Synced Installed Apps */}
+      {(!query || installedApps.length > 0) && (
         <section className="m-section">
           <div className="m-section-head">
-            <h3 className="m-section-title">Workspace</h3>
+            <h3 className="m-section-title">
+              Installed apps{workspaceApps ? ` · ${installedApps.length}` : ''}
+            </h3>
+          </div>
+
+          {!workspaceApps && !appsError ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="m-skeleton" />
+              <div className="m-skeleton" />
+              <div className="m-skeleton" />
+            </div>
+          ) : installedApps.length === 0 ? (
+            <div className="m-empty">
+              <p className="m-empty-title">No apps installed yet</p>
+              <span>Install apps below — they sync across desktop and mobile.</span>
+            </div>
+          ) : (
+            <div className="m-flat-list">
+              {installedApps.map((app) => (
+                <button
+                  key={app.id}
+                  type="button"
+                  className="m-flat-row"
+                  onClick={() => openApp(app.id)}
+                >
+                  <span className="m-row-icon tone-blue">
+                    <AppIcon name={app.id} size={16} />
+                  </span>
+                  <span className="m-row-main">
+                    <span className="m-row-title">{String(app.name).replace(/^AfriCore\s+/, '')}</span>
+                    <span className="m-row-sub">{app.description}</span>
+                  </span>
+                  <ChevronRight size={15} color="var(--fg-muted)" />
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Workspace Essentials — Searchable & Toned */}
+      {filteredEssentials.length > 0 && (
+        <section className="m-section">
+          <div className="m-section-head">
+            <h3 className="m-section-title">Workspace tools</h3>
           </div>
           <div className="m-flat-list">
-            <button
-              type="button"
-              className="m-flat-row"
-              onClick={() => onOpenCoreTab('orders', 'payments')}
-            >
-              <span className="m-row-icon">
-                <CreditCard size={15} />
-              </span>
-              <span className="m-row-main">
-                <span className="m-row-title">AfriCore Pay</span>
-                <span className="m-row-sub">
-                  Multi-rail intents, M-Pesa, links, Radar & splits
-                </span>
-              </span>
-              <ChevronRight size={15} color="var(--fg-muted)" />
-            </button>
-            {(
-              [
-                ['reconciliation', 'Smart Reconciliation', 'Auto-match Pay, M-Pesa & bank inflows', RefreshCw],
-                ['intelligence', 'Financial Intelligence', 'CFO health score, DSO, burn & anomalies', Activity],
-                ['forecasts', 'Forecasts & Runway', 'Conservative, expected & optimistic scenarios', TrendingUp],
-                ['cash_flow', 'Cash Flow & Bills', 'O/I/F statement & recurring obligations', Wallet],
-                ['data_connect', 'Data & Connect', 'M-Pesa/Bank CSV import & connectors', Database],
-                ['fulfillment', 'Fulfillment & POD', 'Shipments, transitions & recipient OTP', Truck],
-                ['protected_payments', 'Protected Payments', 'Escrow agreements & dispute resolution', Lock],
-                ['webhooks_verify', 'Webhooks & Verify API', 'Signed event pings & W3C VC verification', Webhook],
-                ['expenses', 'Expenses', 'Log costs and inspect outflows', Wallet],
-                ['notifications', 'Notifications', 'Workspace alerts & activity', Bell],
-                ['automations', 'Approvals & Automations', 'Pending reviews and workflow runs', Shield],
-                ['team', 'Team & Roles', 'Members, usernames, and RBAC invites', Users],
-                ['services', 'Services & Usage', 'Manage modular services & limits', Plus],
-                ['settings', 'Settings & Appearance', 'Theme, text size & desktop view', Moon],
-              ] as const
-            ).map(([id, label, sub, IconComp]) => (
+            {filteredEssentials.map(({ id, label, sub, IconComp, tone }) => (
               <button
                 key={id}
                 type="button"
                 className="m-flat-row"
-                onClick={() => onSelectModule(id)}
+                onClick={() => {
+                  if (id === 'pay') {
+                    onOpenCoreTab('orders', 'payments');
+                  } else {
+                    onSelectModule(id);
+                  }
+                }}
               >
-                <span className="m-row-icon">
-                  <IconComp size={15} />
+                <span className={`m-row-icon${tone ? ' ' + tone : ''}`}>
+                  <IconComp size={16} />
                 </span>
                 <span className="m-row-main">
                   <span className="m-row-title">{label}</span>
@@ -433,7 +526,7 @@ export function AppsTab({
         </section>
       )}
 
-      {/* Only Uninstalled Apps Appear Under "Available to add" */}
+      {/* Uninstalled Apps Available to Add */}
       {workspaceApps && availableApps.length > 0 && (
         <section className="m-section">
           <div className="m-section-head">
@@ -466,6 +559,13 @@ export function AppsTab({
             })}
           </div>
         </section>
+      )}
+
+      {query && installedApps.length === 0 && availableApps.length === 0 && filteredEssentials.length === 0 && (
+        <div className="m-empty">
+          <p className="m-empty-title">No matching apps or tools</p>
+          <span>Try searching for pay, invoices, chat, database, or expenses.</span>
+        </div>
       )}
     </>
   );
@@ -535,6 +635,7 @@ function ModuleSubView({
         if (module === 'notifications') return await api('/notifications');
         if (module === 'services') return await api('/services');
         if (module === 'team') return await api('/team');
+        if (module === 'database') return await api('/database/overview');
         return null;
       } catch (err) {
         if (alive) setError((err as Error).message);
@@ -612,12 +713,71 @@ function ModuleSubView({
     }
   }
 
-  async function toggleService(serviceId: string, active: boolean) {
+  async function toggleService(svc: any, active: boolean) {
+    const serviceId = svc.id || svc.service_id;
     setBusy(true);
     setError('');
     try {
-      await api(`/services/${serviceId}/${active ? 'deactivate' : 'activate'}`, 'POST', {});
-      setNotice(active ? 'Service deactivated.' : 'Service activated.');
+      if (active) {
+        await api(`/services/${serviceId}/deactivate`, 'POST', { confirm: true });
+        setNotice('Service deactivated.');
+      } else {
+        const body = svc.price?.version ? { confirm_price_version: svc.price.version } : {};
+        await api(`/services/${serviceId}/activate`, 'POST', body);
+        setNotice('Service activated.');
+      }
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createDbSnapshot() {
+    setBusy(true);
+    setError('');
+    try {
+      await api('/database/snapshots', 'POST', { label: `Mobile snapshot ${todayISO()}` });
+      setNotice('Workspace database snapshot saved.');
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function downloadDbBackup() {
+    setBusy(true);
+    setError('');
+    try {
+      const bundle = await api('/database/export');
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${workspaceName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'workspace'}-backup-${todayISO()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setNotice('Portable JSON backup exported.');
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resetSandboxDb() {
+    if (!window.confirm('Reset all sandbox workspace data? Production records are never touched.')) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api('/database/sandbox-reset', 'POST', {
+        confirm_phrase: 'RESET SANDBOX',
+        keep_catalog: true,
+      });
+      setNotice('Sandbox workspace cleared.');
       setRevision((n) => n + 1);
     } catch (err) {
       setError((err as Error).message);
@@ -632,7 +792,7 @@ function ModuleSubView({
     <>
       <div className="m-subbar">
         <button type="button" className="m-back-btn" aria-label="Back" onClick={onBack}>
-          <ChevronLeft size={17} />
+          <ChevronLeft size={18} />
         </button>
         <h2 className="m-subbar-title">{headerTitle}</h2>
         {['expenses', 'team'].includes(module) && (
@@ -669,7 +829,7 @@ function ModuleSubView({
                   className={`m-action-pill${themeMode === m ? ' is-active' : ''}`}
                   onClick={() => onThemeChange(m)}
                 >
-                  <IconComp size={13} /> {label}
+                  <IconComp size={14} /> {label}
                 </button>
               ))}
             </div>
@@ -755,7 +915,7 @@ function ModuleSubView({
       ) : module === 'documents' ? (
         <DocumentsMobileView api={api} scope={scope} />
       ) : module === 'commerce' ? (
-        <CommerceMobileView api={api} scope={scope} currency={currency} />
+        <CommerceMobileView api={api} scope={scope} currency={currency} environment={environment} />
       ) : module === 'procurement' ? (
         <ProcurementMobileView api={api} scope={scope} currency={currency} />
       ) : module === 'website' ? (
@@ -776,6 +936,103 @@ function ModuleSubView({
           <div className="m-skeleton" />
           <div className="m-skeleton" />
           <div className="m-skeleton" />
+        </div>
+      ) : module === 'database' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="m-kpi-grid">
+            <div className="m-kpi-tile">
+              <span className="m-kpi-label">Isolation mode</span>
+              <span className="m-kpi-val" style={{ fontSize: 14 }}>
+                {data?.isolation_mode === 'dedicated_postgres'
+                  ? 'Dedicated Neon'
+                  : data?.isolation_mode === 'shared_neon_rls'
+                    ? 'Neon RLS'
+                    : 'Local SQLite'}
+              </span>
+            </div>
+            <div className="m-kpi-tile">
+              <span className="m-kpi-label">DB Alias</span>
+              <span className="m-kpi-val mono" style={{ fontSize: 13 }}>
+                {data?.db_alias || 'workspace'}
+              </span>
+            </div>
+            <div className="m-kpi-tile">
+              <span className="m-kpi-label">Total records</span>
+              <span className="m-kpi-val">
+                {data?.counts
+                  ? Object.values(data.counts).reduce<number>((sum, n) => sum + Number(n || 0), 0)
+                  : 0}
+              </span>
+            </div>
+            <div className="m-kpi-tile">
+              <span className="m-kpi-label">Snapshots</span>
+              <span className="m-kpi-val">{(data?.snapshots || []).length}</span>
+            </div>
+          </div>
+
+          <div className="m-btn-row">
+            <button
+              type="button"
+              className="m-btn m-btn-primary m-btn-sm"
+              disabled={busy}
+              onClick={() => void createDbSnapshot()}
+            >
+              Create Snapshot
+            </button>
+            <button
+              type="button"
+              className="m-btn m-btn-secondary m-btn-sm"
+              disabled={busy}
+              onClick={() => void downloadDbBackup()}
+            >
+              Export JSON Backup
+            </button>
+            {environment === 'sandbox' && (
+              <button
+                type="button"
+                className="m-btn m-btn-danger m-btn-sm"
+                disabled={busy}
+                onClick={() => void resetSandboxDb()}
+              >
+                Reset Sandbox
+              </button>
+            )}
+          </div>
+
+          {data?.counts && (
+            <section className="m-section">
+              <h3 className="m-section-title">Workspace storage telemetry</h3>
+              <div className="m-kv-list">
+                {Object.entries(data.counts).map(([tbl, count]) => (
+                  <div key={tbl} className="m-kv-row">
+                    <span className="m-kv-label">{tbl.replaceAll('_', ' ')}</span>
+                    <span className="m-kv-value">{String(count)}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section className="m-section">
+            <h3 className="m-section-title">Snapshots</h3>
+            {(data?.snapshots || []).length === 0 ? (
+              <div className="m-empty">No snapshots taken yet.</div>
+            ) : (
+              <div className="m-flat-list">
+                {(data?.snapshots || []).map((snap: any) => (
+                  <div key={snap.id} className="m-flat-row">
+                    <div className="m-row-main">
+                      <div className="m-row-title">{snap.label || 'Snapshot'}</div>
+                      <div className="m-row-sub">
+                        {snap.record_count ?? snap.total_rows ?? 0} rows · {formatShortDate(snap.created_at)}
+                      </div>
+                    </div>
+                    <StatusPill status="active" label="Saved" />
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       ) : module === 'expenses' ? (
         <div className="m-flat-list">
@@ -910,7 +1167,17 @@ function ModuleSubView({
               </div>
             ) : (
               (data?.data || data?.notifications || []).map((n: any) => (
-                <div key={n.id} className="m-flat-row">
+                <button
+                  key={n.id}
+                  type="button"
+                  className="m-flat-row"
+                  onClick={async () => {
+                    if (!n.read_at) {
+                      await api(`/notifications/${n.id}/read`, 'POST', {}).catch(() => {});
+                      setRevision((r) => r + 1);
+                    }
+                  }}
+                >
                   <div className="m-row-main">
                     <div className="m-row-title">{n.title || n.subject || 'Alert'}</div>
                     <div className="m-row-sub" style={{ whiteSpace: 'normal' }}>
@@ -918,7 +1185,7 @@ function ModuleSubView({
                     </div>
                   </div>
                   {!n.read_at && <StatusPill status="new" label="Unread" />}
-                </div>
+                </button>
               ))
             )}
           </div>
@@ -940,7 +1207,7 @@ function ModuleSubView({
                   type="button"
                   disabled={busy}
                   className={`m-btn m-btn-sm ${active ? 'm-btn-secondary' : 'm-btn-accent'}`}
-                  onClick={() => toggleService(svc.id || svc.service_id, active)}
+                  onClick={() => void toggleService(svc, active)}
                 >
                   {active ? 'Active' : 'Enable'}
                 </button>
@@ -953,8 +1220,12 @@ function ModuleSubView({
           {(data?.members || data?.data || []).map((m: any) => (
             <div key={m.user_id || m.id} className="m-flat-row">
               <div className="m-row-main">
-                <div className="m-row-title">{m.name || m.email || m.username || 'Member'}</div>
-                <div className="m-row-sub">{m.email || `@${m.username || 'staff'}`}</div>
+                <div className="m-row-title">
+                  {m.display_name || m.name || m.email || m.username || 'Member'}
+                </div>
+                <div className="m-row-sub">
+                  {m.username ? `@${m.username}` : ''}{m.username && m.email ? ' · ' : ''}{m.email || ''}
+                </div>
               </div>
               <StatusPill status="active" label={m.role || 'member'} />
             </div>

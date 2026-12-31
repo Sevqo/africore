@@ -159,8 +159,18 @@ for (const suffix of [
   'POST /work/projects/:id/updates',
   'POST /work/projects/:id/tasks/:task/recurrence/generate',
   'POST /work/meetings/:id/respond',
+]) {
+  const [method, path] = suffix.split(' '),
+    key = method + ' /organizations/:org' + path;
+  erpRouteKinds[key] = ['business', 'personal', 'developer'];
+  erpPolicies[key] = { services: ['work'] };
+}
+
+for (const suffix of [
   'GET /work/channels',
   'POST /work/channels',
+  'PATCH /work/channels/:channelId',
+  'POST /work/channels/:channelId/read',
   'GET /work/channels/:channelId/messages',
   'POST /work/channels/:channelId/messages',
   'POST /work/channels/:channelId/messages/:messageId/reactions',
@@ -170,7 +180,7 @@ for (const suffix of [
   const [method, path] = suffix.split(' '),
     key = method + ' /organizations/:org' + path;
   erpRouteKinds[key] = ['business', 'personal', 'developer'];
-  erpPolicies[key] = { services: ['work'] };
+  erpPolicies[key] = { services: [] };
 }
 
 for (const suffix of [

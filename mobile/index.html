@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta
@@ -16,9 +16,25 @@
     <link rel="icon" type="image/svg+xml" href="/mobile/icon.svg" />
     <meta
       name="description"
-      content="AfriCore Mobile — run your business, orders, POS, inventory, invoices, team, and autonomous AI agent from your phone."
+      content="AfriCore Mobile — run your business, orders, POS, inventory, invoices, team chat, payments, and AI agent from your phone."
     />
     <title>AfriCore Mobile</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('africore-mobile-theme') || 'dark';
+          var resolved =
+            saved === 'light' || saved === 'dark'
+              ? saved
+              : window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches
+                ? 'light'
+                : 'dark';
+          document.documentElement.setAttribute('data-theme', resolved);
+        } catch (e) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

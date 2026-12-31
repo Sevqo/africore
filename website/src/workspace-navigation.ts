@@ -23,6 +23,7 @@ export const businessNavigationGroups: { label: string; icon: string; items: str
     items: [
       'Overview',
       'Apps',
+      'Team Chat',
       'My Services',
       'Customer Relationships',
       'Products',

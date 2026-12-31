@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   Bot,
+  ChevronLeft,
   Code2,
   Home,
   KeyRound,
@@ -19,6 +20,7 @@ import {
   formatMoney,
   formatShortDate,
   parseMoneyInput,
+  plusDaysISO,
   SUPPORTED_CURRENCIES,
   todayISO,
 } from '../lib/format';
@@ -29,8 +31,8 @@ import { BottomSheet } from '../components/BottomSheet';
 import { StatusPill } from '../components/StatusPill';
 import { AgentTab } from './AgentTab';
 
-type PersonalTab = 'home' | 'money' | 'clients' | 'agent' | 'settings';
-type DevTab = 'home' | 'api' | 'events' | 'agent' | 'settings';
+type PersonalTab = 'home' | 'money' | 'clients' | 'agent' | 'settings' | 'notifications';
+type DevTab = 'home' | 'api' | 'events' | 'agent' | 'settings' | 'notifications';
 
 export function FocusedMobileWorkspace({
   workspace,
@@ -46,6 +48,7 @@ export function FocusedMobileWorkspace({
   onSignOut,
   onOpenWorkspaces,
   userEmail,
+  openNotificationsTick = 0,
 }: {
   workspace: any;
   api: OrgApi;
@@ -60,6 +63,7 @@ export function FocusedMobileWorkspace({
   onSignOut: () => void;
   onOpenWorkspaces: () => void;
   userEmail: string;
+  openNotificationsTick?: number;
 }) {
   const isPersonal = workspace.kind === 'personal';
   const [tab, setTab] = useState<PersonalTab | DevTab>('home');
@@ -67,17 +71,25 @@ export function FocusedMobileWorkspace({
   const [income, setIncome] = useState<any[]>([]);
   const [expenses, setExpenses] = useState<any[]>([]);
   const [invoices, setInvoices] = useState<any[]>([]);
+  const [customers, setCustomers] = useState<any[]>([]);
   const [keys, setKeys] = useState<any[]>([]);
   const [apps, setApps] = useState<any[]>([]);
   const [obligations, setObligations] = useState<any[]>([]);
   const [webhooks, setWebhooks] = useState<any[]>([]);
   const [logs, setLogs] = useState<any[]>([]);
+  const [notifications, setNotifications] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [createOpen, setCreateOpen] = useState<'income' | 'expense' | 'obligation' | 'key' | null>(null);
+  const [createOpen, setCreateOpen] = useState<
+    'income' | 'expense' | 'obligation' | 'client' | 'invoice' | 'key' | 'webhook' | null
+  >(null);
   const [createdSecret, setCreatedSecret] = useState('');
   const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    if (openNotificationsTick > 0) setTab('notifications');
+  }, [openNotificationsTick]);
 
   useEffect(() => {
     let alive = true;
@@ -89,14 +101,18 @@ export function FocusedMobileWorkspace({
         api('/personal-income'),
         api('/expenses'),
         api('/records/invoices?limit=30'),
+        api('/records/customers?limit=50'),
         api('/obligations'),
-      ]).then(([sum, inc, exp, inv, obs]) => {
+        api('/notifications'),
+      ]).then(([sum, inc, exp, inv, cust, obs, notif]) => {
         if (!alive) return;
         if (sum.status === 'fulfilled') setSummary(sum.value);
         if (inc.status === 'fulfilled') setIncome(inc.value?.data || []);
         if (exp.status === 'fulfilled') setExpenses(exp.value?.data || []);
         if (inv.status === 'fulfilled') setInvoices(inv.value?.data || []);
+        if (cust.status === 'fulfilled') setCustomers(cust.value?.data || []);
         if (obs.status === 'fulfilled') setObligations(obs.value?.data || []);
+        if (notif.status === 'fulfilled') setNotifications(notif.value?.data || notif.value?.notifications || []);
         setLoading(false);
       });
     } else {
@@ -105,12 +121,14 @@ export function FocusedMobileWorkspace({
         api('/webhooks'),
         api('/request-logs'),
         api('/records/applications?limit=30'),
-      ]).then(([kRes, wRes, lRes, aRes]) => {
+        api('/notifications'),
+      ]).then(([kRes, wRes, lRes, aRes, notif]) => {
         if (!alive) return;
         if (kRes.status === 'fulfilled') setKeys(kRes.value?.data || []);
         if (wRes.status === 'fulfilled') setWebhooks(wRes.value?.data || []);
         if (lRes.status === 'fulfilled') setLogs(lRes.value?.data || []);
         if (aRes.status === 'fulfilled') setApps(aRes.value?.data || []);
+        if (notif.status === 'fulfilled') setNotifications(notif.value?.data || notif.value?.notifications || []);
         setLoading(false);
       });
     }
@@ -152,6 +170,32 @@ export function FocusedMobileWorkspace({
           category: 'personal',
         });
         setNotice('Recurring bill scheduled.');
+      } else if (createOpen === 'client') {
+        await api('/records/customers', 'POST', {
+          name: String(fd.name || '').trim(),
+          email: String(fd.email || '').trim(),
+          phone: String(fd.phone || '').trim(),
+          status: 'active',
+        });
+        setNotice('Client saved.');
+      } else if (createOpen === 'invoice') {
+        await api('/records/invoices', 'POST', {
+          customer_id: String(fd.customer_id),
+          currency: cur,
+          issue_date: todayISO(),
+          due_date: String(fd.due_date || plusDaysISO(14)),
+          items: [
+            {
+              description: String(fd.description || 'Consulting services').trim(),
+              quantity: 1,
+              unit_price_minor: parseMoneyInput(String(fd.amount || '0'), cur),
+            },
+          ],
+          discount_minor: 0,
+          tax_bps: 0,
+          notes: '',
+        });
+        setNotice('Draft client invoice created.');
       } else if (createOpen === 'key') {
         let appId = apps[0]?.id as string | undefined;
         if (!appId) {
@@ -167,6 +211,12 @@ export function FocusedMobileWorkspace({
         });
         setCreatedSecret(res?.key || res?.token || res?.secret || '');
         setNotice('API key generated. Copy it now — shown once.');
+      } else if (createOpen === 'webhook') {
+        await api('/webhooks', 'POST', {
+          url: String(fd.url || '').trim(),
+          events: ['payment.succeeded', 'invoice.issued', 'order.confirmed'],
+        });
+        setNotice('Webhook endpoint registered.');
       }
       setCreateOpen(null);
       setRevision((n) => n + 1);
@@ -191,6 +241,44 @@ export function FocusedMobileWorkspace({
               {createdSecret}
             </code>
           </div>
+        )}
+
+        {tab === 'notifications' && (
+          <>
+            <div className="m-subbar">
+              <button type="button" className="m-back-btn" aria-label="Back" onClick={() => setTab('home')}>
+                <ChevronLeft size={18} />
+              </button>
+              <h2 className="m-subbar-title">Notifications</h2>
+              <button
+                type="button"
+                className="m-btn m-btn-secondary m-btn-sm"
+                onClick={async () => {
+                  await api('/notifications/read-all', 'POST', {}).catch(() => {});
+                  setRevision((n) => n + 1);
+                }}
+              >
+                Mark all read
+              </button>
+            </div>
+            <div className="m-flat-list">
+              {notifications.length === 0 ? (
+                <div className="m-empty">No notifications right now.</div>
+              ) : (
+                notifications.map((n: any) => (
+                  <div key={n.id} className="m-flat-row">
+                    <div className="m-row-main">
+                      <div className="m-row-title">{n.title || n.subject || 'Alert'}</div>
+                      <div className="m-row-sub" style={{ whiteSpace: 'normal' }}>
+                        {n.body || n.message || formatShortDate(n.created_at)}
+                      </div>
+                    </div>
+                    {!n.read_at && <StatusPill status="new" label="Unread" />}
+                  </div>
+                ))
+              )}
+            </div>
+          </>
         )}
 
         {tab === 'home' && isPersonal && (
@@ -219,17 +307,24 @@ export function FocusedMobileWorkspace({
             <div className="m-pill-row">
               <button
                 type="button"
-                className="m-action-pill"
+                className="m-action-pill is-primary"
                 onClick={() => setCreateOpen('income')}
               >
-                <Plus size={13} /> Log Income
+                <Plus size={14} /> Log Income
               </button>
               <button
                 type="button"
                 className="m-action-pill"
                 onClick={() => setCreateOpen('expense')}
               >
-                <Plus size={13} /> Log Expense
+                <Plus size={14} /> Log Expense
+              </button>
+              <button
+                type="button"
+                className="m-action-pill"
+                onClick={() => setCreateOpen('obligation')}
+              >
+                <Plus size={14} /> Recurring Bill
               </button>
             </div>
           </>
@@ -238,14 +333,14 @@ export function FocusedMobileWorkspace({
         {tab === 'money' && isPersonal && (
           <>
             <div className="m-pill-row">
-              <button type="button" className="m-action-pill" onClick={() => setCreateOpen('income')}>
-                <Plus size={13} /> Income
+              <button type="button" className="m-action-pill is-primary" onClick={() => setCreateOpen('income')}>
+                <Plus size={14} /> Income
               </button>
               <button type="button" className="m-action-pill" onClick={() => setCreateOpen('expense')}>
-                <Plus size={13} /> Expense
+                <Plus size={14} /> Expense
               </button>
               <button type="button" className="m-action-pill" onClick={() => setCreateOpen('obligation')}>
-                <Plus size={13} /> Recurring Bill
+                <Plus size={14} /> Recurring Bill
               </button>
             </div>
             {obligations.length > 0 && (
@@ -320,40 +415,64 @@ export function FocusedMobileWorkspace({
         )}
 
         {tab === 'clients' && isPersonal && (
-          <div className="m-flat-list">
-            {invoices.map((inv) => (
-              <div key={inv.id} className="m-flat-row">
-                <div className="m-row-main">
-                  <div className="m-row-title">{inv.number || 'Invoice'}</div>
-                  <div className="m-row-sub">{inv.customer_name || formatShortDate(inv.due_date)}</div>
+          <>
+            <div className="m-pill-row">
+              <button type="button" className="m-action-pill is-primary" onClick={() => setCreateOpen('invoice')}>
+                <Plus size={14} /> New Invoice
+              </button>
+              <button type="button" className="m-action-pill" onClick={() => setCreateOpen('client')}>
+                <Plus size={14} /> New Client ({customers.length})
+              </button>
+            </div>
+            <div className="m-flat-list">
+              {invoices.map((inv) => (
+                <div key={inv.id} className="m-flat-row">
+                  <div className="m-row-main">
+                    <div className="m-row-title">{inv.number || 'Invoice'}</div>
+                    <div className="m-row-sub">{inv.customer_name || formatShortDate(inv.due_date)}</div>
+                  </div>
+                  <div className="m-row-end">
+                    <span className="m-row-amount">
+                      {formatMoney(inv.total_minor, inv.currency || currency)}
+                    </span>
+                    <StatusPill status={inv.status} />
+                  </div>
                 </div>
-                <div className="m-row-end">
-                  <span className="m-row-amount">
-                    {formatMoney(inv.total_minor, inv.currency || currency)}
-                  </span>
-                  <StatusPill status={inv.status} />
-                </div>
-              </div>
-            ))}
-            {invoices.length === 0 && <div className="m-empty">No client invoices yet.</div>}
-          </div>
+              ))}
+              {invoices.length === 0 && <div className="m-empty">No client invoices yet.</div>}
+            </div>
+          </>
         )}
 
         {tab === 'home' && !isPersonal && (
-          <section className="m-hero-card">
-            <div className="m-hero-label">Developer Workspace</div>
-            <div className="m-hero-amount">{keys.length} API Keys</div>
-            <div className="m-hero-stats" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
-              <div className="m-hero-stat">
-                <span className="m-hero-stat-label">Webhooks</span>
-                <span className="m-hero-stat-val">{webhooks.length}</span>
+          <>
+            <section className="m-hero-card">
+              <div className="m-hero-label">Developer Workspace · {environment}</div>
+              <div className="m-hero-amount">{keys.length} API Keys</div>
+              <div className="m-hero-stats" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                <div className="m-hero-stat">
+                  <span className="m-hero-stat-label">Apps</span>
+                  <span className="m-hero-stat-val">{apps.length}</span>
+                </div>
+                <div className="m-hero-stat">
+                  <span className="m-hero-stat-label">Webhooks</span>
+                  <span className="m-hero-stat-val">{webhooks.length}</span>
+                </div>
+                <div className="m-hero-stat">
+                  <span className="m-hero-stat-label">API calls</span>
+                  <span className="m-hero-stat-val">{logs.length}</span>
+                </div>
               </div>
-              <div className="m-hero-stat">
-                <span className="m-hero-stat-label">Recent API calls</span>
-                <span className="m-hero-stat-val">{logs.length}</span>
-              </div>
+            </section>
+            <div className="m-pill-row">
+              <button type="button" className="m-action-pill is-primary" onClick={() => setCreateOpen('key')}>
+                <Plus size={14} /> API Key
+              </button>
+              <button type="button" className="m-action-pill" onClick={() => setCreateOpen('webhook')}>
+                <Plus size={14} /> Webhook
+              </button>
             </div>
-          </section>
+          </>
         )}
 
         {tab === 'api' && !isPersonal && (
@@ -397,7 +516,16 @@ export function FocusedMobileWorkspace({
 
         {tab === 'events' && !isPersonal && (
           <>
-            <h3 className="m-section-title">Webhook endpoints</h3>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <h3 className="m-section-title">Webhook endpoints</h3>
+              <button
+                type="button"
+                className="m-btn m-btn-primary m-btn-sm"
+                onClick={() => setCreateOpen('webhook')}
+              >
+                <Plus size={14} /> Add
+              </button>
+            </div>
             <div className="m-flat-list">
               {webhooks.map((w) => (
                 <div key={w.id} className="m-flat-row">
@@ -464,21 +592,21 @@ export function FocusedMobileWorkspace({
                   className={`m-action-pill${themeMode === 'dark' ? ' is-active' : ''}`}
                   onClick={() => onThemeChange('dark')}
                 >
-                  <Moon size={13} /> Dark
+                  <Moon size={14} /> Dark
                 </button>
                 <button
                   type="button"
                   className={`m-action-pill${themeMode === 'light' ? ' is-active' : ''}`}
                   onClick={() => onThemeChange('light')}
                 >
-                  <Sun size={13} /> Light
+                  <Sun size={14} /> Light
                 </button>
                 <button
                   type="button"
                   className={`m-action-pill${themeMode === 'system' ? ' is-active' : ''}`}
                   onClick={() => onThemeChange('system')}
                 >
-                  <Monitor size={13} /> System
+                  <Monitor size={14} /> System
                 </button>
               </div>
             </section>
@@ -557,7 +685,7 @@ export function FocusedMobileWorkspace({
                   ]
                 : [
                     ['home', 'Home', Home],
-                    ['api', 'API Keys', KeyRound],
+                    ['api', 'Keys', KeyRound],
                     ['events', 'Events', Webhook],
                     ['settings', 'More', Code2],
                   ]
@@ -569,7 +697,8 @@ export function FocusedMobileWorkspace({
                   aria-label={label}
                   onClick={() => setTab(id)}
                 >
-                  <IconComp size={18} strokeWidth={tab === id ? 2.15 : 1.75} />
+                  <IconComp size={17} strokeWidth={tab === id ? 2.2 : 1.75} />
+                  <span className="m-dock-label">{label}</span>
                 </button>
               ))}
             </nav>
@@ -579,7 +708,8 @@ export function FocusedMobileWorkspace({
               aria-label="Open AfriCore AI Agent"
               onClick={() => setTab('agent')}
             >
-              <Bot size={18.5} strokeWidth={1.85} />
+              <Bot size={18} strokeWidth={1.9} />
+              <span className="m-dock-label">AI</span>
             </button>
           </div>
         </>
@@ -594,7 +724,13 @@ export function FocusedMobileWorkspace({
               ? 'Log Expense'
               : createOpen === 'obligation'
                 ? 'Schedule Recurring Bill'
-                : 'New API Key'
+                : createOpen === 'client'
+                  ? 'New Client'
+                  : createOpen === 'invoice'
+                    ? 'New Client Invoice'
+                    : createOpen === 'webhook'
+                      ? 'Register Webhook Endpoint'
+                      : 'New API Key'
         }
         onClose={() => setCreateOpen(null)}
       >
@@ -604,6 +740,70 @@ export function FocusedMobileWorkspace({
               <span className="m-field-label">Application / Key label</span>
               <input className="m-input" name="name" placeholder="e.g. Mobile CI key" required />
             </label>
+          ) : createOpen === 'webhook' ? (
+            <label className="m-field">
+              <span className="m-field-label">HTTPS Endpoint URL</span>
+              <input
+                className="m-input mono"
+                name="url"
+                type="url"
+                placeholder="https://api.example.com/africore-webhook"
+                required
+              />
+            </label>
+          ) : createOpen === 'client' ? (
+            <>
+              <label className="m-field">
+                <span className="m-field-label">Client name</span>
+                <input className="m-input" name="name" placeholder="e.g. Acme Studio" required />
+              </label>
+              <label className="m-field">
+                <span className="m-field-label">Email</span>
+                <input className="m-input" name="email" type="email" placeholder="billing@client.com" />
+              </label>
+              <label className="m-field">
+                <span className="m-field-label">Phone</span>
+                <input className="m-input mono" name="phone" type="tel" placeholder="+2547..." />
+              </label>
+            </>
+          ) : createOpen === 'invoice' ? (
+            <>
+              <label className="m-field">
+                <span className="m-field-label">Client</span>
+                <select className="m-select" name="customer_id" required defaultValue={customers[0]?.id || ''}>
+                  {customers.length === 0 && <option value="">Add a client first</option>}
+                  {customers.map((c: any) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="m-field">
+                <span className="m-field-label">Description</span>
+                <input className="m-input" name="description" placeholder="e.g. Brand design sprint" required />
+              </label>
+              <div className="m-form-row">
+                <label className="m-field">
+                  <span className="m-field-label">Amount</span>
+                  <input className="m-input mono" name="amount" type="number" step="0.01" required />
+                </label>
+                <label className="m-field">
+                  <span className="m-field-label">Currency</span>
+                  <select className="m-select" name="currency" defaultValue={currency}>
+                    {SUPPORTED_CURRENCIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <label className="m-field">
+                <span className="m-field-label">Due date</span>
+                <input className="m-input" name="due_date" type="date" defaultValue={plusDaysISO(14)} />
+              </label>
+            </>
           ) : (
             <>
               <label className="m-field">
@@ -643,7 +843,11 @@ export function FocusedMobileWorkspace({
               )}
             </>
           )}
-          <button type="submit" className="m-btn m-btn-accent m-btn-block">
+          <button
+            type="submit"
+            className="m-btn m-btn-accent m-btn-block"
+            disabled={createOpen === 'invoice' && customers.length === 0}
+          >
             Save
           </button>
         </form>

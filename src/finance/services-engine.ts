@@ -551,6 +551,7 @@ export async function getCashFlowOverview(a: Access, currency = 'KES') {
     all(a, 'pay_intent'),
   ]);
 
+  const syncedPayRefs = new Set(events.map((e) => String(e.provider_ref || '')));
   const inflows = [
     ...events.map((e) => ({
       category: 'sales',
@@ -558,7 +559,12 @@ export async function getCashFlowOverview(a: Access, currency = 'KES') {
       amount_minor: Number(e.amount_minor || 0),
     })),
     ...payIntents
-      .filter((p) => p.status === 'succeeded' && String(p.currency || cur).toUpperCase() === cur)
+      .filter(
+        (p) =>
+          p.status === 'succeeded' &&
+          String(p.currency || cur).toUpperCase() === cur &&
+          !syncedPayRefs.has(`payv2:${p.id}`),
+      )
       .map((p) => ({
         category: 'sales',
         description: String(p.description || p.reference || 'AfriCore Pay'),

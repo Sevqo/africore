@@ -23,16 +23,30 @@ import {
 } from './service';
 import { documentBalance } from './ledger';
 import {
+  advanceRenewalRecovery,
+  checkCustomerEntitlements,
+  configurePayConnector,
   createPayIntent,
   createPayLink,
+  createPayOffering,
+  createPayRoutingRule,
   createRadarRule,
   createSplitRule,
+  deletePayConnector,
+  deletePayOffering,
+  deletePayRoutingRule,
   deleteRadarRule,
   deleteSplitRule,
+  estimatePayCosts,
   getPayOverview,
+  grantPayEntitlement,
   openPayDispute,
+  receivePspWebhook,
+  revokePayEntitlement,
+  scheduleRenewalRecovery,
   simulatePayIntentAction,
   submitPayDisputeEvidence,
+  togglePayConnector,
   togglePayLink,
 } from './pay-orchestrator';
 import {
@@ -599,6 +613,92 @@ finance.patch(
   route(async (req, res) =>
     res.json(await togglePayLink(await access(req, 'finance'), String(req.params.id), req.body)),
   ),
+);
+finance.post(
+  '/organizations/:org/pay/connectors',
+  route(async (req, res) =>
+    res.status(201).json(await configurePayConnector(await access(req, 'finance'), req.body)),
+  ),
+);
+finance.patch(
+  '/organizations/:org/pay/connectors/:id',
+  route(async (req, res) =>
+    res.json(await togglePayConnector(await access(req, 'finance'), String(req.params.id), req.body)),
+  ),
+);
+finance.delete(
+  '/organizations/:org/pay/connectors/:id',
+  route(async (req, res) =>
+    res.json(await deletePayConnector(await access(req, 'finance'), String(req.params.id))),
+  ),
+);
+finance.post(
+  '/organizations/:org/pay/routing-rules',
+  route(async (req, res) =>
+    res.status(201).json(await createPayRoutingRule(await access(req, 'finance'), req.body)),
+  ),
+);
+finance.delete(
+  '/organizations/:org/pay/routing-rules/:id',
+  route(async (req, res) =>
+    res.json(await deletePayRoutingRule(await access(req, 'finance'), String(req.params.id))),
+  ),
+);
+finance.post(
+  '/organizations/:org/pay/offerings',
+  route(async (req, res) =>
+    res.status(201).json(await createPayOffering(await access(req, 'finance'), req.body)),
+  ),
+);
+finance.delete(
+  '/organizations/:org/pay/offerings/:id',
+  route(async (req, res) =>
+    res.json(await deletePayOffering(await access(req, 'finance'), String(req.params.id))),
+  ),
+);
+finance.post(
+  '/organizations/:org/pay/entitlements',
+  route(async (req, res) =>
+    res.status(201).json(await grantPayEntitlement(await access(req, 'finance'), req.body)),
+  ),
+);
+finance.delete(
+  '/organizations/:org/pay/entitlements/:id',
+  route(async (req, res) =>
+    res.json(await revokePayEntitlement(await access(req, 'finance'), String(req.params.id))),
+  ),
+);
+finance.get(
+  '/organizations/:org/pay/customers/:ref/entitlements',
+  route(async (req, res) =>
+    res.json(await checkCustomerEntitlements(await access(req), String(req.params.ref))),
+  ),
+);
+finance.post(
+  '/organizations/:org/pay/renewals',
+  route(async (req, res) =>
+    res.status(201).json(await scheduleRenewalRecovery(await access(req, 'finance'), req.body)),
+  ),
+);
+finance.post(
+  '/organizations/:org/pay/renewals/:id/action',
+  route(async (req, res) =>
+    res.json(await advanceRenewalRecovery(await access(req, 'finance'), String(req.params.id), req.body)),
+  ),
+);
+finance.post(
+  '/organizations/:org/pay/cost-estimate',
+  route(async (req, res) =>
+    res.json(await estimatePayCosts(await access(req), req.body)),
+  ),
+);
+finance.post(
+  '/callbacks/psp/:connectorId',
+  route(async (req, res) => {
+    const raw =
+      typeof (req as any).rawBody === 'string' ? (req as any).rawBody : JSON.stringify(req.body || {});
+    res.json(await receivePspWebhook(String(req.params.connectorId), req.headers, raw));
+  }),
 );
 finance.post(
   '/organizations/:org/pay/radar/rules',

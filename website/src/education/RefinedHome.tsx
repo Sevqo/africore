@@ -195,15 +195,27 @@ function SuiteExplorer() {
           </ul>
         </div>
         <div className="suite-column-panel">
-          <h3>Underlying services ({domainServices.length})</h3>
-          <ul className="suite-pill-grid">
-            {domainServices.map((svc) => (
-              <li key={svc.id} className="suite-item-card">
-                <strong>{svc.name}</strong>
-                <span>{svc.description}</span>
+          <h3>What this area covers</h3>
+          <p style={{ marginTop: 0, lineHeight: 1.6 }}>
+            Powered by <strong>{domainServices.length} modular capabilities</strong> sharing the
+            same customer, product, invoice and ledger records — so teams activate only the modules
+            they need without duplicate setup.
+          </p>
+          <ul className="feature-points" style={{ marginTop: 12 }}>
+            {domainServices.slice(0, 4).map((svc) => (
+              <li key={svc.id}>
+                <strong>{svc.name}:</strong> {svc.description}
               </li>
             ))}
           </ul>
+          <div className="actions" style={{ marginTop: 16 }}>
+            <a className="text-link" href="/products">
+              See all {domainServices.length} services in this domain <Icon name="right" />
+            </a>
+            <a className="text-link" href="/apps">
+              Browse all {appCatalog.length} apps <Icon name="right" />
+            </a>
+          </div>
         </div>
       </div>
     </section>

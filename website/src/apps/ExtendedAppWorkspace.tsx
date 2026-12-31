@@ -495,13 +495,17 @@ export function ExtendedAppWorkspace({
                                 className="secondary-button"
                                 onClick={() =>
                                   void runAction(async () => {
+                                    const deliveredStr = window.prompt('Observed messages delivered:', String(c.observed_delivered ?? 0));
+                                    if (deliveredStr === null) return;
+                                    const clicksStr = window.prompt('Observed clicks / replies:', String(c.observed_clicks ?? 0));
+                                    if (clicksStr === null) return;
                                     await api(`/marketing/campaigns/${c.id}`, 'PATCH', {
                                       expected_version: c.version,
                                       status: 'sent',
-                                      observed_delivered: 250,
-                                      observed_clicks: 42,
+                                      observed_delivered: Math.max(0, Math.floor(Number(deliveredStr) || 0)),
+                                      observed_clicks: Math.max(0, Math.floor(Number(clicksStr) || 0)),
                                     });
-                                    refresh(`Marked "${c.name}" as sent with delivery telemetry.`);
+                                    refresh(`Marked "${c.name}" as sent with recorded telemetry.`);
                                   })
                                 }
                               >
@@ -649,15 +653,52 @@ export function ExtendedAppWorkspace({
                               >
                                 Mark Solved
                               </button>
+                              {['new', 'open'].includes(t.status) && (
+                                <button
+                                  type="button"
+                                  className="quiet-button"
+                                  onClick={() =>
+                                    void runAction(async () => {
+                                      await api(`/support/tickets/${t.id}`, 'PATCH', {
+                                        expected_version: t.version,
+                                        status: 'in_progress',
+                                      });
+                                      refresh(`Moved "${t.subject}" to In Progress.`);
+                                    })
+                                  }
+                                >
+                                  Start
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="quiet-button"
                                 onClick={() =>
                                   void runAction(async () => {
+                                    const assignee = window.prompt('Assign Work task to:', 'Operations Team');
+                                    if (!assignee?.trim()) return;
+                                    await api(`/support/tickets/${t.id}/escalate`, 'POST', {
+                                      target: 'work',
+                                      scheduled_on: today(),
+                                      assignee: assignee.trim(),
+                                    });
+                                    refresh('Escalated ticket to AfriCore Work project board.');
+                                  })
+                                }
+                              >
+                                → Work Task
+                              </button>
+                              <button
+                                type="button"
+                                className="quiet-button"
+                                onClick={() =>
+                                  void runAction(async () => {
+                                    const assignee = window.prompt('Assign Field technician:', 'Field Technician');
+                                    if (!assignee?.trim()) return;
                                     await api(`/support/tickets/${t.id}/escalate`, 'POST', {
                                       target: 'field_operations',
                                       scheduled_on: today(),
-                                      assignee: 'Field Technician',
+                                      assignee: assignee.trim(),
                                     });
                                     refresh('Escalated ticket to Field Operations dispatch.');
                                   })
@@ -1401,12 +1442,14 @@ export function ExtendedAppWorkspace({
                             className="button"
                             onClick={() =>
                               void runAction(async () => {
+                                const recipient = window.prompt('Signed received by (recipient name):', s.customer_name || '');
+                                if (!recipient?.trim()) return;
                                 await api(`/logistics/shipments/${s.id}/pod`, 'POST', {
                                   expected_version: s.version,
-                                  received_by: 'Authorized Receiving Clerk',
+                                  received_by: recipient.trim(),
                                   delivered_on: today(),
                                 });
-                                refresh('Signed Proof of Delivery recorded and synced to Sales.');
+                                refresh(`Signed Proof of Delivery recorded (${recipient.trim()}) and synced to Sales.`);
                               })
                             }
                           >
@@ -1867,14 +1910,20 @@ export function ExtendedAppWorkspace({
                                 className="secondary-button"
                                 onClick={() =>
                                   void runAction(async () => {
+                                    const totalStr = window.prompt('Total assessment questions:', '10');
+                                    if (totalStr === null) return;
+                                    const total = Math.max(1, Math.floor(Number(totalStr) || 10));
+                                    const correctStr = window.prompt(`Correct answers (0–${total}):`, String(total));
+                                    if (correctStr === null) return;
+                                    const correct = Math.max(0, Math.min(total, Math.floor(Number(correctStr) || 0)));
                                     const res = await api(`/learning/enrollments/${en.id}/assess`, 'POST', {
                                       expected_version: en.version,
-                                      correct_answers: 9,
-                                      total_questions: 10,
+                                      correct_answers: correct,
+                                      total_questions: total,
                                     });
                                     refresh(
                                       res?.certificate_ref
-                                        ? `Graded ${en.employee_name} (${res.score_pct ?? 90}%) and issued certificate ${res.certificate_ref}.`
+                                        ? `Graded ${en.employee_name} (${res.score_pct}%) and issued certificate ${res.certificate_ref}.`
                                         : `Graded ${en.employee_name} (${res?.score_pct ?? 90}%) — status: ${res?.status || 'recorded'}.`,
                                     );
                                   })

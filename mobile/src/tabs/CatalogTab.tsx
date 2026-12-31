@@ -42,6 +42,7 @@ export function CatalogTab({
   const [query, setQuery] = useState('');
   const [items, setItems] = useState<any[]>([]);
   const [allProducts, setAllProducts] = useState<any[]>([]);
+  const [allCustomers, setAllCustomers] = useState<any[]>([]);
   const [inventorySummary, setInventorySummary] = useState<any>(null);
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -51,6 +52,7 @@ export function CatalogTab({
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<any>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [crmKind, setCrmKind] = useState<'opportunity' | 'lead' | 'follow_up'>('opportunity');
 
   useEffect(() => {
     setSegment(initialSegment);
@@ -94,10 +96,25 @@ export function CatalogTab({
           const res = await api(
             `/records/customers?limit=80${query ? '&q=' + encodeURIComponent(query) : ''}`,
           );
-          if (alive) setItems(res?.data || []);
+          if (alive) {
+            setItems(res?.data || []);
+            setAllCustomers(res?.data || []);
+          }
         } else {
-          const res = await api(`/crm/entries?limit=80&sort=recent`);
-          if (alive) setItems(res?.data || res?.entries || []);
+          const [crmRes, custRes] = await Promise.allSettled([
+            api(`/crm/entries?limit=80&sort=recent`),
+            api('/records/customers?limit=100'),
+          ]);
+          if (!alive) return;
+          if (crmRes.status === 'fulfilled') {
+            setItems(crmRes.value?.data || crmRes.value?.entries || []);
+          } else {
+            setError(crmRes.reason?.message || 'Unable to load CRM pipeline.');
+            setItems([]);
+          }
+          if (custRes.status === 'fulfilled') {
+            setAllCustomers(custRes.value?.data || []);
+          }
         }
       } catch (err) {
         if (alive) {
@@ -129,13 +146,18 @@ export function CatalogTab({
     try {
       if (segment === 'products') {
         const cur = String(fd.currency || currency);
+        const rawName = String(fd.name || '').trim();
+        const rawSku = String(fd.sku || '').trim();
+        const autoSku =
+          rawSku ||
+          `${rawName.replace(/[^A-Za-z0-9]+/g, '').slice(0, 6).toUpperCase() || 'SKU'}-${Math.floor(100 + Math.random() * 900)}`;
         await api('/products', 'POST', {
-          name: String(fd.name || '').trim(),
-          sku: String(fd.sku || '').trim() || undefined,
+          name: rawName,
+          sku: autoSku,
           currency: cur,
           sale_price_minor: parseMoneyInput(String(fd.sale_price || '0'), cur),
-          cost_price_minor: parseMoneyInput(String(fd.cost_price || '0'), cur),
-          tracked: fd.tracked === 'on',
+          purchase_cost_minor: parseMoneyInput(String(fd.cost_price || '0'), cur),
+          track_inventory: fd.tracked === 'on',
           unit: String(fd.unit || 'unit').trim(),
         });
         setNotice('Product added to catalog.');
@@ -149,22 +171,43 @@ export function CatalogTab({
         setNotice('Customer saved.');
       } else if (segment === 'crm') {
         const cur = String(fd.currency || currency);
+        const kind = String(fd.kind || 'opportunity');
+        const customerId = String(fd.customer_id || '').trim() || null;
+        const contactName = String(fd.contact_name || '').trim();
+        const company = String(fd.company || '').trim();
         await api('/crm/entries', 'POST', {
-          kind: String(fd.kind || 'opportunity'),
+          kind,
+          customer_id: customerId,
+          contact_name: contactName,
+          company,
           title: String(fd.title || '').trim(),
           stage: String(fd.stage || 'qualified'),
           currency: cur,
-          expected_value_minor: parseMoneyInput(String(fd.expected_value || '0'), cur),
+          amount_minor: parseMoneyInput(String(fd.expected_value || '0'), cur),
           notes: String(fd.notes || '').trim(),
         });
         setNotice('CRM entry created.');
       } else if (segment === 'inventory') {
+        const movementType = String(fd.movement_type || 'stock_in');
+        const rawQty = Math.abs(Number(fd.quantity || 1));
+        const signedQtyMilli =
+          movementType === 'stock_out'
+            ? -Math.max(1, Math.round(rawQty * 1000))
+            : Math.max(1, Math.round(rawQty * 1000));
+        const kind =
+          movementType === 'stock_in'
+            ? 'receipt'
+            : movementType === 'return'
+              ? 'return'
+              : 'adjustment';
+        const rawReason = String(fd.reason || '').trim();
+        const reason = rawReason.length >= 8 ? rawReason : `${rawReason || 'Mobile'} stock movement`;
         await api('/inventory/movements', 'POST', {
           product_id: String(fd.product_id),
           warehouse_id: String(fd.warehouse_id || warehouses[0]?.id || ''),
-          movement_type: String(fd.movement_type || 'stock_in'),
-          quantity_milli: Math.round(Number(fd.quantity || 1) * 1000),
-          reason: String(fd.reason || 'Mobile stock adjustment').trim(),
+          kind,
+          quantity_milli: signedQtyMilli,
+          reason,
         });
         setNotice('Stock movement recorded.');
       }
@@ -181,7 +224,43 @@ export function CatalogTab({
     setBusy(true);
     setError('');
     try {
-      const updated = await api(`/crm/entries/${entry.id}`, 'PATCH', { stage: nextStage });
+      const payload = {
+        expected_version: Number(entry.version || 1),
+        entry: {
+          kind: entry.kind || 'opportunity',
+          customer_id: entry.customer_id || null,
+          title: entry.title || 'Deal',
+          notes: entry.notes || '',
+          contact_name: entry.contact_name || '',
+          company: entry.company || '',
+          email: entry.email || '',
+          phone: entry.phone || '',
+          website: entry.website || '',
+          country: entry.country || '',
+          source: entry.source || 'manual',
+          source_ref: entry.source_ref || '',
+          business_need: entry.business_need || '',
+          qualification_notes: entry.qualification_notes || '',
+          stage: nextStage,
+          status: entry.status || 'open',
+          assigned_to: entry.assigned_to || null,
+          due_at: entry.due_at || null,
+          amount_minor: Number(entry.amount_minor ?? entry.expected_value_minor ?? 0),
+          currency: entry.currency || currency,
+          quotation_id: entry.quotation_id || null,
+          order_id: entry.order_id || null,
+          team_id: entry.team_id || null,
+          probability_bps: entry.probability_bps ?? null,
+          expected_close_on: entry.expected_close_on || null,
+          tags: Array.isArray(entry.tags) ? entry.tags : [],
+          outcome_reason: entry.outcome_reason || '',
+          activity_type: entry.activity_type || 'note',
+          position: Number(entry.position || 0),
+          parent_entry_id: entry.parent_entry_id || null,
+          priority: Number(entry.priority || 0),
+        },
+      };
+      const updated = await api(`/crm/entries/${entry.id}`, 'PATCH', payload);
       setSelected(updated);
       setNotice(`Moved to ${nextStage}.`);
       setRevision((n) => n + 1);
@@ -329,7 +408,7 @@ export function CatalogTab({
                 </div>
                 <div className="m-row-sub">
                   {segment === 'products'
-                    ? `${item.sku || 'No SKU'} · ${item.tracked ? 'Tracked stock' : 'Service / untracked'}`
+                    ? `${item.sku || 'No SKU'} · ${(item.track_inventory ?? item.tracked) ? 'Tracked stock' : 'Service / untracked'}`
                     : segment === 'inventory'
                       ? `${item.warehouse_name || 'Main warehouse'} · On hand: ${
                           typeof item.on_hand_milli === 'number'
@@ -338,7 +417,7 @@ export function CatalogTab({
                         }`
                       : segment === 'customers'
                         ? item.email || item.phone || 'Customer profile'
-                        : `${item.kind || 'opportunity'} · ${item.customer_name || formatShortDate(item.created_at)}`}
+                        : `${item.kind || 'opportunity'} · ${item.customer_name || item.company || item.contact_name || formatShortDate(item.created_at)}`}
                 </div>
               </div>
               <div className="m-row-end">
@@ -347,12 +426,12 @@ export function CatalogTab({
                     {formatMoney(item.sale_price_minor ?? item.price_minor ?? 0, item.currency || currency)}
                   </span>
                 )}
-                {segment === 'crm' && typeof item.expected_value_minor === 'number' && (
+                {segment === 'crm' && typeof (item.amount_minor ?? item.expected_value_minor) === 'number' && (
                   <span className="m-row-amount">
-                    {formatMoney(item.expected_value_minor, item.currency || currency)}
+                    {formatMoney(item.amount_minor ?? item.expected_value_minor, item.currency || currency)}
                   </span>
                 )}
-                <StatusPill status={item.stage || item.status || (item.tracked ? 'active' : 'open')} />
+                <StatusPill status={item.stage || item.status || ((item.track_inventory ?? item.tracked) ? 'active' : 'open')} />
               </div>
             </button>
           ))}
@@ -382,6 +461,14 @@ export function CatalogTab({
                   </span>
                 </div>
               )}
+              {typeof selected.purchase_cost_minor === 'number' && selected.purchase_cost_minor > 0 && (
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Purchase cost</span>
+                  <span className="m-kv-value">
+                    {formatMoney(selected.purchase_cost_minor, selected.currency || currency)}
+                  </span>
+                </div>
+              )}
               {selected.email && (
                 <div className="m-kv-row">
                   <span className="m-kv-label">Email</span>
@@ -400,11 +487,14 @@ export function CatalogTab({
                   <span className="m-kv-value">{selected.stage}</span>
                 </div>
               )}
-              {typeof selected.expected_value_minor === 'number' && (
+              {typeof (selected.amount_minor ?? selected.expected_value_minor) === 'number' && (
                 <div className="m-kv-row">
                   <span className="m-kv-label">Expected value</span>
                   <span className="m-kv-value">
-                    {formatMoney(selected.expected_value_minor, selected.currency || currency)}
+                    {formatMoney(
+                      selected.amount_minor ?? selected.expected_value_minor,
+                      selected.currency || currency,
+                    )}
                   </span>
                 </div>
               )}
@@ -478,26 +568,43 @@ export function CatalogTab({
               </label>
               <div className="m-form-row">
                 <label className="m-field">
-                  <span className="m-field-label">SKU</span>
+                  <span className="m-field-label">SKU (auto if blank)</span>
                   <input className="m-input mono" name="sku" placeholder="ARB-001" />
                 </label>
                 <label className="m-field">
                   <span className="m-field-label">Unit</span>
-                  <input className="m-input" name="unit" defaultValue="unit" />
+                  <select className="m-select" name="unit" defaultValue="unit">
+                    <option value="unit">Unit</option>
+                    <option value="box">Box</option>
+                    <option value="kg">Kilogram (kg)</option>
+                    <option value="litre">Litre</option>
+                    <option value="metre">Metre</option>
+                    <option value="hour">Hour</option>
+                  </select>
                 </label>
               </div>
               <div className="m-form-row">
                 <label className="m-field">
-                  <span className="m-field-label">Sale price ({currency})</span>
+                  <span className="m-field-label">Sale price</span>
                   <input className="m-input mono" name="sale_price" type="number" step="0.01" required />
                 </label>
                 <label className="m-field">
-                  <span className="m-field-label">Cost price</span>
+                  <span className="m-field-label">Purchase cost</span>
                   <input className="m-input mono" name="cost_price" type="number" step="0.01" defaultValue="0" />
                 </label>
               </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14 }}>
-                <input type="checkbox" name="tracked" defaultChecked style={{ width: 18, height: 18 }} />
+              <label className="m-field">
+                <span className="m-field-label">Currency</span>
+                <select className="m-select" name="currency" defaultValue={currency}>
+                  {SUPPORTED_CURRENCIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, minHeight: 36 }}>
+                <input type="checkbox" name="tracked" defaultChecked style={{ width: 20, height: 20 }} />
                 Track stock quantities in Inventory
               </label>
             </>
@@ -529,7 +636,12 @@ export function CatalogTab({
               <div className="m-form-row">
                 <label className="m-field">
                   <span className="m-field-label">Type</span>
-                  <select className="m-select" name="kind" defaultValue="opportunity">
+                  <select
+                    className="m-select"
+                    name="kind"
+                    value={crmKind}
+                    onChange={(e) => setCrmKind(e.target.value as 'opportunity' | 'lead' | 'follow_up')}
+                  >
                     <option value="opportunity">Opportunity</option>
                     <option value="lead">Lead</option>
                     <option value="follow_up">Follow-up</option>
@@ -545,6 +657,36 @@ export function CatalogTab({
                   </select>
                 </label>
               </div>
+              <label className="m-field">
+                <span className="m-field-label">
+                  Linked customer {crmKind === 'opportunity' ? '(required)' : '(optional)'}
+                </span>
+                <select
+                  className="m-select"
+                  name="customer_id"
+                  required={crmKind === 'opportunity'}
+                  defaultValue={allCustomers[0]?.id || ''}
+                >
+                  <option value="">{allCustomers.length ? '— Select customer —' : 'No customers yet (switch to Lead or add customer)'}</option>
+                  {allCustomers.map((c: any) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} {c.email ? `(${c.email})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {crmKind === 'lead' && (
+                <div className="m-form-row">
+                  <label className="m-field">
+                    <span className="m-field-label">Contact name</span>
+                    <input className="m-input" name="contact_name" placeholder="e.g. Jane Wanjiku" />
+                  </label>
+                  <label className="m-field">
+                    <span className="m-field-label">Company</span>
+                    <input className="m-input" name="company" placeholder="e.g. Rift Valley Foods" />
+                  </label>
+                </div>
+              )}
               <div className="m-form-row">
                 <label className="m-field">
                   <span className="m-field-label">Expected value</span>
@@ -605,18 +747,19 @@ export function CatalogTab({
                   <span className="m-field-label">Movement</span>
                   <select className="m-select" name="movement_type" defaultValue="stock_in">
                     <option value="stock_in">Stock In (Receipt)</option>
-                    <option value="stock_out">Stock Out (Dispatch)</option>
-                    <option value="adjustment">Inventory Count Adjustment</option>
+                    <option value="stock_out">Stock Out (Adjustment -)</option>
+                    <option value="return">Customer / Supplier Return</option>
+                    <option value="adjustment">Positive Count Adjustment</option>
                   </select>
                 </label>
                 <label className="m-field">
                   <span className="m-field-label">Quantity</span>
-                  <input className="m-input mono" name="quantity" type="number" step="0.1" defaultValue="10" required />
+                  <input className="m-input mono" name="quantity" type="number" step="0.1" min="0.1" defaultValue="10" required />
                 </label>
               </div>
               <label className="m-field">
-                <span className="m-field-label">Reason</span>
-                <input className="m-input" name="reason" defaultValue="Mobile stock count" />
+                <span className="m-field-label">Reason (min 8 chars)</span>
+                <input className="m-input" name="reason" defaultValue="Mobile stock count" minLength={8} required />
               </label>
             </>
           )}

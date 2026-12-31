@@ -35,6 +35,14 @@ import {
 } from './payments';
 import { isAllowedWebhookTarget } from '../services/webhookService';
 import { deriveUsername, getUserAvatarProfiles } from './profile-avatar';
+import {
+  cloneWorkspaceDatabase,
+  createWorkspaceSnapshot,
+  exportWorkspaceBackup,
+  getWorkspaceDatabaseOverview,
+  resetSandboxWorkspace,
+  updateWorkspaceDatabaseRouting,
+} from '../db/tenant-db';
 export const platform = Router();
 async function lockTeam(a: { org: string; actor: string; role: string }) {
   await dbGet('SELECT id FROM ac_organizations WHERE id=?' + (isPostgres ? ' FOR UPDATE' : ''), [
@@ -1846,6 +1854,48 @@ platform.get(
         [a.org],
       ),
     });
+  }),
+);
+platform.get(
+  '/organizations/:org/database/overview',
+  route(async (req, res) => {
+    const a = await access(req, 'read');
+    res.json(await getWorkspaceDatabaseOverview(a));
+  }),
+);
+platform.post(
+  '/organizations/:org/database/snapshots',
+  route(async (req, res) => {
+    const a = await access(req, 'admin');
+    res.status(201).json(await createWorkspaceSnapshot(a, req.body));
+  }),
+);
+platform.get(
+  '/organizations/:org/database/export',
+  route(async (req, res) => {
+    const a = await access(req, 'admin');
+    res.json(await exportWorkspaceBackup(a));
+  }),
+);
+platform.post(
+  '/organizations/:org/database/clone',
+  route(async (req, res) => {
+    const a = await access(req, 'admin');
+    res.status(201).json(await cloneWorkspaceDatabase(a, req.body));
+  }),
+);
+platform.post(
+  '/organizations/:org/database/sandbox-reset',
+  route(async (req, res) => {
+    const a = await access(req, 'admin');
+    res.json(await resetSandboxWorkspace(a, req.body));
+  }),
+);
+platform.put(
+  '/organizations/:org/database/routing',
+  route(async (req, res) => {
+    const a = await access(req, 'admin');
+    res.json(await updateWorkspaceDatabaseRouting(a, req.body));
   }),
 );
 platform.get(

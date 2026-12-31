@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { dbAll, dbGet } from '../db/adapter';
+import { dbAll, dbGet, dbRun } from '../db/adapter';
 import { type Access, audit, fail } from '../platform/auth';
 import { currencySchema } from '../platform/domain';
 import { save as saveRecord, update as updateRecord } from '../platform/payments';
 import { requireServices } from '../marketplace/engine';
 import { postMovement, products as listCatalogProducts, warehouses as listWarehouses } from '../inventory/service';
 import { createCrmEntry } from '../operations/crm';
+import { emit } from '../operations/events';
 import { decode, insert, operation, update, type ERPKind } from './store';
 
 const uuid = z.uuid();
@@ -257,7 +258,7 @@ export async function completeConnectedSale(a: Access, input: unknown, key: stri
         currency: d.currency,
         issue_date: d.issue_date,
         due_date: d.due_date,
-        status: 'confirmed',
+        status: 'awaiting_payment',
         items: d.items.map((i) => ({
           sku: i.sku,
           description: i.description,
@@ -447,6 +448,31 @@ export async function completeMrpOrderWithStock(a: Access, orderId: string, inpu
         },
         { parent: mo.id, status: d.quality_passed ? 'passed' : 'failed' },
       );
+      const componentsConsumed: any[] = [];
+      if (d.quality_passed && mo.data.bom_id) {
+        const bom = await getOne(a, String(mo.data.bom_id), 'mrp_bom', 'BOM').catch(() => null);
+        const batchMultiplier = Math.max(1, Number(mo.data.produce_quantity_milli || 1000) / 1000);
+        const comps = Array.isArray(bom?.data?.components) ? bom.data.components : [];
+        for (const [idx, comp] of comps.entries()) {
+          const consumeMilli = Math.round(Number(comp.quantity_milli || 0) * batchMultiplier);
+          if (consumeMilli <= 0) continue;
+          const move = await syncCanonicalInventoryMovement(a, {
+            sku: String(comp.sku || ''),
+            productName: String(comp.name || ''),
+            kind: 'adjustment',
+            quantityMilli: -consumeMilli,
+            reason: `Manufacturing order ${mo.data.reference} raw component consumption`,
+            sourceId: mo.id,
+            idempotencyKey: `mrp-comp-consume:${key}:${idx}`.slice(0, 150),
+          });
+          componentsConsumed.push({
+            sku: comp.sku,
+            name: comp.name,
+            quantity_milli: -consumeMilli,
+            canonical_movement_id: move?.movement_id || null,
+          });
+        }
+      }
       const canonicalReceipt = d.quality_passed
         ? await syncCanonicalInventoryMovement(a, {
             sku: String(mo.data.bom_code || ''),
@@ -470,6 +496,7 @@ export async function completeMrpOrderWithStock(a: Access, orderId: string, inpu
               quantity_milli: mo.data.produce_quantity_milli,
               unit_cost_minor: mo.data.cost_rollup?.unit_cost_minor || 0,
               canonical_movement_id: canonicalReceipt?.movement_id || null,
+              components_consumed: componentsConsumed,
               notes: `Auto-received finished goods from ${mo.data.reference}`,
             },
             { parent: mo.id, status: 'active' },
@@ -478,7 +505,12 @@ export async function completeMrpOrderWithStock(a: Access, orderId: string, inpu
       const saved = await update(
         a,
         mo,
-        { ...mo.data, quality_check_id: qc.id, finished_lot_id: lot?.id || null },
+        {
+          ...mo.data,
+          quality_check_id: qc.id,
+          finished_lot_id: lot?.id || null,
+          components_consumed: componentsConsumed,
+        },
         { status: d.quality_passed ? 'done' : 'in_progress' },
         d.quality_passed ? 'mrp_completed_to_stock' : 'mrp_qc_failed',
       );
@@ -489,13 +521,14 @@ export async function completeMrpOrderWithStock(a: Access, orderId: string, inpu
           event_type: 'inventory.finished_goods_received',
           source_id: mo.id,
           target_id: lot.id,
-          summary: `Auto-received ${mo.data.produce_quantity_milli / 1000} units of ${mo.data.finished_product_name} into Inventory`,
+          summary: `Received ${mo.data.produce_quantity_milli / 1000} units of ${mo.data.finished_product_name} into Inventory (${componentsConsumed.length} BOM component(s) consumed)`,
         });
       }
       return {
         order: { id: saved.id, version: saved.version, status: saved.status, ...saved.data },
         quality_check: { id: qc.id, status: qc.status, ...qc.data },
         inventory_lot: lot ? { id: lot.id, status: lot.status, ...lot.data } : null,
+        components_consumed: componentsConsumed,
       };
     },
   );
@@ -521,12 +554,17 @@ export async function escalateSupportTicket(a: Access, ticketId: string, input: 
       const ticket = await getOne(a, ticketId, 'support_ticket', 'Support ticket');
       let created: any;
       if (d.target === 'work') {
-        // Attach to an existing canonical Support Escalations work_project (or create one) so it renders on Work boards
+        // Attach to an existing canonical Support Escalations work_project (or create one with real ac_erp_grants)
         const existingProjects = await records(a, 'work_project');
         let supportProj = existingProjects.find(
           (p) => String(p.data?.name || '').toLowerCase() === 'support escalations',
         );
         if (!supportProj) {
+          const wsMembers = await dbAll('SELECT user_id, role FROM ac_memberships WHERE org_id=?', [a.org]);
+          const projectMembers = wsMembers.map((m: any) => ({
+            user_id: String(m.user_id),
+            permission: ['owner', 'admin'].includes(String(m.role)) ? 'manage' : 'edit',
+          }));
           supportProj = await insert(
             a,
             'work_project',
@@ -534,11 +572,17 @@ export async function escalateSupportTicket(a: Access, ticketId: string, input: 
               name: 'Support Escalations',
               description: 'Customer support tickets escalated into AfriCore Work.',
               stages: ['backlog', 'in_progress', 'review', 'done'],
-              members: [{ user_id: a.actor, role: 'manager' }],
+              members: projectMembers,
               privacy: 'workspace',
             },
             { status: 'active' },
           );
+          for (const m of projectMembers) {
+            await dbRun(
+              'INSERT INTO ac_erp_grants(org_id,environment,resource_id,user_id,permission) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING',
+              [a.org, a.environment, supportProj.id, m.user_id, m.permission],
+            ).catch(() => undefined);
+          }
         }
         created = await insert(
           a,
@@ -552,7 +596,7 @@ export async function escalateSupportTicket(a: Access, ticketId: string, input: 
             assignee_label: d.assignee,
             target_on: d.scheduled_on,
           },
-          { root: supportProj.id, parent: ticket.id, status: 'open', due: d.scheduled_on },
+          { root: supportProj.id, parent: ticket.id, status: 'open', stage: 'backlog', due: d.scheduled_on },
         );
       } else {
         created = await insert(
@@ -907,6 +951,12 @@ export async function checkoutHospitalityReservation(a: Access, resId: string, i
       { status: 'checked_out' },
       'reservation_checked_out',
     );
+    if (old.data.unit_id) {
+      const unit = await getOne(a, String(old.data.unit_id), 'property_unit', 'Property unit').catch(() => null);
+      if (unit && unit.status !== 'available') {
+        await update(a, unit, unit.data, { status: 'available' }, 'unit_vacated').catch(() => undefined);
+      }
+    }
     return { reservation: { id: saved.id, version: saved.version, status: saved.status, ...saved.data }, invoice };
   });
 }
@@ -1165,6 +1215,14 @@ export async function runHubPipeline(a: Access, pipelineId: string, key: string)
       source_id: pipe.id,
       target_id: pipe.id,
       summary: `Pipeline "${pipe.data.name}" executed: ${pipe.data.action_summary}`,
+    });
+    await emit(a, 'hub.pipeline.executed', {
+      id: pipe.id,
+      name: pipe.data.name,
+      source_app: pipe.data.source_app,
+      target_app: pipe.data.target_app,
+      trigger_event: pipe.data.trigger_event,
+      hub_event_id: ev.id,
     });
     return {
       pipeline: { id: updated.id, version: updated.version, status: updated.status, ...updated.data },

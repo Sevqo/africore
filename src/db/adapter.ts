@@ -113,7 +113,88 @@ interface TxContext {
   pgFailure?: () => Error | undefined;
 }
 
+interface TenantDbContext {
+  orgId: string;
+  environment: string;
+}
+
 const txStore = new AsyncLocalStorage<TxContext>();
+const tenantStore = new AsyncLocalStorage<TenantDbContext>();
+const tenantPools = new Map<string, { dsnHash: string; pool: Pool }>();
+
+function makePool(connectionString: string, applicationName: string): Pool {
+  const pool = new Pool({
+    connectionString,
+    application_name: applicationName,
+    max: envInt('PG_POOL_MAX', 10, 1, 100),
+    connectionTimeoutMillis: envInt('PG_CONNECTION_TIMEOUT_MS', 5_000, 100, 120_000),
+    idleTimeoutMillis: envInt('PG_IDLE_TIMEOUT_MS', 30_000, 1_000, 600_000),
+    query_timeout: envInt('PG_QUERY_TIMEOUT_MS', 30_000, 0, 600_000),
+    allowExitOnIdle: true,
+  });
+  pool.on('error', (err) => {
+    console.error(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: 'error',
+        event: 'pg_pool_error',
+        application: applicationName,
+        message: err.message,
+      }),
+    );
+  });
+  return pool;
+}
+
+export function registerTenantDatabaseDsn(orgId: string, dsn: string, dsnHash: string): void {
+  if (!isPostgres) return;
+  const existing = tenantPools.get(orgId);
+  if (existing && existing.dsnHash === dsnHash) return;
+  if (existing) {
+    void existing.pool.end().catch(() => undefined);
+  }
+  tenantPools.set(orgId, {
+    dsnHash,
+    pool: makePool(dsn, `africore-ws-${orgId.slice(0, 8)}`),
+  });
+}
+
+export function unregisterTenantDatabaseDsn(orgId: string): void {
+  const existing = tenantPools.get(orgId);
+  if (existing) {
+    tenantPools.delete(orgId);
+    void existing.pool.end().catch(() => undefined);
+  }
+}
+
+export function tenantDatabaseMode(
+  orgId?: string,
+): 'dedicated_postgres' | 'shared_neon_rls' | 'sqlite_local' {
+  if (!isPostgres) return 'sqlite_local';
+  if (orgId && tenantPools.has(orgId)) return 'dedicated_postgres';
+  return 'shared_neon_rls';
+}
+
+export function withTenantDatabaseContext<T>(
+  orgId: string,
+  environment: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return tenantStore.run({ orgId, environment }, fn);
+}
+
+export function currentTenantDatabaseContext(): TenantDbContext | undefined {
+  return tenantStore.getStore();
+}
+
+function activePgPool(): Pool {
+  const ctx = tenantStore.getStore();
+  if (ctx?.orgId) {
+    const dedicated = tenantPools.get(ctx.orgId);
+    if (dedicated) return dedicated.pool;
+  }
+  return pgPool!;
+}
 
 /** True when the caller is already inside dbTransaction(). */
 export function inTransaction(): boolean {
@@ -144,7 +225,7 @@ function pgQuery(text: string, values: any[]) {
   const failed = context?.pgFailure?.();
   if (failed) return Promise.reject(failed);
   const client = context?.pgClient;
-  return client ? client.query(text, values) : pgPool!.query(text, values);
+  return client ? client.query(text, values) : activePgPool().query(text, values);
 }
 
 /**
@@ -174,7 +255,7 @@ export async function dbTransaction<T>(fn: () => Promise<T>): Promise<T> {
     });
   }
 
-  const client = await pgPool!.connect();
+  const client = await activePgPool().connect();
   // Checked-out clients no longer have the pool's idle error handler. A
   // disconnect between queries must fail this transaction, not the process.
   let clientError: Error | undefined;
@@ -184,6 +265,13 @@ export async function dbTransaction<T>(fn: () => Promise<T>): Promise<T> {
   client.on('error', onError);
   try {
     await client.query('BEGIN');
+    const tctx = tenantStore.getStore();
+    if (tctx?.orgId) {
+      await client.query(
+        "SELECT set_config('app.current_org_id', $1, true), set_config('app.current_env', $2, true)",
+        [tctx.orgId, tctx.environment || 'sandbox'],
+      );
+    }
     const result = await txStore.run({ pgClient: client, pgFailure: () => clientError }, fn);
     if (clientError) throw clientError;
     await client.query('COMMIT');
@@ -283,10 +371,18 @@ export async function closeDb(): Promise<void> {
   if (dbClosed) return;
   dbClosed = true;
   if (isPostgres) {
+    for (const entry of tenantPools.values()) {
+      await entry.pool.end().catch(() => undefined);
+    }
+    tenantPools.clear();
     await pgPool?.end();
     pgPool = null;
   } else {
     sqliteDb?.close();
     sqliteDb = null;
   }
+}
+
+export function runWithTenantContext<T>(orgId: string, environment: string, fn: () => T): T {
+  return tenantStore.run({ orgId, environment }, fn);
 }

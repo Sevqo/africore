@@ -16,7 +16,7 @@ import { ProductEducation } from './education/Components';
 import { Learn } from './education/Learn';
 import { guides, demoLink } from './education/guides';
 import { usePageMetadata } from './education/metadata';
-import { groups } from './navigation';
+import { footerGroups } from './navigation';
 const TrustPublic = lazy(() =>
   import('./trust/TrustPublic').then((m) => ({ default: m.TrustPublic })),
 );
@@ -45,6 +45,9 @@ const PublicMarketplace = lazy(() =>
 const PublicWebsite = lazy(() => import('./apps/PublicWebsite').then((m)=>({default:m.PublicWebsite})));
 const PublicAppointment = lazy(() => import('./apps/PublicAppointment').then((m) => ({ default: m.PublicAppointment })));
 const Checkout = lazy(() => import('./BusinessApp').then((m) => ({ default: m.Checkout })));
+const PublicPayLink = lazy(() =>
+  import('./finance/PublicPayLink').then((m) => ({ default: m.PublicPayLink })),
+);
 import { AuthPage } from './accounts/AuthPage';
 import { Logo } from './components/Logo';
 function Footer() {
@@ -53,13 +56,13 @@ function Footer() {
       <div className="footer-top">
         <Logo />
         <p>
-          {appCatalog.length} connected apps and {serviceCatalog.length} modular services.
+          {appCatalog.length} connected apps organized across core business domains.
           <br />
           One unified workspace for growing businesses.
         </p>
       </div>
       <div className="footer-links">
-        {Object.entries(groups).map(([label, links]) => (
+        {Object.entries(footerGroups).map(([label, links]) => (
           <div key={label}>
             <h3>{label}</h3>
             {links.map(([text, url]) => (
@@ -247,6 +250,10 @@ function Application() {
     );
   }
   if (path.startsWith('/checkout/')) return <Checkout />;
+  if (path.startsWith('/pay/')) {
+    const slug = path.slice('/pay/'.length).split('/')[0];
+    return <PublicPayLink slug={slug} />;
+  }
   if (path === '/demo') {
     startDemo();
     const view = new URLSearchParams(location.search).get('view') || 'Overview';

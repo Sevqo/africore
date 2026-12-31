@@ -513,3 +513,33 @@ test('mobile app SPA routes resolve to /mobile/ without redirect loops and keep 
   );
   assert.equal(missingAsset.status, 404);
 });
+
+test('hosted AfriCore Pay links and public pay checkout API routes enforce strict public methods', async () => {
+  const page = await handle(new Request('https://africore.example/pay/387b222baaedec'), env);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('Cache-Control'), 'no-store');
+
+  for (const [path, method] of [
+    ['/api/public/pay/387b222baaedec', 'GET'],
+    ['/api/public/pay/387b222baaedec/checkout', 'POST'],
+  ]) {
+    let forwarded = false;
+    const r = await handle(new Request('https://africore.example' + path, { method }), env, async (req) => {
+      forwarded = true;
+      assert.equal(new URL(req.url).pathname, path);
+      assert.equal(req.method, method);
+      return Response.json({ ok: true });
+    });
+    assert.equal(forwarded, true, `${method} ${path}`);
+    assert.equal(r.status, 200, `${method} ${path}`);
+    assert.equal(r.headers.get('Cache-Control'), 'no-store');
+  }
+
+  for (const [path, method] of [
+    ['/api/public/pay/387b222baaedec', 'POST'],
+    ['/api/public/pay/387b222baaedec/checkout', 'GET'],
+  ]) {
+    const r = await handle(new Request('https://africore.example' + path, { method }), env);
+    assert.equal(r.status, 405, `${method} ${path}`);
+  }
+});

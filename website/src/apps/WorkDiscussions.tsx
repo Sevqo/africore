@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, type IconName } from '../components/Icon';
+import { navigate } from '../lib/navigation';
 import type { API } from '../operations/UI';
 import './work-discussions.css';
 
@@ -11,6 +12,11 @@ interface ChannelItem {
   topic: string;
   icon: string;
   message_count: number;
+  unread_count?: number;
+  peer_id?: string;
+  peer_username?: string;
+  peer_role?: string;
+  peer_avatar_url?: string;
 }
 
 interface MemberProfile {
@@ -20,6 +26,13 @@ interface MemberProfile {
   display_name: string;
   username: string;
   avatar_url: string;
+}
+
+interface MessageAttachment {
+  name: string;
+  mime: string;
+  size_bytes: number;
+  data_url: string;
 }
 
 interface ChannelMessage {
@@ -42,7 +55,8 @@ interface ChannelMessage {
     body: string;
   } | null;
   mentions: string[];
-  reactions?: { emoji: string; count: number; reacted: boolean }[];
+  attachments?: MessageAttachment[];
+  reactions?: { emoji: string; count: number; reacted: boolean; reactors?: string[] }[];
   pinned?: boolean;
   edited_at?: string | null;
   agent_run: {
@@ -54,6 +68,18 @@ interface ChannelMessage {
   } | null;
   created_at: string;
 }
+
+const QUICK_REACTIONS = ['👍', '✅', '🔥', '👀', '🎉', '❤️'];
+
+const SLASH_COMMANDS = [
+  { cmd: '/recap', desc: 'Summarize recent messages in this channel' },
+  { cmd: '/brief', desc: 'Get an executive business briefing' },
+  { cmd: '/meeting', desc: 'Schedule a workspace calendar meeting' },
+  { cmd: '/task', desc: 'Create a Work project task' },
+  { cmd: '/lead', desc: 'Log a new CRM lead' },
+  { cmd: '/invoice', desc: 'Draft a customer invoice' },
+  { cmd: '/stock', desc: 'Check inventory stock levels' },
+];
 
 function initialsOf(name: string): string {
   return (name || 'M')
@@ -93,6 +119,12 @@ function formatTimestamp(iso: string): string {
   return `${d.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' })} ${timeStr}`;
 }
 
+function formatShortTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+}
+
 function channelIcon(icon: string): IconName | null {
   if (icon === 'megaphone') return 'megaphone';
   if (icon === 'book') return 'book';
@@ -107,7 +139,7 @@ function channelIcon(icon: string): IconName | null {
 function renderFormattedBody(body: string, agentHandle: string) {
   return body.split('\n').map((line, lIdx) => {
     if (!line.trim()) return <div key={lIdx} style={{ height: 5 }} />;
-    const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`|@[a-zA-Z0-9._-]+)/g);
+    const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`|https?:\/\/[^\s]+|@[a-zA-Z0-9._-]+)/g);
     return (
       <div key={lIdx}>
         {tokens.map((part, idx) => {
@@ -116,6 +148,19 @@ function renderFormattedBody(body: string, agentHandle: string) {
           }
           if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
             return <code key={idx}>{part.slice(1, -1)}</code>;
+          }
+          if (/^https?:\/\/[^\s]+$/i.test(part)) {
+            return (
+              <a
+                key={idx}
+                href={part}
+                target="_blank"
+                rel="noreferrer noopener"
+                style={{ color: '#0f766e', textDecoration: 'underline' }}
+              >
+                {part}
+              </a>
+            );
           }
           if (part.startsWith('@') && part.length > 2) {
             const isAgent = part.slice(1).toLowerCase() === agentHandle.toLowerCase();
@@ -155,15 +200,23 @@ export function WorkDiscussions({
   } | null>(null);
   const [activeChannelId, setActiveChannelId] = useState<string>('');
   const [messages, setMessages] = useState<ChannelMessage[]>([]);
+  const [hasMore, setHasMore] = useState(false);
   const [loadingChannels, setLoadingChannels] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [draft, setDraft] = useState('');
+  const [pendingAttachments, setPendingAttachments] = useState<MessageAttachment[]>([]);
   const [replyTo, setReplyTo] = useState<ChannelMessage | null>(null);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [showMembers, setShowMembers] = useState(false);
+  const [showPinned, setShowPinned] = useState(false);
   const [showCreateChannel, setShowCreateChannel] = useState(false);
+  const [showEditChannel, setShowEditChannel] = useState(false);
+  const [editChannelName, setEditChannelName] = useState('');
+  const [editChannelTopic, setEditChannelTopic] = useState('');
   const [newChannelName, setNewChannelName] = useState('');
   const [newChannelCategory, setNewChannelCategory] = useState('DISCUSSIONS');
   const [newChannelTopic, setNewChannelTopic] = useState('');
@@ -174,9 +227,13 @@ export function WorkDiscussions({
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [decidingId, setDecidingId] = useState<string | null>(null);
+  const [menuHighlight, setMenuHighlight] = useState(0);
 
+  const feedScrollRef = useRef<HTMLDivElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const shouldStickBottom = useRef(true);
 
   async function loadDirectory(keepSelection = true) {
     setError('');
@@ -189,8 +246,8 @@ export function WorkDiscussions({
         const preferred =
           (initialChannelId &&
             res.channels?.find((c: ChannelItem) => c.id === initialChannelId)) ||
-          res.channels?.find((c: ChannelItem) => c.slug === 'general-questions') ||
           res.channels?.find((c: ChannelItem) => c.slug === 'general') ||
+          res.channels?.find((c: ChannelItem) => c.slug === 'general-questions') ||
           res.channels?.[0];
         if (preferred) setActiveChannelId(preferred.id);
       }
@@ -201,12 +258,40 @@ export function WorkDiscussions({
     }
   }
 
-  async function loadMessages(channelId: string, silent = false) {
+  async function loadMessages(channelId: string, silent = false, opts?: { before?: string; append?: boolean }) {
     if (!channelId) return;
     if (!silent) setLoadingMessages(true);
     try {
-      const res = await api(`/work/channels/${encodeURIComponent(channelId)}/messages`);
-      setMessages(res.data || []);
+      const qs = new URLSearchParams();
+      if (opts?.before) qs.set('before', opts.before);
+      const qStr = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await api(`/work/channels/${encodeURIComponent(channelId)}/messages${qStr}`);
+      setHasMore(!!res.has_more);
+      if (opts?.append) {
+        setMessages((prev) => {
+          const existingIds = new Set(prev.map((m) => m.id));
+          const older = (res.data || []).filter((m: ChannelMessage) => !existingIds.has(m.id));
+          return [...older, ...prev];
+        });
+      } else {
+        setMessages(res.data || []);
+      }
+      if (!opts?.before) {
+        void api(`/work/channels/${encodeURIComponent(channelId)}/read`, 'POST', {})
+          .then(() => {
+            setDirectory((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    channels: prev.channels.map((c) =>
+                      c.id === channelId ? { ...c, unread_count: 0 } : c,
+                    ),
+                  }
+                : prev,
+            );
+          })
+          .catch(() => undefined);
+      }
     } catch (e) {
       if (!silent) setError((e as Error).message);
     } finally {
@@ -242,8 +327,25 @@ export function WorkDiscussions({
     }
   }
 
+  async function saveEditMessage(msg: ChannelMessage) {
+    if (!activeChannelId || !editDraft.trim()) return;
+    try {
+      const updated = await api(
+        `/work/channels/${encodeURIComponent(activeChannelId)}/messages/${encodeURIComponent(msg.id)}`,
+        'PATCH',
+        { body: editDraft.trim() },
+      );
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, ...updated } : m)));
+      setEditingMsgId(null);
+      setEditDraft('');
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   async function deleteMsg(msg: ChannelMessage) {
     if (!activeChannelId) return;
+    if (!window.confirm('Delete this message? This cannot be undone.')) return;
     try {
       await api(
         `/work/channels/${encodeURIComponent(activeChannelId)}/messages/${encodeURIComponent(msg.id)}`,
@@ -265,21 +367,34 @@ export function WorkDiscussions({
   useEffect(() => {
     if (!activeChannelId) return;
     setReplyTo(null);
+    setEditingMsgId(null);
+    setShowEditChannel(false);
     setSearchQuery('');
+    shouldStickBottom.current = true;
     void loadMessages(activeChannelId, false);
     const id = window.setInterval(() => {
-      if (!document.hidden) void loadMessages(activeChannelId, true);
-    }, 12_000);
+      if (!document.hidden) {
+        void loadMessages(activeChannelId, true);
+        void loadDirectory(true);
+      }
+    }, 10_000);
     return () => window.clearInterval(id);
   }, [activeChannelId]);
 
   useEffect(() => {
-    feedEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (shouldStickBottom.current) {
+      feedEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+    }
   }, [messages.length]);
 
   const activeChannel = useMemo(
     () => directory?.channels.find((c) => c.id === activeChannelId) || null,
     [directory, activeChannelId],
+  );
+  const isDmChannel = !!activeChannel?.id.startsWith('dm:');
+  const isProjectChannel = !!activeChannel?.id.startsWith('project:');
+  const canManageChannels = ['owner', 'admin', 'operations'].includes(
+    directory?.current_user?.role || '',
   );
 
   const categories = useMemo(() => {
@@ -296,11 +411,20 @@ export function WorkDiscussions({
   const agentHandle = directory?.agent.handle || 'workspace-agent';
   const agentDisplayName = directory?.agent.display_name || 'Workspace Agent';
 
-  // Detect live @mention autocomplete token at the end of draft
   const mentionQuery = useMemo(() => {
     const m = draft.match(/(?:^|\s)@([a-zA-Z0-9._-]*)$/);
     return m ? m[1].toLowerCase() : null;
   }, [draft]);
+
+  const slashQuery = useMemo(() => {
+    if (!draft.startsWith('/') || draft.includes(' ')) return null;
+    return draft.toLowerCase();
+  }, [draft]);
+
+  const slashCandidates = useMemo(() => {
+    if (slashQuery === null) return [];
+    return SLASH_COMMANDS.filter((c) => c.cmd.startsWith(slashQuery));
+  }, [slashQuery]);
 
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
@@ -328,6 +452,10 @@ export function WorkDiscussions({
       .slice(0, 6);
   }, [mentionQuery, agentHandle, agentDisplayName, directory]);
 
+  useEffect(() => {
+    setMenuHighlight(0);
+  }, [mentionQuery, slashQuery]);
+
   function insertMention(handle: string) {
     setDraft((prev) => {
       if (/(?:^|\s)@[a-zA-Z0-9._-]*$/.test(prev)) {
@@ -338,20 +466,52 @@ export function WorkDiscussions({
     composerRef.current?.focus();
   }
 
+  function handleFileAttach(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 450_000) {
+      setError('Attachments must be 450 KB or smaller.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      setPendingAttachments((prev) =>
+        prev.length >= 4
+          ? prev
+          : [
+              ...prev,
+              {
+                name: file.name,
+                mime: file.type || 'application/octet-stream',
+                size_bytes: file.size,
+                data_url: dataUrl,
+              },
+            ],
+      );
+    };
+    reader.readAsDataURL(file);
+  }
+
   async function sendMessage(e?: React.FormEvent) {
     if (e) e.preventDefault();
     const clean = draft.trim();
     if (!clean || !activeChannelId || sending) return;
     setSending(true);
     setError('');
+    shouldStickBottom.current = true;
     try {
-      const res = await api(`/work/channels/${activeChannelId}/messages`, 'POST', {
+      const res = await api(`/work/channels/${encodeURIComponent(activeChannelId)}/messages`, 'POST', {
         body: clean,
         reply_to: replyTo?.id || null,
         mentions: [],
+        attachments: pendingAttachments,
         currency,
       });
       setDraft('');
+      setPendingAttachments([]);
       setReplyTo(null);
       setMessages((prev) => {
         const next = [...prev];
@@ -389,6 +549,22 @@ export function WorkDiscussions({
     }
   }
 
+  async function saveChannelSettings(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeChannelId) return;
+    setError('');
+    try {
+      await api(`/work/channels/${encodeURIComponent(activeChannelId)}`, 'PATCH', {
+        name: editChannelName.trim() || undefined,
+        topic: editChannelTopic.trim(),
+      });
+      setShowEditChannel(false);
+      await loadDirectory(true);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
   async function saveAgentIdentity(e: React.FormEvent) {
     e.preventDefault();
     setError('');
@@ -417,6 +593,8 @@ export function WorkDiscussions({
     }
   }
 
+  const pinnedMessages = useMemo(() => messages.filter((m) => m.pinned), [messages]);
+
   const visibleMessages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return messages;
@@ -431,174 +609,192 @@ export function WorkDiscussions({
   if (loadingChannels) {
     return (
       <div className="dc-loading" role="status">
-        Loading workspace discussions…
+        Loading workspace conversations…
       </div>
     );
   }
 
   return (
-    <section className="dc-shell" aria-label="Workspace Discussions">
+    <section className="dc-shell" aria-label="Workspace Team Chat">
       {/* Left Discord-Style Server & Channels Sidebar */}
       <aside className={mobileRailOpen ? 'dc-rail is-open' : 'dc-rail'}>
         <header className="dc-server-banner">
           <div className="dc-server-banner-top">
             <strong className="dc-server-name">{directory?.workspace.name || 'Workspace'}</strong>
-            <button
-              type="button"
-              className="dc-rail-icon-btn"
-              title="Create channel"
-              aria-label="Create channel"
-              onClick={() => setShowCreateChannel((v) => !v)}
-            >
-              +
-            </button>
+            {canManageChannels && (
+              <button
+                type="button"
+                className="dc-rail-icon-btn"
+                title="Create channel"
+                aria-label="Create channel"
+                onClick={() => setShowCreateChannel((v) => !v)}
+              >
+                +
+              </button>
+            )}
           </div>
-          <p className="dc-server-tagline">
-            Sandboxed Team Server · Mention <code>@{agentHandle}</code>
-          </p>
+          <div className="dc-server-meta">
+            <span>{directory?.workspace.members_count || 1} members</span>
+            <span>·</span>
+            <span>{directory?.workspace.events_count || 0} events</span>
+          </div>
         </header>
 
-        <div className="dc-server-meta">
+        <div className="dc-rail-shortcuts">
           <button
             type="button"
-            className={showGuide ? 'dc-meta-row is-active' : 'dc-meta-row'}
+            className={showGuide ? 'dc-shortcut-btn is-active' : 'dc-shortcut-btn'}
             onClick={() => setShowGuide((v) => !v)}
           >
             <Icon name="book" width={15} height={15} />
             <span>Workspace Guide</span>
           </button>
-          <div className="dc-meta-row dc-meta-static">
-            <Icon name="calendar" width={15} height={15} />
-            <span>{directory?.workspace.events_count || 0} Scheduled Events</span>
-          </div>
           <button
             type="button"
-            className={showAgentSetup ? 'dc-meta-row is-active' : 'dc-meta-row'}
+            className={showMembers ? 'dc-shortcut-btn is-active' : 'dc-shortcut-btn'}
             onClick={() => {
-              if (directory?.agent.can_configure) setShowAgentSetup((v) => !v);
-              else insertMention(agentHandle);
+              setShowMembers((v) => !v);
+              setShowPinned(false);
             }}
           >
-            <span className="dc-online-dot" aria-hidden="true" />
-            <span className="dc-truncate">@{agentHandle}</span>
-            <span className="dc-mini-badge">AGENT</span>
+            <Icon name="users" width={15} height={15} />
+            <span>Members &amp; DMs</span>
           </button>
+          {directory?.agent.can_configure && (
+            <button
+              type="button"
+              className={showAgentSetup ? 'dc-shortcut-btn is-active' : 'dc-shortcut-btn'}
+              onClick={() => setShowAgentSetup((v) => !v)}
+            >
+              <Icon name="bolt" width={15} height={15} />
+              <span>Agent: @{agentHandle}</span>
+            </button>
+          )}
         </div>
 
         {showCreateChannel && (
-          <form className="dc-inline-card" onSubmit={createChannel}>
-            <div className="dc-inline-card-head">
-              <strong>New channel</strong>
-              <button
-                type="button"
-                className="dc-close-xs"
-                onClick={() => setShowCreateChannel(false)}
-              >
-                ×
-              </button>
-            </div>
+          <form className="dc-inline-form" onSubmit={createChannel}>
+            <div className="dc-inline-form-title">New Channel</div>
             <input
-              required
-              minLength={2}
-              maxLength={40}
-              placeholder="e.g. finance-ops"
+              type="text"
+              placeholder="e.g. sales-deals"
               value={newChannelName}
               onChange={(e) => setNewChannelName(e.target.value)}
+              required
             />
             <select
               value={newChannelCategory}
               onChange={(e) => setNewChannelCategory(e.target.value)}
             >
-              <option value="INFO">INFO</option>
               <option value="DISCUSSIONS">DISCUSSIONS</option>
+              <option value="INFO">INFO</option>
+              <option value="OPERATIONS">OPERATIONS</option>
               <option value="PROJECTS">PROJECTS</option>
             </select>
             <input
+              type="text"
               placeholder="Channel topic (optional)"
               value={newChannelTopic}
               onChange={(e) => setNewChannelTopic(e.target.value)}
             />
-            <button type="submit" className="dc-btn-primary">
-              Create #channel
-            </button>
+            <div className="dc-inline-form-actions">
+              <button type="submit" className="dc-btn-primary">Create</button>
+              <button type="button" className="dc-btn-secondary" onClick={() => setShowCreateChannel(false)}>Cancel</button>
+            </div>
           </form>
         )}
 
         {showAgentSetup && directory?.agent.can_configure && (
-          <form className="dc-inline-card" onSubmit={saveAgentIdentity}>
-            <div className="dc-inline-card-head">
-              <strong>Configure Agent @handle</strong>
-              <button
-                type="button"
-                className="dc-close-xs"
-                onClick={() => setShowAgentSetup(false)}
-              >
-                ×
-              </button>
-            </div>
-            <label className="dc-inline-label">
-              <span>Agent username</span>
+          <form className="dc-inline-form" onSubmit={saveAgentIdentity}>
+            <div className="dc-inline-form-title">Customize Workspace Agent</div>
+            <label>
+              <span>Mention handle (without @)</span>
               <input
-                required
+                type="text"
                 value={agentHandleInput}
                 onChange={(e) => setAgentHandleInput(e.target.value)}
-                placeholder="continua-agent"
+                required
               />
             </label>
-            <label className="dc-inline-label">
+            <label>
               <span>Display name</span>
               <input
-                required
+                type="text"
                 value={agentNameInput}
                 onChange={(e) => setAgentNameInput(e.target.value)}
-                placeholder="Continua Agent"
+                required
               />
             </label>
-            <button type="submit" className="dc-btn-primary">
-              Save @{agentHandleInput.replace(/^@+/, '') || 'agent'}
-            </button>
+            <div className="dc-inline-form-actions">
+              <button type="submit" className="dc-btn-primary">Save</button>
+              <button type="button" className="dc-btn-secondary" onClick={() => setShowAgentSetup(false)}>Cancel</button>
+            </div>
           </form>
         )}
 
-        <nav className="dc-channels-scroll" aria-label="Workspace discussion channels">
+        <nav className="dc-channel-list" aria-label="Workspace channels">
           {categories.map(([cat, list]) => {
             const collapsed = !!collapsedCategories[cat];
             return (
-              <div key={cat} className="dc-category-group">
+              <div className="dc-category-block" key={cat}>
                 <button
                   type="button"
                   className="dc-category-header"
-                  aria-expanded={!collapsed}
                   onClick={() =>
                     setCollapsedCategories((prev) => ({ ...prev, [cat]: !prev[cat] }))
                   }
                 >
-                  <span className="dc-chevron">{collapsed ? '▸' : '▾'}</span>
+                  <span className="dc-cat-caret">{collapsed ? '▸' : '▾'}</span>
                   <span>{cat}</span>
                 </button>
                 {!collapsed && (
-                  <ul className="dc-channel-list">
+                  <ul className="dc-category-items">
                     {list.map((ch) => {
+                      const active = ch.id === activeChannelId;
+                      const isDm = ch.id.startsWith('dm:');
                       const ic = channelIcon(ch.icon);
-                      const isActive = ch.id === activeChannelId;
+                      const unread = Number(ch.unread_count || 0);
                       return (
                         <li key={ch.id}>
                           <button
                             type="button"
-                            className={isActive ? 'dc-channel-btn is-active' : 'dc-channel-btn'}
-                            aria-current={isActive ? 'page' : undefined}
+                            className={
+                              active
+                                ? 'dc-channel-row is-active'
+                                : unread > 0
+                                  ? 'dc-channel-row is-unread'
+                                  : 'dc-channel-row'
+                            }
                             onClick={() => {
                               setActiveChannelId(ch.id);
                               setMobileRailOpen(false);
                             }}
                           >
-                            <span className="dc-channel-hash" aria-hidden="true">
-                              {ic ? <Icon name={ic} width={15} height={15} /> : '#'}
+                            <span className="dc-channel-prefix" aria-hidden="true">
+                              {isDm ? '@' : ic ? <Icon name={ic} width={15} height={15} /> : '#'}
                             </span>
-                            <span className="dc-channel-name">{ch.name}</span>
-                            {ch.message_count > 0 && (
+                            <span
+                              className="dc-channel-name"
+                              style={unread > 0 && !active ? { fontWeight: 700 } : undefined}
+                            >
+                              {ch.name}
+                            </span>
+                            {unread > 0 && !active ? (
+                              <span
+                                className="dc-channel-count"
+                                style={{
+                                  background: '#166534',
+                                  color: '#ffffff',
+                                  borderRadius: 999,
+                                  padding: '1px 6px',
+                                  fontWeight: 700,
+                                }}
+                              >
+                                {unread}
+                              </span>
+                            ) : ch.message_count > 0 ? (
                               <span className="dc-channel-count">{ch.message_count}</span>
-                            )}
+                            ) : null}
                           </button>
                         </li>
                       );
@@ -610,7 +806,6 @@ export function WorkDiscussions({
           })}
         </nav>
 
-        {/* Bottom-left User Profile Dock (matches Discord 2nd image) */}
         <footer className="dc-user-dock">
           <div className="dc-user-dock-identity">
             <div className="dc-avatar-wrap dc-avatar-sm">
@@ -629,17 +824,18 @@ export function WorkDiscussions({
             </div>
             <div className="dc-user-dock-text">
               <strong>{directory?.current_user?.username || 'member'}</strong>
-              <small>{directory?.current_user?.role || 'Online'}</small>
+              <small>{directory?.current_user?.role || 'Member'}</small>
             </div>
           </div>
-          <a
-            href="/app/account"
+          <button
+            type="button"
             className="dc-dock-gear"
             title="Profile picture & account settings"
             aria-label="Edit profile picture and account settings"
+            onClick={() => navigate('/app/account')}
           >
             <Icon name="settings" width={16} height={16} />
-          </a>
+          </button>
         </footer>
       </aside>
 
@@ -656,7 +852,7 @@ export function WorkDiscussions({
               <Icon name="menu" width={17} height={17} />
             </button>
             <span className="dc-topbar-hash" aria-hidden="true">
-              #
+              {isDmChannel ? '@' : '#'}
             </span>
             <strong className="dc-topbar-title">{activeChannel?.name || 'general'}</strong>
             {activeChannel?.topic && (
@@ -667,6 +863,35 @@ export function WorkDiscussions({
             )}
           </div>
           <div className="dc-topbar-right">
+            {canManageChannels && activeChannel && !isDmChannel && !isProjectChannel && (
+              <button
+                type="button"
+                className={showEditChannel ? 'dc-top-icon-btn is-active' : 'dc-top-icon-btn'}
+                title="Edit channel name & topic"
+                aria-label="Edit channel settings"
+                onClick={() => {
+                  setEditChannelName(activeChannel.name);
+                  setEditChannelTopic(activeChannel.topic || '');
+                  setShowEditChannel((v) => !v);
+                }}
+              >
+                <Icon name="settings" width={15} height={15} />
+              </button>
+            )}
+            <button
+              type="button"
+              className={showPinned ? 'dc-top-icon-btn is-active' : 'dc-top-icon-btn'}
+              title={`Pinned messages (${pinnedMessages.length})`}
+              aria-label="Toggle pinned messages"
+              onClick={() => {
+                setShowPinned((v) => !v);
+                setShowMembers(false);
+              }}
+              style={{ gap: 4, padding: '0 8px', width: 'auto', fontSize: 12, fontWeight: 600 }}
+            >
+              <span>📌</span>
+              {pinnedMessages.length > 0 && <span>{pinnedMessages.length}</span>}
+            </button>
             <button
               type="button"
               className="dc-agent-ping-btn"
@@ -681,7 +906,10 @@ export function WorkDiscussions({
               className={showMembers ? 'dc-top-icon-btn is-active' : 'dc-top-icon-btn'}
               title="Toggle workspace members"
               aria-label="Toggle workspace members"
-              onClick={() => setShowMembers((v) => !v)}
+              onClick={() => {
+                setShowMembers((v) => !v);
+                setShowPinned(false);
+              }}
             >
               <Icon name="users" width={16} height={16} />
             </button>
@@ -689,7 +917,7 @@ export function WorkDiscussions({
               <input
                 type="search"
                 aria-label="Search channel messages"
-                placeholder={`Search #${activeChannel?.name || 'channel'}`}
+                placeholder={`Search ${isDmChannel ? '@' : '#'}${activeChannel?.name || 'channel'}`}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -698,14 +926,41 @@ export function WorkDiscussions({
           </div>
         </header>
 
+        {showEditChannel && activeChannel && (
+          <form
+            className="dc-guide-banner"
+            onSubmit={saveChannelSettings}
+            style={{ alignItems: 'center', gap: 10, flexWrap: 'wrap' }}
+          >
+            <strong style={{ fontSize: 13 }}>Edit #{activeChannel.name}</strong>
+            <input
+              type="text"
+              value={editChannelName}
+              onChange={(e) => setEditChannelName(e.target.value)}
+              placeholder="Channel name"
+              style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #d1d5db' }}
+            />
+            <input
+              type="text"
+              value={editChannelTopic}
+              onChange={(e) => setEditChannelTopic(e.target.value)}
+              placeholder="Channel topic"
+              style={{ flex: 1, minWidth: 180, padding: '4px 8px', borderRadius: 6, border: '1px solid #d1d5db' }}
+            />
+            <button type="submit" className="dc-btn-primary">Save</button>
+            <button type="button" className="dc-btn-secondary" onClick={() => setShowEditChannel(false)}>Cancel</button>
+          </form>
+        )}
+
         {showGuide && (
           <div className="dc-guide-banner">
             <div>
-              <strong>How team discussions &amp; @{agentHandle} work</strong>
+              <strong>How Team Chat, DMs &amp; @{agentHandle} work</strong>
               <p>
-                Every channel stays inside this Business workspace—no private employee DMs or
-                cross-workspace leaks. Mention <code>@{agentHandle}</code> to ask about overdue
-                invoices, upcoming meetings, active projects, summarize a channel, or stage actions.
+                Collaborate across workspace channels, private 1:1 teammate DMs, and project streams—all
+                strictly scoped to your Business workspace. Tag <code>@{agentHandle}</code> or type{' '}
+                <code>/recap</code>, <code>/brief</code>, <code>/meeting</code>, <code>/task</code>,{' '}
+                <code>/lead</code>, <code>/invoice</code>, or <code>/stock</code> for live workspace actions.
               </p>
             </div>
             <button type="button" className="dc-close-xs" onClick={() => setShowGuide(false)}>
@@ -722,12 +977,24 @@ export function WorkDiscussions({
 
         <div className="dc-content-split">
           <div className="dc-stream-col">
-            <div className="dc-messages-scroll">
+            <div
+              className="dc-messages-scroll"
+              ref={feedScrollRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+                shouldStickBottom.current = distFromBottom < 120;
+              }}
+            >
               <div className="dc-channel-welcome">
-                <div className="dc-welcome-badge">#</div>
-                <h3>Welcome to #{activeChannel?.name || 'general'}!</h3>
+                <div className="dc-welcome-badge">{isDmChannel ? '@' : '#'}</div>
+                <h3>
+                  {isDmChannel
+                    ? `Direct message with ${activeChannel?.name}`
+                    : `Welcome to #${activeChannel?.name || 'general'}!`}
+                </h3>
                 <p>
-                  {activeChannel?.topic || 'This is the start of this workspace channel.'} Mention{' '}
+                  {activeChannel?.topic || 'This is the start of this workspace conversation.'} Mention{' '}
                   <button
                     type="button"
                     className="dc-inline-mention-link"
@@ -735,19 +1002,37 @@ export function WorkDiscussions({
                   >
                     @{agentHandle}
                   </button>{' '}
-                  anytime for live operational answers or to trigger agent workflows.
+                  or use <code>/recap</code> anytime for live operational answers.
                 </p>
               </div>
+
+              {hasMore && messages.length > 0 && (
+                <div style={{ textAlign: 'center', margin: '8px 0 14px' }}>
+                  <button
+                    type="button"
+                    className="dc-btn-secondary"
+                    onClick={() =>
+                      void loadMessages(activeChannelId, false, {
+                        before: messages[0].created_at,
+                        append: true,
+                      })
+                    }
+                  >
+                    Load earlier messages
+                  </button>
+                </div>
+              )}
 
               {loadingMessages && <p className="dc-stream-status">Loading messages…</p>}
 
               {!loadingMessages && visibleMessages.length === 0 && (
                 <div className="dc-empty-prompts">
-                  <p>Start the conversation or ask your workspace agent:</p>
+                  <p>Start the conversation or try a slash command:</p>
                   <div className="dc-starter-row">
                     {[
                       `@${agentHandle} what needs our attention today?`,
-                      `@${agentHandle} what meetings are coming up?`,
+                      '/brief',
+                      '/recap',
                       `@${agentHandle} summarize active projects and open tasks`,
                     ].map((starter) => (
                       <button
@@ -771,18 +1056,42 @@ export function WorkDiscussions({
                 const dayLabel = formatDayDivider(msg.created_at);
                 const prevDayLabel = prev ? formatDayDivider(prev.created_at) : '';
                 const showDay = dayLabel && dayLabel !== prevDayLabel;
+                const prevMs = prev ? Date.parse(prev.created_at) : 0;
+                const curMs = Date.parse(msg.created_at);
+                const isCompactFollowUp =
+                  !showDay &&
+                  !!prev &&
+                  prev.author_id === msg.author_id &&
+                  !msg.reply_preview &&
+                  !msg.is_agent &&
+                  curMs - prevMs < 5 * 60_000;
+                const isEditing = editingMsgId === msg.id;
+
                 return (
-                  <div key={msg.id}>
+                  <div key={msg.id} id={`msg-${msg.id}`}>
                     {showDay && (
                       <div className="dc-date-divider" role="separator">
                         <span>{dayLabel}</span>
                       </div>
                     )}
                     <article
-                      className={msg.is_agent ? 'dc-message dc-message-agent' : 'dc-message'}
+                      className={
+                        (msg.is_agent ? 'dc-message dc-message-agent' : 'dc-message') +
+                        (isCompactFollowUp ? ' dc-message-compact' : '')
+                      }
+                      style={isCompactFollowUp ? { paddingTop: 2, paddingBottom: 2, marginTop: 0 } : undefined}
                     >
                       {msg.reply_preview && (
-                        <div className="dc-reply-context">
+                        <div
+                          className="dc-reply-context"
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => {
+                            document
+                              .getElementById(`msg-${msg.reply_preview!.id}`)
+                              ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                          }}
+                          title="Jump to original message"
+                        >
                           <span className="dc-reply-spine" aria-hidden="true" />
                           <span className="dc-reply-avatar">
                             {msg.reply_preview.is_agent ? (
@@ -801,51 +1110,68 @@ export function WorkDiscussions({
                       )}
 
                       <div className="dc-message-row">
-                        <div
-                          className={
-                            msg.is_agent
-                              ? 'dc-avatar-wrap dc-avatar-agent'
-                              : 'dc-avatar-wrap'
-                          }
-                        >
-                          {msg.is_agent ? (
-                            <Icon name="bolt" width={19} height={19} />
-                          ) : msg.author_avatar_url ? (
-                            <img
-                              src={msg.author_avatar_url}
-                              alt={msg.author_name}
-                              className="dc-avatar-img"
-                            />
-                          ) : (
-                            <span className="dc-avatar-fallback">
-                              {initialsOf(msg.author_name)}
-                            </span>
-                          )}
-                        </div>
+                        {isCompactFollowUp ? (
+                          <div
+                            style={{
+                              width: 40,
+                              flexShrink: 0,
+                              fontSize: 10.5,
+                              color: '#94a3b8',
+                              textAlign: 'right',
+                              paddingTop: 3,
+                            }}
+                          >
+                            {formatShortTime(msg.created_at)}
+                          </div>
+                        ) : (
+                          <div
+                            className={
+                              msg.is_agent
+                                ? 'dc-avatar-wrap dc-avatar-agent'
+                                : 'dc-avatar-wrap'
+                            }
+                          >
+                            {msg.is_agent ? (
+                              <Icon name="bolt" width={19} height={19} />
+                            ) : msg.author_avatar_url ? (
+                              <img
+                                src={msg.author_avatar_url}
+                                alt={msg.author_name}
+                                className="dc-avatar-img"
+                              />
+                            ) : (
+                              <span className="dc-avatar-fallback">
+                                {initialsOf(msg.author_name)}
+                              </span>
+                            )}
+                          </div>
+                        )}
 
                         <div className="dc-message-content">
-                          <div className="dc-message-head">
-                            <strong
-                              className={
-                                msg.is_agent ? 'dc-author-name dc-author-agent' : 'dc-author-name'
-                              }
-                            >
-                              {msg.author_name}
-                            </strong>
-                            {msg.is_agent ? (
-                              <span className="dc-role-pill dc-role-agent">
-                                AGENT · @{msg.author_username}
-                              </span>
-                            ) : (
-                              <span className="dc-author-handle">@{msg.author_username}</span>
-                            )}
-                            {!msg.is_agent && ['owner', 'admin'].includes(msg.author_role) && (
-                              <span className="dc-role-pill">{msg.author_role}</span>
-                            )}
-                            <time className="dc-timestamp" dateTime={msg.created_at}>
-                              {formatTimestamp(msg.created_at)}
-                            </time>
-                          </div>
+                          {!isCompactFollowUp && (
+                            <div className="dc-message-head">
+                              <strong
+                                className={
+                                  msg.is_agent ? 'dc-author-name dc-author-agent' : 'dc-author-name'
+                                }
+                              >
+                                {msg.author_name}
+                              </strong>
+                              {msg.is_agent ? (
+                                <span className="dc-role-pill dc-role-agent">
+                                  AGENT · @{msg.author_username}
+                                </span>
+                              ) : (
+                                <span className="dc-author-handle">@{msg.author_username}</span>
+                              )}
+                              {!msg.is_agent && ['owner', 'admin'].includes(msg.author_role) && (
+                                <span className="dc-role-pill">{msg.author_role}</span>
+                              )}
+                              <time className="dc-timestamp" dateTime={msg.created_at}>
+                                {formatTimestamp(msg.created_at)}
+                              </time>
+                            </div>
+                          )}
 
                           <div className="dc-message-body">
                             {msg.pinned && (
@@ -854,15 +1180,96 @@ export function WorkDiscussions({
                                   display: 'inline-block',
                                   fontSize: 11,
                                   fontWeight: 600,
-                                  color: '#64748b',
+                                  color: '#166534',
                                   marginBottom: 4,
                                 }}
                               >
-                                Pinned
+                                📌 Pinned
                               </span>
                             )}
-                            {renderFormattedBody(msg.body, agentHandle)}
+                            {isEditing ? (
+                              <div style={{ marginTop: 4 }}>
+                                <textarea
+                                  rows={2}
+                                  value={editDraft}
+                                  onChange={(e) => setEditDraft(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') {
+                                      setEditingMsgId(null);
+                                      setEditDraft('');
+                                    } else if (e.key === 'Enter' && !e.shiftKey) {
+                                      e.preventDefault();
+                                      void saveEditMessage(msg);
+                                    }
+                                  }}
+                                  style={{
+                                    width: '100%',
+                                    padding: '6px 8px',
+                                    borderRadius: 6,
+                                    border: '1px solid #166534',
+                                  }}
+                                />
+                                <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                                  <button
+                                    type="button"
+                                    className="dc-btn-primary"
+                                    onClick={() => void saveEditMessage(msg)}
+                                  >
+                                    Save
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="dc-btn-secondary"
+                                    onClick={() => {
+                                      setEditingMsgId(null);
+                                      setEditDraft('');
+                                    }}
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <>
+                                {renderFormattedBody(msg.body, agentHandle)}
+                                {msg.edited_at && (
+                                  <span style={{ fontSize: 11, color: '#94a3b8', marginLeft: 6 }}>
+                                    (edited)
+                                  </span>
+                                )}
+                              </>
+                            )}
                           </div>
+
+                          {Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                              {msg.attachments.map((att, aIdx) =>
+                                att.mime.startsWith('image/') ? (
+                                  <a key={aIdx} href={att.data_url} target="_blank" rel="noreferrer">
+                                    <img
+                                      src={att.data_url}
+                                      alt={att.name}
+                                      style={{
+                                        maxWidth: 260,
+                                        maxHeight: 190,
+                                        borderRadius: 8,
+                                        border: '1px solid #e2e8f0',
+                                      }}
+                                    />
+                                  </a>
+                                ) : (
+                                  <a
+                                    key={aIdx}
+                                    href={att.data_url}
+                                    download={att.name}
+                                    className="dc-msg-action-btn"
+                                  >
+                                    📎 {att.name} ({Math.max(1, Math.round(att.size_bytes / 1024))} KB)
+                                  </a>
+                                ),
+                              )}
+                            </div>
+                          )}
 
                           {Array.isArray(msg.reactions) && msg.reactions.length > 0 && (
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 6 }}>
@@ -871,6 +1278,7 @@ export function WorkDiscussions({
                                   key={rx.emoji}
                                   type="button"
                                   className="dc-msg-action-btn"
+                                  title={rx.reactors?.length ? `Reacted by: ${rx.reactors.join(', ')}` : undefined}
                                   style={{
                                     borderColor: rx.reacted ? '#183c2e' : undefined,
                                     fontWeight: rx.reacted ? 700 : 500,
@@ -922,7 +1330,7 @@ export function WorkDiscussions({
                         </div>
 
                         <div className="dc-message-actions">
-                          {['👍', '✅'].map((em) => (
+                          {QUICK_REACTIONS.slice(0, 4).map((em) => (
                             <button
                               key={em}
                               type="button"
@@ -944,6 +1352,19 @@ export function WorkDiscussions({
                           >
                             Reply
                           </button>
+                          {msg.author_id === directory?.current_user?.id && !msg.is_agent && (
+                            <button
+                              type="button"
+                              className="dc-msg-action-btn"
+                              title="Edit message"
+                              onClick={() => {
+                                setEditingMsgId(msg.id);
+                                setEditDraft(msg.body);
+                              }}
+                            >
+                              Edit
+                            </button>
+                          )}
                           {(msg.author_id === directory?.current_user?.id ||
                             ['owner', 'admin'].includes(directory?.current_user?.role || '')) && (
                             <>
@@ -974,15 +1395,38 @@ export function WorkDiscussions({
               <div ref={feedEndRef} />
             </div>
 
-            {/* Bottom Discord-Style Message Composer with @Mention Autocomplete */}
+            {/* Bottom Discord-Style Message Composer with Slash + @Mention Autocomplete & Attachments */}
             <div className="dc-composer-area">
+              {slashCandidates.length > 0 && (
+                <div className="dc-mention-menu" role="listbox" aria-label="Slash commands">
+                  {slashCandidates.map((sc, idx) => (
+                    <button
+                      key={sc.cmd}
+                      type="button"
+                      className="dc-mention-option"
+                      style={idx === menuHighlight ? { background: '#eef2ff' } : undefined}
+                      onClick={() => {
+                        setDraft(`${sc.cmd} `);
+                        composerRef.current?.focus();
+                      }}
+                    >
+                      <span className="dc-mention-opt-text">
+                        <strong>{sc.cmd}</strong>
+                        <small>{sc.desc}</small>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {mentionCandidates.length > 0 && (
                 <div className="dc-mention-menu" role="listbox" aria-label="Mention suggestions">
-                  {mentionCandidates.map((cand) => (
+                  {mentionCandidates.map((cand, idx) => (
                     <button
                       key={cand.handle}
                       type="button"
                       className="dc-mention-option"
+                      style={idx === menuHighlight ? { background: '#eef2ff' } : undefined}
                       onClick={() => insertMention(cand.handle)}
                     >
                       <span
@@ -1009,6 +1453,25 @@ export function WorkDiscussions({
                 </div>
               )}
 
+              {pendingAttachments.length > 0 && (
+                <div className="dc-reply-bar" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  {pendingAttachments.map((att, idx) => (
+                    <span key={idx} style={{ fontSize: 12 }}>
+                      📎 {att.name}{' '}
+                      <button
+                        type="button"
+                        className="dc-close-xs"
+                        onClick={() =>
+                          setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
               {replyTo && (
                 <div className="dc-reply-bar">
                   <span>
@@ -1027,12 +1490,19 @@ export function WorkDiscussions({
               )}
 
               <form className="dc-composer-box" onSubmit={sendMessage}>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*,.pdf,.txt,.csv"
+                  style={{ display: 'none' }}
+                  onChange={handleFileAttach}
+                />
                 <button
                   type="button"
                   className="dc-composer-plus"
-                  title={`Mention @${agentHandle}`}
-                  aria-label={`Mention @${agentHandle}`}
-                  onClick={() => insertMention(agentHandle)}
+                  title="Attach image or file (up to 450 KB)"
+                  aria-label="Attach file"
+                  onClick={() => fileInputRef.current?.click()}
                 >
                   +
                 </button>
@@ -1040,12 +1510,34 @@ export function WorkDiscussions({
                   ref={composerRef}
                   rows={1}
                   className="dc-composer-input"
-                  aria-label={`Message #${activeChannel?.name || 'channel'}`}
-                  placeholder={`Message ${activeChannel?.id.startsWith('dm:') ? activeChannel.name : '#' + (activeChannel?.name || 'general')} — tag @${agentHandle} or use /recap, /meeting, /task, /lead`}
+                  aria-label={`Message ${isDmChannel ? '@' : '#'}${activeChannel?.name || 'channel'}`}
+                  placeholder={`Message ${isDmChannel ? '@' + activeChannel?.name : '#' + (activeChannel?.name || 'general')} — type / for commands or @${agentHandle}`}
                   value={draft}
                   disabled={sending}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
+                    const activeMenuLen = slashCandidates.length || mentionCandidates.length;
+                    if (activeMenuLen > 0) {
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setMenuHighlight((h) => (h + 1) % activeMenuLen);
+                        return;
+                      }
+                      if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setMenuHighlight((h) => (h - 1 + activeMenuLen) % activeMenuLen);
+                        return;
+                      }
+                      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                        e.preventDefault();
+                        if (slashCandidates.length > 0) {
+                          setDraft(`${slashCandidates[menuHighlight]?.cmd || slashCandidates[0].cmd} `);
+                        } else if (mentionCandidates.length > 0) {
+                          insertMention(mentionCandidates[menuHighlight]?.handle || mentionCandidates[0].handle);
+                        }
+                        return;
+                      }
+                    }
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
                       void sendMessage();
@@ -1062,6 +1554,40 @@ export function WorkDiscussions({
               </form>
             </div>
           </div>
+
+          {showPinned && (
+            <aside className="dc-members-pane" aria-label="Pinned messages">
+              <h4>PINNED MESSAGES — {pinnedMessages.length}</h4>
+              {pinnedMessages.length === 0 ? (
+                <p style={{ fontSize: 12.5, color: '#64748b' }}>
+                  No pinned messages in this channel yet. Hover any message and click Pin.
+                </p>
+              ) : (
+                pinnedMessages.map((pm) => (
+                  <div
+                    key={pm.id}
+                    style={{
+                      padding: 10,
+                      borderRadius: 8,
+                      border: '1px solid #e2e8f0',
+                      marginBottom: 8,
+                      cursor: 'pointer',
+                    }}
+                    onClick={() => {
+                      document
+                        .getElementById(`msg-${pm.id}`)
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }}
+                  >
+                    <div style={{ fontSize: 12, fontWeight: 600 }}>
+                      {pm.author_name} · <span style={{ color: '#64748b' }}>{formatShortTime(pm.created_at)}</span>
+                    </div>
+                    <div style={{ fontSize: 12.5, marginTop: 4 }}>{pm.body.slice(0, 180)}</div>
+                  </div>
+                ))
+              )}
+            </aside>
+          )}
 
           {showMembers && (
             <aside className="dc-members-pane" aria-label="Workspace members">
@@ -1080,7 +1606,7 @@ export function WorkDiscussions({
               <h4>MEMBERS — {directory?.members.length || 0}</h4>
               {(directory?.members || []).map((m) => {
                 const dmChan = directory?.channels.find(
-                  (c) => c.id.startsWith('dm:') && (c as any).peer_id === m.id,
+                  (c) => c.id.startsWith('dm:') && c.peer_id === m.id,
                 );
                 return (
                   <div

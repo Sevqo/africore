@@ -1,25 +1,45 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
+  Calculator,
   Copy,
   CreditCard,
+  ExternalLink,
+  KeyRound,
   Link2,
+  Package,
   Plus,
+  RefreshCw,
   Shield,
   Split,
   Trash2,
 } from 'lucide-react';
 import type { OrgApi } from '../lib/api';
-import { formatMoney, formatShortDate, parseMoneyInput, SUPPORTED_CURRENCIES } from '../lib/format';
+import { formatMoney, parseMoneyInput, SUPPORTED_CURRENCIES } from '../lib/format';
 import { BottomSheet } from '../components/BottomSheet';
 import { StatusPill } from '../components/StatusPill';
 
-type PaySection = 'intents' | 'links' | 'radar' | 'splits' | 'disputes';
+type PaySection =
+  | 'intents'
+  | 'providers'
+  | 'links'
+  | 'offerings'
+  | 'calculator'
+  | 'radar'
+  | 'splits'
+  | 'disputes';
 
 const RAILS = [
-  { id: '', label: 'Auto Smart Route (Best Rail)' },
+  { id: '', label: 'Auto Smart Route (Best Rail + Failover)' },
   { id: 'mpesa_stk', label: 'M-Pesa STK Push' },
+  { id: 'stripe', label: 'Stripe (Cards & Wallets)' },
+  { id: 'apple_pay', label: 'Apple Pay' },
+  { id: 'google_pay', label: 'Google Pay' },
+  { id: 'paystack', label: 'Paystack' },
+  { id: 'flutterwave', label: 'Flutterwave' },
+  { id: 'pesapal', label: 'Pesapal' },
   { id: 'airtel_money', label: 'Airtel Money' },
   { id: 'mtn_momo', label: 'MTN MoMo' },
+  { id: 'paypal', label: 'PayPal' },
   { id: 'pesalink_bank', label: 'PesaLink / Instant Bank' },
   { id: 'card_3ds', label: 'Visa / Mastercard (3DS)' },
   { id: 'protected_escrow', label: 'Protected Escrow' },
@@ -41,7 +61,14 @@ export function PayMobileView({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [selectedIntent, setSelectedIntent] = useState<any>(null);
-  const [createSheet, setCreateSheet] = useState<'intent' | 'link' | 'radar' | 'split' | null>(null);
+  const [createSheet, setCreateSheet] = useState<
+    'intent' | 'connector' | 'link' | 'offering' | 'radar' | 'split' | null
+  >(null);
+  const [calcVolume, setCalcVolume] = useState('500000');
+  const [calcTicket, setCalcTicket] = useState('2500');
+  const [calcResult, setCalcResult] = useState<any>(null);
+  const [entitlementLookup, setEntitlementLookup] = useState('');
+  const [entitlementResult, setEntitlementResult] = useState<any>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -85,6 +112,34 @@ export function PayMobileView({
     }
   }
 
+  async function submitConnector(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.currentTarget));
+    setBusy(true);
+    setError('');
+    try {
+      const credentials: Record<string, string> = {};
+      if (String(fd.public_key || '').trim()) credentials.publishable_key = String(fd.public_key).trim();
+      if (String(fd.secret_key || '').trim()) credentials.secret_key = String(fd.secret_key).trim();
+      if (String(fd.webhook_secret || '').trim()) credentials.webhook_secret = String(fd.webhook_secret).trim();
+      await api('/pay/connectors', 'POST', {
+        provider: String(fd.provider || 'stripe'),
+        label: String(fd.label || '').trim(),
+        mode: String(fd.mode || 'own_provider'),
+        currencies: [currency, currency === 'USD' ? 'KES' : 'USD'],
+        credentials,
+        enabled: true,
+      });
+      setCreateSheet(null);
+      setNotice('Payment provider credentials encrypted & connected.');
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submitLink(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.currentTarget));
@@ -98,11 +153,49 @@ export function PayMobileView({
         description: String(fd.description || '').trim(),
         currency: cur,
         amount_minor: rawAmt ? parseMoneyInput(rawAmt, cur) : null,
-        allowed_rails: ['mpesa_stk', 'airtel_money', 'pesalink_bank', 'card_3ds'],
+        allowed_rails: ['mpesa_stk', 'stripe', 'paystack', 'apple_pay', 'google_pay', 'airtel_money', 'pesalink_bank', 'card_3ds'],
         reusable: true,
       });
       setCreateSheet(null);
-      setNotice('Reusable Payment Link created.');
+      setNotice('Hosted multi-provider Payment Link created.');
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitOffering(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.currentTarget));
+    const cur = String(fd.currency || currency);
+    setBusy(true);
+    setError('');
+    try {
+      const code = String(fd.key || 'pro_plan')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '_');
+      await api('/pay/offerings', 'POST', {
+        code,
+        name: String(fd.name || '').trim(),
+        description: String(fd.description || '').trim(),
+        entitlement_key: String(fd.entitlements || 'pro_access').split(',')[0].trim() || 'pro_access',
+        currency: cur,
+        packages: [
+          {
+            id: 'monthly',
+            label: 'Monthly',
+            interval: 'monthly',
+            amount_minor: parseMoneyInput(String(fd.amount || '1500'), cur),
+            trial_days: 0,
+          },
+        ],
+        enabled: true,
+      });
+      setCreateSheet(null);
+      setNotice('Offering & entitlement package created.');
       await load();
     } catch (err) {
       setError((err as Error).message);
@@ -181,9 +274,50 @@ export function PayMobileView({
     }
   }
 
+  async function runCostEstimate(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const volMinor = parseMoneyInput(calcVolume || '500000', currency);
+      const ticketMinor = Math.max(100, parseMoneyInput(calcTicket || '2500', currency));
+      const txCount = Math.max(1, Math.round(volMinor / ticketMinor));
+      const res = await api('/pay/cost-estimate', 'POST', {
+        monthly_volume_minor: volMinor,
+        transaction_count: txCount,
+        currency,
+      });
+      setCalcResult(res);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function lookupEntitlements(e: FormEvent) {
+    e.preventDefault();
+    if (!entitlementLookup.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api(
+        `/pay/customers/${encodeURIComponent(entitlementLookup.trim())}/entitlements`,
+      );
+      setEntitlementResult(res);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const treasury = overview?.treasury;
   const intents: any[] = overview?.intents || [];
+  const connectors: any[] = overview?.connectors || [];
+  const providerCatalog: any[] = overview?.provider_catalog || [];
   const links: any[] = overview?.links || [];
+  const offerings: any[] = overview?.offerings || [];
   const radarRules: any[] = overview?.radar_rules || [];
   const splitRules: any[] = overview?.split_rules || [];
   const disputes: any[] = overview?.disputes || [];
@@ -198,7 +332,7 @@ export function PayMobileView({
           <div className="m-hero-top">
             <span className="m-hero-label">AfriCore Pay · Net settled</span>
             <span className="m-row-sub tabular">
-              {((treasury.approval_rate_bps || 0) / 100).toFixed(0)}% approval
+              {((treasury.approval_rate_bps || 0) / 100).toFixed(0)}% approval · {connectors.filter((c) => c.enabled).length} PSPs
             </span>
           </div>
           <div className="m-hero-amount">
@@ -214,20 +348,23 @@ export function PayMobileView({
               <span className="m-hero-stat-val">{formatMoney(treasury.provider_fees_minor, currency)}</span>
             </div>
             <div className="m-hero-stat">
-              <span className="m-hero-stat-label">Review / Disp.</span>
+              <span className="m-hero-stat-label">Refunded</span>
               <span className="m-hero-stat-val">
-                {formatMoney((treasury.pending_review_minor || 0) + (treasury.disputed_open_minor || 0), currency)}
+                {formatMoney(treasury.refunded_minor || 0, currency)}
               </span>
             </div>
           </div>
         </section>
       )}
 
-      <div className="m-pill-row">
+      <div className="m-pill-row" role="tablist" aria-label="AfriCore Pay sections">
         {(
           [
             ['intents', 'Intents'],
+            ['providers', `Providers (${connectors.length})`],
             ['links', 'Pay Links'],
+            ['offerings', 'Offerings'],
+            ['calculator', 'Cost Calc'],
             ['radar', 'Radar'],
             ['splits', 'Splits'],
             ['disputes', 'Disputes'],
@@ -236,6 +373,8 @@ export function PayMobileView({
           <button
             key={id}
             type="button"
+            role="tab"
+            aria-selected={section === id}
             className={`m-action-pill${section === id ? ' is-active' : ''}`}
             onClick={() => setSection(id)}
           >
@@ -245,17 +384,23 @@ export function PayMobileView({
       </div>
 
       <div className="m-pill-row">
-        <button type="button" className="m-action-pill" onClick={() => setCreateSheet('intent')}>
-          <Plus size={13} /> Payment Intent
+        <button type="button" className="m-action-pill is-primary" onClick={() => setCreateSheet('intent')}>
+          <Plus size={14} /> Payment Intent
+        </button>
+        <button type="button" className="m-action-pill" onClick={() => setCreateSheet('connector')}>
+          <KeyRound size={14} /> Connect PSP
         </button>
         <button type="button" className="m-action-pill" onClick={() => setCreateSheet('link')}>
-          <Link2 size={13} /> Payment Link
+          <Link2 size={14} /> Pay Link
+        </button>
+        <button type="button" className="m-action-pill" onClick={() => setCreateSheet('offering')}>
+          <Package size={14} /> Offering
         </button>
         <button type="button" className="m-action-pill" onClick={() => setCreateSheet('radar')}>
-          <Shield size={13} /> Radar Rule
+          <Shield size={14} /> Radar Rule
         </button>
         <button type="button" className="m-action-pill" onClick={() => setCreateSheet('split')}>
-          <Split size={13} /> Split Rule
+          <Split size={14} /> Split Rule
         </button>
       </div>
 
@@ -269,7 +414,7 @@ export function PayMobileView({
           <div className="m-empty">
             <CreditCard size={22} />
             <p className="m-empty-title">No payment intents yet</p>
-            <span>Tap Payment Intent above to route across M-Pesa, Airtel, Bank, or 3DS Cards.</span>
+            <span>Route payments across Stripe, Paystack, Apple Pay, M-Pesa, Airtel & Bank rails.</span>
           </div>
         ) : (
           <div className="m-flat-list">
@@ -283,7 +428,7 @@ export function PayMobileView({
                 <div className="m-row-main">
                   <div className="m-row-title">{it.description || it.reference}</div>
                   <div className="m-row-sub">
-                    {it.rail_name} · Radar {it.radar?.risk_score ?? 0}/100 · {formatShortDate(it.created_at)}
+                    {it.rail_name} · {it.checkout_flow || 'redirect'} · Radar {it.radar?.risk_score ?? 0}/100
                   </div>
                 </div>
                 <div className="m-row-end">
@@ -294,12 +439,66 @@ export function PayMobileView({
             ))}
           </div>
         )
+      ) : section === 'providers' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {connectors.length === 0 ? (
+            <div className="m-empty">
+              <KeyRound size={22} />
+              <p className="m-empty-title">Bring Your Own PSP Credentials</p>
+              <span>Connect Stripe, Paystack, M-Pesa, Flutterwave, Apple Pay, or Pesapal keys in the encrypted vault.</span>
+            </div>
+          ) : (
+            <div className="m-flat-list">
+              {connectors.map((c) => (
+                <div key={c.id} className="m-flat-row">
+                  <div className="m-row-main">
+                    <div className="m-row-title">{c.label || c.provider_name || c.provider}</div>
+                    <div className="m-row-sub">
+                      {c.provider} · {c.mode?.toUpperCase()} · Priority {c.priority}
+                      {c.masked_key ? ` · ${c.masked_key}` : ''}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="m-btn m-btn-secondary m-btn-sm"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await api(`/pay/connectors/${c.id}`, 'PATCH', { enabled: !c.enabled });
+                          await load();
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      {c.enabled ? 'Active' : 'Paused'}
+                    </button>
+                    <button
+                      type="button"
+                      className="m-icon-btn"
+                      style={{ width: 34, height: 34 }}
+                      aria-label="Remove provider"
+                      onClick={async () => {
+                        await api(`/pay/connectors/${c.id}`, 'DELETE');
+                        await load();
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       ) : section === 'links' ? (
         links.length === 0 ? (
           <div className="m-empty">
             <Link2 size={22} />
-            <p className="m-empty-title">No payment links yet</p>
-            <span>Create shareable multi-rail checkout links for customers.</span>
+            <p className="m-empty-title">No hosted payment links yet</p>
+            <span>Create shareable multi-provider checkout links (/pay/slug) for customers.</span>
           </div>
         ) : (
           <div className="m-flat-list">
@@ -311,20 +510,119 @@ export function PayMobileView({
                     {l.amount_minor ? formatMoney(l.amount_minor, l.currency) : `Flexible (${l.currency})`} · {l.active ? 'Active' : 'Paused'}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="m-btn m-btn-secondary m-btn-sm"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(`${window.location.origin}${l.checkout_path}`);
-                    setNotice('Payment link copied.');
-                  }}
-                >
-                  <Copy size={12} /> Copy
-                </button>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <a
+                    href={l.checkout_path}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="m-btn m-btn-secondary m-btn-sm"
+                  >
+                    <ExternalLink size={12} /> Open
+                  </a>
+                  <button
+                    type="button"
+                    className="m-btn m-btn-secondary m-btn-sm"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(`${window.location.origin}${l.checkout_path}`);
+                      setNotice('Payment link copied.');
+                    }}
+                  >
+                    <Copy size={12} />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         )
+      ) : section === 'offerings' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <form onSubmit={lookupEntitlements} style={{ display: 'flex', gap: 8 }}>
+            <input
+              className="m-input"
+              value={entitlementLookup}
+              onChange={(e) => setEntitlementLookup(e.target.value)}
+              placeholder="Check customer access (email / phone)…"
+              style={{ flex: 1 }}
+            />
+            <button type="submit" className="m-btn m-btn-primary m-btn-sm" disabled={busy}>
+              Check
+            </button>
+          </form>
+          {entitlementResult && (
+            <div className="m-alert is-success">
+              Active entitlements: {(entitlementResult.active_entitlements || []).join(', ') || 'None'}
+            </div>
+          )}
+          <div className="m-flat-list">
+            {offerings.length === 0 ? (
+              <div className="m-empty">
+                <Package size={20} />
+                <p className="m-empty-title">No offerings configured</p>
+                <span>Define plans & packages to grant provider-agnostic customer entitlements.</span>
+              </div>
+            ) : (
+              offerings.map((o) => (
+                <div key={o.id} className="m-flat-row">
+                  <div className="m-row-main">
+                    <div className="m-row-title">{o.name}</div>
+                    <div className="m-row-sub">
+                      {o.key} · {(o.entitlements || []).join(', ') || 'No entitlements'}
+                    </div>
+                  </div>
+                  <StatusPill status={o.active === false ? 'paused' : 'active'} />
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      ) : section === 'calculator' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <form onSubmit={runCostEstimate} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="m-form-row">
+              <label className="m-field">
+                <span className="m-field-label">Monthly volume ({currency})</span>
+                <input
+                  className="m-input mono"
+                  type="number"
+                  value={calcVolume}
+                  onChange={(e) => setCalcVolume(e.target.value)}
+                  required
+                />
+              </label>
+              <label className="m-field">
+                <span className="m-field-label">Avg ticket ({currency})</span>
+                <input
+                  className="m-input mono"
+                  type="number"
+                  value={calcTicket}
+                  onChange={(e) => setCalcTicket(e.target.value)}
+                  required
+                />
+              </label>
+            </div>
+            <button type="submit" className="m-btn m-btn-primary m-btn-block" disabled={busy}>
+              <Calculator size={15} /> Compare All 13 Payment Rails
+            </button>
+          </form>
+          {Array.isArray(calcResult?.comparisons) && calcResult.comparisons.length > 0 && (
+            <div className="m-flat-list">
+              {calcResult.comparisons.map((r: any) => (
+                <div key={r.rail_id} className="m-flat-row">
+                  <div className="m-row-main">
+                    <div className="m-row-title">{r.name}</div>
+                    <div className="m-row-sub">
+                      Effective {(Number(r.effective_bps || r.fee_bps || 0) / 100).toFixed(2)}% · {r.settlement_label}
+                    </div>
+                  </div>
+                  <div className="m-row-end">
+                    <span className="m-row-amount">{formatMoney(r.provider_fee_minor, calcResult.currency || currency)}</span>
+                    <span className="m-row-sub">est. fees/mo</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       ) : section === 'radar' ? (
         <div className="m-flat-list">
           {radarRules.length === 0 ? (
@@ -345,14 +643,14 @@ export function PayMobileView({
                 <button
                   type="button"
                   className="m-icon-btn"
-                  style={{ width: 30, height: 30 }}
+                  style={{ width: 34, height: 34 }}
                   aria-label="Delete rule"
                   onClick={async () => {
                     await api(`/pay/radar/rules/${r.id}`, 'DELETE');
                     await load();
                   }}
                 >
-                  <Trash2 size={13} />
+                  <Trash2 size={14} />
                 </button>
               </div>
             ))
@@ -381,14 +679,14 @@ export function PayMobileView({
                 <button
                   type="button"
                   className="m-icon-btn"
-                  style={{ width: 30, height: 30 }}
+                  style={{ width: 34, height: 34 }}
                   aria-label="Delete split rule"
                   onClick={async () => {
                     await api(`/pay/splits/${s.id}`, 'DELETE');
                     await load();
                   }}
                 >
-                  <Trash2 size={13} />
+                  <Trash2 size={14} />
                 </button>
               </div>
             ))
@@ -438,6 +736,10 @@ export function PayMobileView({
                 <span className="m-kv-value">{selectedIntent.rail_name}</span>
               </div>
               <div className="m-kv-row">
+                <span className="m-kv-label">Checkout flow</span>
+                <span className="m-kv-value">{selectedIntent.checkout_flow || 'redirect'}</span>
+              </div>
+              <div className="m-kv-row">
                 <span className="m-kv-label">Rail fee</span>
                 <span className="m-kv-value">{formatMoney(selectedIntent.fee_minor, selectedIntent.currency)}</span>
               </div>
@@ -453,6 +755,12 @@ export function PayMobileView({
                   {selectedIntent.radar?.risk_score ?? 0}/100 ({selectedIntent.radar?.risk_level || 'normal'})
                 </span>
               </div>
+              {Array.isArray(selectedIntent.failover_chain) && selectedIntent.failover_chain.length > 0 && (
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Failover cascade</span>
+                  <span className="m-kv-value">{selectedIntent.failover_chain.join(' → ')}</span>
+                </div>
+              )}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {selectedIntent.status === 'requires_review' && (
@@ -469,7 +777,7 @@ export function PayMobileView({
                 <>
                   <button
                     type="button"
-                    className="m-btn m-btn-primary m-btn-block"
+                    className="m-btn m-btn-accent m-btn-block"
                     disabled={busy}
                     onClick={() => void runSimulate(selectedIntent.id, 'succeed')}
                   >
@@ -485,6 +793,16 @@ export function PayMobileView({
                   </button>
                 </>
               )}
+              {selectedIntent.status === 'failed' && (
+                <button
+                  type="button"
+                  className="m-btn m-btn-primary m-btn-block"
+                  disabled={busy}
+                  onClick={() => void runSimulate(selectedIntent.id, 'failover_retry')}
+                >
+                  <RefreshCw size={15} /> Retry via Failover Cascade
+                </button>
+              )}
               {selectedIntent.status === 'succeeded' && (
                 <button
                   type="button"
@@ -492,7 +810,7 @@ export function PayMobileView({
                   disabled={busy}
                   onClick={() => void runSimulate(selectedIntent.id, 'refund')}
                 >
-                  Simulate Refund
+                  Refund & Post Ledger Reversal
                 </button>
               )}
             </div>
@@ -506,11 +824,15 @@ export function PayMobileView({
         title={
           createSheet === 'intent'
             ? 'New Payment Intent'
-            : createSheet === 'link'
-              ? 'New Payment Link'
-              : createSheet === 'radar'
-                ? 'New Radar Rule'
-                : 'New Split Rule'
+            : createSheet === 'connector'
+              ? 'Connect Payment Provider'
+              : createSheet === 'link'
+                ? 'New Hosted Payment Link'
+                : createSheet === 'offering'
+                  ? 'New Offering & Entitlements'
+                  : createSheet === 'radar'
+                    ? 'New Radar Rule'
+                    : 'New Split Rule'
         }
         onClose={() => setCreateSheet(null)}
       >
@@ -540,10 +862,67 @@ export function PayMobileView({
             </label>
             <label className="m-field">
               <span className="m-field-label">Payer phone or email (optional)</span>
-              <input className="m-input" name="payer_ref" placeholder="+2547..." />
+              <input className="m-input" name="payer_ref" placeholder="+2547... or buyer@co.ke" />
             </label>
             <button type="submit" className="m-btn m-btn-primary m-btn-block" disabled={busy}>
               {busy ? 'Routing…' : 'Create & Score Intent'}
+            </button>
+          </form>
+        )}
+
+        {createSheet === 'connector' && (
+          <form onSubmit={submitConnector} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <label className="m-field">
+              <span className="m-field-label">Provider</span>
+              <select className="m-select" name="provider" defaultValue="stripe">
+                {(providerCatalog.length
+                  ? providerCatalog
+                  : [
+                      { id: 'stripe', name: 'Stripe' },
+                      { id: 'paystack', name: 'Paystack' },
+                      { id: 'mpesa_stk', name: 'M-Pesa Daraja' },
+                      { id: 'apple_pay', name: 'Apple Pay' },
+                      { id: 'google_pay', name: 'Google Pay' },
+                      { id: 'flutterwave', name: 'Flutterwave' },
+                      { id: 'pesapal', name: 'Pesapal' },
+                      { id: 'airtel_money', name: 'Airtel Money' },
+                      { id: 'mtn_momo', name: 'MTN MoMo' },
+                      { id: 'paypal', name: 'PayPal' },
+                    ]
+                ).map((p: any) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="m-form-row">
+              <label className="m-field">
+                <span className="m-field-label">Label</span>
+                <input className="m-input" name="label" placeholder="Primary Stripe" required />
+              </label>
+              <label className="m-field">
+                <span className="m-field-label">Mode</span>
+                <select className="m-select" name="mode" defaultValue="own_provider">
+                  <option value="own_provider">BYOP (Own Provider Keys)</option>
+                  <option value="africore_sandbox">AfriCore Managed Sandbox</option>
+                </select>
+              </label>
+            </div>
+            <label className="m-field">
+              <span className="m-field-label">Public / Publishable Key</span>
+              <input className="m-input mono" name="public_key" placeholder="pk_test_..." />
+            </label>
+            <label className="m-field">
+              <span className="m-field-label">Secret Key (encrypted at rest)</span>
+              <input className="m-input mono" name="secret_key" type="password" placeholder="sk_test_..." />
+            </label>
+            <label className="m-field">
+              <span className="m-field-label">Webhook Signing Secret</span>
+              <input className="m-input mono" name="webhook_secret" type="password" placeholder="whsec_..." />
+            </label>
+            <button type="submit" className="m-btn m-btn-primary m-btn-block" disabled={busy}>
+              {busy ? 'Encrypting…' : 'Save Encrypted Connector'}
             </button>
           </form>
         )}
@@ -568,6 +947,38 @@ export function PayMobileView({
             </div>
             <button type="submit" className="m-btn m-btn-primary m-btn-block" disabled={busy}>
               Create Payment Link
+            </button>
+          </form>
+        )}
+
+        {createSheet === 'offering' && (
+          <form onSubmit={submitOffering} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <label className="m-field">
+              <span className="m-field-label">Offering name</span>
+              <input className="m-input" name="name" placeholder="e.g. Pro Membership" required />
+            </label>
+            <label className="m-field">
+              <span className="m-field-label">Key</span>
+              <input className="m-input mono" name="key" placeholder="pro_membership" required />
+            </label>
+            <div className="m-form-row">
+              <label className="m-field">
+                <span className="m-field-label">Monthly price</span>
+                <input className="m-input mono" name="amount" type="number" step="0.01" defaultValue="1500" required />
+              </label>
+              <label className="m-field">
+                <span className="m-field-label">Currency</span>
+                <select className="m-select" name="currency" defaultValue={currency}>
+                  {SUPPORTED_CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </label>
+            </div>
+            <label className="m-field">
+              <span className="m-field-label">Entitlement keys (comma-separated)</span>
+              <input className="m-input mono" name="entitlements" defaultValue="pro_access" />
+            </label>
+            <button type="submit" className="m-btn m-btn-primary m-btn-block" disabled={busy}>
+              Create Offering
             </button>
           </form>
         )}

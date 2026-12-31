@@ -25,12 +25,13 @@ import {
   submitPublicWebsiteForm,
 } from './apps/phase3';
 import { createPublicAppointmentRequest, publicAppointmentAvailability, publicAppointmentInfo, publicAppointmentManage, updatePublicAppointmentRequest } from './apps/calendar-appointments';
+import { getPublicPayLink, submitPublicPayLinkCheckout } from './finance/pay-orchestrator';
 import express from 'express';
 import { ZodError } from 'zod';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { renderWebsiteSeoDocument } from './apps/website-seo';
-import { dbGet, isPostgres } from './db';
+import { dbGet, isPostgres, runWithTenantContext } from './db';
 import businessRoutes from './routes/businesses';
 import consentRoutes from './routes/consents';
 import personRoutes from './routes/persons';
@@ -125,6 +126,13 @@ export function createApp() {
   app.use('/api/v1', (_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     next();
+  });
+  app.use('/api/v1/organizations/:org', (req, _res, next) => {
+    const orgId = String(req.params.org || '');
+    const envHeader = String(req.headers['x-environment'] || 'sandbox');
+    const env = envHeader === 'production' ? 'production' : 'sandbox';
+    if (!orgId) return next();
+    runWithTenantContext(orgId, env, () => next());
   });
   app.use('/api/v1', sameOrigin, connected);
   app.use('/api/v1', sameOrigin, agentRoutes);
@@ -338,8 +346,27 @@ export function createApp() {
     ['/get-started', '/sign-up/{*path}', '/login', '/forgot-password', '/auth/callback'],
     (_req, res) => res.sendFile('index.html', { root: path.join(process.cwd(), 'website/dist') }),
   );
+  app.get('/api/public/pay/:slug', async (req, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(await getPublicPayLink(String(req.params.slug)));
+    } catch (err) {
+      next(err);
+    }
+  });
+  app.post('/api/public/pay/:slug/checkout', async (req, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(201).json(await submitPublicPayLinkCheckout(String(req.params.slug), req.body));
+    } catch (err) {
+      next(err);
+    }
+  });
   app.get(
     [
+      '/apps',
+      '/apps/{*path}',
+      '/pay/{*path}',
       '/learn',
       '/learn/{*path}',
       '/demo',

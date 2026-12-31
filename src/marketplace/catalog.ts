@@ -562,6 +562,7 @@ export const serviceCatalog: ServiceDefinition[] = [
 ];
 export const foundationTabs = [
   'Overview',
+  'Team Chat',
   'My Services',
   'Explore Services',
   'Usage & Billing',

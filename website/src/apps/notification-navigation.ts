@@ -17,12 +17,23 @@ export const supportedNotificationSections = [
   'work_project',
   'calendar',
   'invitations',
+  'discussions',
+  'Team Chat',
 ];
 export function openNotification(
   target: any,
   navigate: (tab: string) => void,
   openRecord?: (tab: string, id: string) => void,
 ) {
+  if (target.section === 'discussions' || target.section === 'Team Chat') {
+    const url = new URL(location.href);
+    if (target.record_id) url.searchParams.set('channel', String(target.record_id));
+    url.hash = encodeURIComponent('Team Chat');
+    history.pushState(null, '', url.pathname + url.search + url.hash);
+    dispatchEvent(new Event(appNavigationEvent));
+    navigate('Team Chat');
+    return;
+  }
   if (target.app_id === 'calendar' || ['calendar', 'invitations'].includes(target.section)) {
     const url = new URL(location.href);
     url.searchParams.set('app', 'calendar');

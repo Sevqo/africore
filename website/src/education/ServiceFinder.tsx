@@ -1,124 +1,145 @@
-import { serviceEducation } from './serviceEducation';
 import { useState } from 'react';
 import { serviceCatalog, type WorkspaceKind } from '../../../src/marketplace/catalog';
-import { commercialRateFor } from '../../../src/marketplace/pricing-catalog';
+import { serviceFamilies } from '../../../src/marketplace/families';
+import { WORKSPACE_ALL_APPS_CAP_MINOR } from '../../../src/marketplace/pricing-catalog';
 
-const goals: Record<string, string[]> = {
-  'Send invoices': ['invoicing'],
-  'Win deals, quotes & sales orders': ['customers', 'crm', 'products', 'sales', 'orders'],
-  'Run retail POS & online storefront': ['pos', 'commerce', 'fulfillment', 'protected_payments'],
-  'Manage warehouses, stock & purchasing': ['inventory', 'procurement'],
-  'Maintain double-entry accounting & costs': ['accounting', 'expenses', 'cash_flow', 'income'],
-  'Collect & reconcile payments': ['payments', 'reconciliation'],
-  'Coordinate people, projects & schedules': ['people', 'work', 'calendar', 'documents'],
-  'Publish public websites & pages': ['website'],
-  'Review financial patterns & AI insights': ['intelligence', 'forecasting', 'assistant'],
-  'Automate routine follow-up': ['automations'],
-  'Import & sync external records': ['connect', 'data'],
-  'Verify business identity & share credentials': [
-    'passport',
-    'verification',
-    'credentials',
-    'trust_network',
-    'blockchain',
-  ],
-  'Build with APIs & signed webhooks': ['developer_api', 'webhooks', 'verification_api'],
-};
-
-const availability = {
-  available: 'Available',
-  evaluation: 'Evaluation',
-  requires_configuration: 'Requires setup',
-  unavailable: 'Unavailable',
+const DOMAIN_HIGHLIGHTS: Record<
+  string,
+  { dealsWith: string; outcome: string; featuredRoute: string; featuredCta: string }
+> = {
+  'finance-payments': {
+    dealsWith: 'Invoicing, multi-provider payments, reconciliation, expenses, cash flow and double-entry accounting.',
+    outcome: 'Keep every billed shilling, confirmed receipt and balanced journal aligned in one ledger.',
+    featuredRoute: '/products/pay',
+    featuredCta: 'Explore Finance & Pay',
+  },
+  'commerce-customers': {
+    dealsWith: 'Customer records, CRM pipelines, product catalogs, quotations, retail POS and online storefronts.',
+    outcome: 'Move from first inquiry to counter or online checkout without re-entering customer or catalog data.',
+    featuredRoute: '/apps/sales',
+    featuredCta: 'Explore Commerce & Sales',
+  },
+  'inventory-supply': {
+    dealsWith: 'Multi-warehouse stock tracking, reservations, supplier purchasing, deliveries and fulfillment.',
+    outcome: 'Know exactly what is on hand, reserved for orders or arriving from suppliers.',
+    featuredRoute: '/apps/inventory',
+    featuredCta: 'Explore Inventory & Supply',
+  },
+  'people-work': {
+    dealsWith: 'Employee directories, leave & attendance, team projects, discussions and shared calendars.',
+    outcome: 'Coordinate teams, deadlines and people operations alongside your business records.',
+    featuredRoute: '/apps/work',
+    featuredCta: 'Explore People & Work',
+  },
+  'intelligence-automation': {
+    dealsWith: 'Financial insights, 90-day cash forecasts, read-only AI explanations and approval-backed workflows.',
+    outcome: 'Spot trends early and automate routine follow-ups under explicit workspace rules.',
+    featuredRoute: '/products/intelligence',
+    featuredCta: 'Explore Intelligence & AI',
+  },
+  'identity-trust': {
+    dealsWith: 'Business Passport profiles, verification evidence, signed credentials and corroborating relationships.',
+    outcome: 'Share verifiable business proof selectively with partners without exposing private books.',
+    featuredRoute: '/products/business-passport',
+    featuredCta: 'Explore Identity & Trust',
+  },
+  'data-integrations': {
+    dealsWith: 'Authorized connectors, structured data pipelines, public websites, REST APIs and signed webhooks.',
+    outcome: 'Connect external tools or build custom integrations with strict sandbox isolation.',
+    featuredRoute: '/developers',
+    featuredCta: 'Explore Data & APIs',
+  },
+  documents: {
+    dealsWith: 'Private encrypted files, folders, version history, per-file sharing and review requests.',
+    outcome: 'Attach contracts, receipts and HR files directly to the records they support.',
+    featuredRoute: '/apps/documents',
+    featuredCta: 'Explore Documents',
+  },
 };
 
 export function ServiceFinder() {
-  const [goal, setGoal] = useState('Send invoices'),
-    [kind, setKind] = useState<WorkspaceKind>('business');
-  const candidates = serviceCatalog.filter((s) => goals[goal].includes(s.id)),
-    eligible = candidates.filter((s) => s.kinds.includes(kind));
+  const [kind, setKind] = useState<WorkspaceKind>('business');
+  const eligibleFamilies = serviceFamilies
+    .map((family) => {
+      const matchingServices = serviceCatalog.filter(
+        (s) => family.services.includes(s.id) && s.kinds.includes(kind),
+      );
+      return { family, matchingServices };
+    })
+    .filter((entry) => entry.matchingServices.length > 0);
+
   return (
     <section className="learning-paths" id="service-finder">
-      <span className="eyebrow">Choose only what you need · All 37 platform services</span>
-      <h2>What would you like to do with AfriCore?</h2>
+      <span className="eyebrow">Organized by business area · Not an overwhelming list</span>
+      <h2>What AfriCore handles for your workspace.</h2>
       <p>
-        Explore without an account. Recommendations are optional; review setup and the applicable
-        workspace rate before activating a service.
+        Instead of picking through dozens of individual tools upfront, start with the operational
+        areas that matter to your team. Every capability activates cleanly inside your workspace.
       </p>
       <div className="learning-filters">
         <label>
-          Your task
-          <select value={goal} onChange={(e) => setGoal(e.target.value)}>
-            {Object.keys(goals).map((g) => (
-              <option key={g}>{g}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Workspace
+          Workspace type
           <select value={kind} onChange={(e) => setKind(e.target.value as WorkspaceKind)}>
-            <option value="personal">Personal</option>
             <option value="business">Business</option>
+            <option value="personal">Personal</option>
             <option value="developer">Developer</option>
           </select>
         </label>
       </div>
       <p role="status">
-        {eligible.length} eligible {eligible.length === 1 ? 'service' : 'services'} for this task in{' '}
-        {kind}.
+        {eligibleFamilies.length} capability {eligibleFamilies.length === 1 ? 'area' : 'areas'}{' '}
+        available for {kind} workspaces.
       </p>
       <div className="lesson-grid">
-        {eligible.map((s) => {
-          const rate = commercialRateFor(s.id);
+        {eligibleFamilies.map(({ family, matchingServices }) => {
+          const highlight = DOMAIN_HIGHLIGHTS[family.id];
+          const primaryService = matchingServices[0]?.id;
           return (
-            <article key={s.id} className="service-finder-card">
+            <article key={family.id} className="service-finder-card">
               <div className="service-finder-meta">
-                <span className="badge">{availability[s.availability]}</span>
-                <span className="service-finder-rate">{rate.summary.split('·')[0].trim()}</span>
+                <span className="badge">{matchingServices.length} capabilities</span>
+                <span className="service-finder-rate">
+                  {family.recommendedApps.length
+                    ? `${family.recommendedApps.length} connected ${family.recommendedApps.length === 1 ? 'app' : 'apps'}`
+                    : 'Core workspace'}
+                </span>
               </div>
-              <h3>{s.name}</h3>
-              <p>{s.description}</p>
-              <p>{s.detail}</p>
+              <h3>{family.name}</h3>
               <p>
-                <strong>Usage measure:</strong> {s.unit}.
+                <strong>Deals with:</strong> {highlight?.dealsWith || family.description}
               </p>
-              <p>
-                <strong>Dependencies:</strong>{' '}
-                {s.dependencies.length
-                  ? s.dependencies
-                      .map((id) => serviceCatalog.find((p) => p.id === id)!.name)
-                      .join(', ')
-                  : 'No other optional service required.'}
-              </p>
-              {s.setup.map((t) => (
-                <p key={t}>{t}</p>
-              ))}
-              <p>
-                <strong>Commercial SME plan:</strong> {rate.summary}. Sandbox evaluation is KSh 0
-                with customer charging disabled.
-              </p>
+              <p>{highlight?.outcome || family.description}</p>
               <div className="service-finder-actions">
-                <a className="text-link" href={serviceEducation[s.id]?.route || s.documentation}>
-                  Explore how it works →
-                </a>
-                <a className="secondary-button" href={'/app?create=' + kind + '&service=' + s.id}>
-                  Review {s.name} in workspace
-                </a>
+                <button
+                  type="button"
+                  className="text-link"
+                  onClick={() => window.location.assign(`/products#${family.id}`)}
+                >
+                  View services in this area →
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() =>
+                    window.location.assign(
+                      primaryService
+                        ? `/app?create=${kind}&service=${encodeURIComponent(primaryService)}`
+                        : `/app?create=${kind}`,
+                    )
+                  }
+                >
+                  Open {family.name}
+                </button>
               </div>
             </article>
           );
         })}
       </div>
-      {!eligible.length && (
-        <p>
-          This task is not available in the selected workspace. Choose another workspace to inspect
-          eligible options; your account will not be changed.
-        </p>
-      )}
       <p className="service-finder-footnote">
-        Availability describes the software service. External providers, live collection and
-        institutional verification require their own configuration and authorization. Capital
-        remains deferred.
+        Sandbox evaluation is KSh 0 with customer charging disabled; commercial SME workspaces are
+        capped at KSh {(WORKSPACE_ALL_APPS_CAP_MINOR / 100).toLocaleString('en-KE')}/month.
+        External providers, live collection and institutional verification remain gated by explicit
+        configuration and authorization. Capital remains deferred.
       </p>
     </section>
   );

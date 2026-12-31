@@ -74,10 +74,25 @@ export async function handle(request, env, upstreamFetch = fetch) {
         }),
         { privateResponse: true },
       );
+    const publicPayPath = /^\/api\/public\/pay\/[a-z0-9][a-z0-9_-]{3,63}(?:\/checkout)?$/.test(path);
+    const publicPayMethodAllowed = path.endsWith('/checkout')
+      ? request.method === 'POST'
+      : request.method === 'GET';
+    if (publicPayPath && !publicPayMethodAllowed)
+      return secured(
+        new Response('Method not allowed', {
+          status: 405,
+          headers: { Allow: path.endsWith('/checkout') ? 'POST' : 'GET' },
+        }),
+        { privateResponse: true },
+      );
     const publicRoot =
       /^\/api\/(?:auth(?:\/|$)|openapi\.json$|v1\/(?:organizations(?:\/|$)|workspaces(?:\/|$)|invitations\/accept$|checkout\/|storefronts\/|callbacks\/|buyer\/|trust\/|\.well-known\/))/.test(
         path,
-      ) || (publicWebsitePath && publicWebsiteMethodAllowed) || (publicCalendarPath && publicCalendarMethodAllowed);
+      ) ||
+      (publicWebsitePath && publicWebsiteMethodAllowed) ||
+      (publicCalendarPath && publicCalendarMethodAllowed) ||
+      (publicPayPath && publicPayMethodAllowed);
     if (/%|\\|\/\//.test(path) || (!publicRoot && !['/v1/health', '/v1/readiness'].includes(path)))
       return secured(Response.json({ error: 'not_found' }, { status: 404 }), {
         privateResponse: true,
@@ -208,10 +223,12 @@ export async function handle(request, env, upstreamFetch = fetch) {
   const mobileRoute = normalized === '/mobile' || normalized.startsWith('/mobile/');
   const storefront = /^\/s\/(?:sandbox|production)\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(normalized);
   const publicAppointment = /^\/calendar\/(?:book|manage)\/[A-Za-z0-9_-]{40,60}$/.test(normalized);
+  const publicPayPage = /^\/pay\/[a-z0-9][a-z0-9_-]{3,63}$/.test(normalized);
   const application =
     mobileRoute ||
     storefront ||
     publicAppointment ||
+    publicPayPage ||
     /^(?:\/app(?:\/|$)|\/checkout\/|\/buyer\/|\/trust\/share\/|\/passport\/|\/sign-up\/)/.test(
       normalized,
     ) ||

@@ -50,6 +50,12 @@ bind(
     'POST /approvals/:id/decide',
     'GET /evidence/:resource',
     'GET /evidence/:resource/:id/download',
+    'GET /database/overview',
+    'POST /database/snapshots',
+    'GET /database/export',
+    'POST /database/clone',
+    'POST /database/sandbox-reset',
+    'PUT /database/routing',
   ],
 );
 bind(

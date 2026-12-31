@@ -61,7 +61,7 @@ export function PublicDiscovery({ path }: { path: string }) {
           );
           if (!familyServices.length) return null;
           return (
-            <section className="services-family-section" key={family.id}>
+            <section className="services-family-section" id={family.id} key={family.id}>
               <div className="services-family-heading">
                 <span className="eyebrow">Service family</span>
                 <h2>{family.name}</h2>

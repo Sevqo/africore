@@ -5,6 +5,7 @@ import { DocumentsWorkspace } from './apps/lazy-workspaces';
 import { DocumentAttachments } from './apps/DocumentAttachments';
 import { PeopleWorkspace } from './apps/lazy-workspaces';
 import { WorkWorkspace } from './apps/lazy-workspaces';
+import { WorkDiscussions } from './apps/WorkDiscussions';
 import { AccountingWorkspace } from './apps/lazy-workspaces';
 import { NotificationCentre } from './apps/NotificationCentre';
 import { WorkspaceSearch } from './apps/WorkspaceSearch';
@@ -30,6 +31,7 @@ import { PaymentCentre } from './finance/PaymentCentre';
 import { ReconciliationWorkbench } from './finance/ReconciliationWorkbench';
 import { RecordFinanceDetails } from './finance/RecordFinanceDetails';
 import { TeamDirectory } from './accounts/TeamDirectory';
+import { DatabaseManagerPanel } from './accounts/DatabaseManagerPanel';
 import { WorkspaceSwitcher } from './accounts/WorkspaceSwitcher';
 import { navigate } from './lib/navigation';
 import { peekQuery, cancelOtherWorkspaceReads } from './lib/query-cache';
@@ -2224,6 +2226,14 @@ export function BusinessApp({ initialOrg, account }: { initialOrg?: string; acco
                     onReload={() => void load()}
                   />
                 )}
+                {tab === 'Team Chat' && (
+                  <WorkDiscussions
+                    api={call}
+                    scope={org + '\0' + environment}
+                    currency={profile?.currency || 'KES'}
+                    initialChannelId={new URLSearchParams(location.search).get('channel') || undefined}
+                  />
+                )}
                 {tab === 'Team' && (
                   <TeamDirectory
                     key={org + environment}
@@ -2306,6 +2316,13 @@ export function BusinessApp({ initialOrg, account }: { initialOrg?: string; acco
                         </a>
                       )}
                     </section>
+                    <DatabaseManagerPanel
+                      api={call}
+                      scope={org + '\0' + environment}
+                      isOwner={organization?.role === 'owner'}
+                      isManager={['owner', 'admin'].includes(organization?.role || '')}
+                      environment={environment}
+                    />
                     <section className="panel">
                       <h2>Audit history</h2>
                       {data?.data?.map((r: any) => (

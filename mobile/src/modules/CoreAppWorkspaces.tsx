@@ -22,6 +22,7 @@ import type { OrgApi } from '../lib/api';
 import {
   formatMoney,
   formatShortDate,
+  localIsoWithOffset,
   statusTone,
   todayISO,
 } from '../lib/format';
@@ -120,8 +121,8 @@ export function CalendarMobileView({
     try {
       await api('/calendar/events', 'POST', {
         title: String(fd.title || '').trim(),
-        start: `${date}T${startTime}:00+03:00`,
-        end: `${date}T${endTime}:00+03:00`,
+        start: localIsoWithOffset(date, startTime),
+        end: localIsoWithOffset(date, endTime),
         all_day: false,
         timezone: tz,
         location: String(fd.location || '').trim() || undefined,
@@ -823,6 +824,8 @@ export function WorkMobileView({
   const [newTaskPriority, setNewTaskPriority] = useState<'low' | 'normal' | 'high' | 'urgent'>('normal');
   const [creatingTask, setCreatingTask] = useState(false);
   const [taskNotice, setTaskNotice] = useState('');
+  const [createProjectOpen, setCreateProjectOpen] = useState(false);
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -842,7 +845,26 @@ export function WorkMobileView({
     return () => {
       alive = false;
     };
-  }, [scope]);
+  }, [scope, revision]);
+
+  async function submitProject(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.currentTarget));
+    setCreatingTask(true);
+    setError('');
+    try {
+      await api('/work/projects', 'POST', {
+        name: String(fd.name || '').trim(),
+        description: String(fd.description || '').trim(),
+      });
+      setCreateProjectOpen(false);
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setCreatingTask(false);
+    }
+  }
 
   async function inspectProject(p: any) {
     setSelectedProject(p);
@@ -886,20 +908,29 @@ export function WorkMobileView({
 
   return (
     <>
-      <div className="m-pill-row">
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <div className="m-pill-row" style={{ margin: 0, padding: 0 }}>
+          <button
+            type="button"
+            className={`m-action-pill${segment === 'projects' ? ' is-primary' : ''}`}
+            onClick={() => setSegment('projects')}
+          >
+            Projects ({projects.length})
+          </button>
+          <button
+            type="button"
+            className={`m-action-pill${segment === 'tasks' ? ' is-primary' : ''}`}
+            onClick={() => setSegment('tasks')}
+          >
+            My Tasks ({tasks.length})
+          </button>
+        </div>
         <button
           type="button"
-          className={`m-action-pill${segment === 'projects' ? ' is-primary' : ''}`}
-          onClick={() => setSegment('projects')}
+          className="m-btn m-btn-primary m-btn-sm"
+          onClick={() => setCreateProjectOpen(true)}
         >
-          Projects ({projects.length})
-        </button>
-        <button
-          type="button"
-          className={`m-action-pill${segment === 'tasks' ? ' is-primary' : ''}`}
-          onClick={() => setSegment('tasks')}
-        >
-          My Tasks ({tasks.length})
+          <Plus size={14} /> Project
         </button>
       </div>
 
@@ -915,7 +946,7 @@ export function WorkMobileView({
           <div className="m-empty">
             <FolderKanban size={20} />
             <p className="m-empty-title">No projects yet</p>
-            <span>Workspace projects appear here once created.</span>
+            <span>Tap + Project above to create your first project workspace.</span>
           </div>
         ) : (
           <div className="m-flat-list">
@@ -967,6 +998,26 @@ export function WorkMobileView({
           })}
         </div>
       )}
+
+      <BottomSheet
+        open={createProjectOpen}
+        title="New Project"
+        onClose={() => setCreateProjectOpen(false)}
+      >
+        <form onSubmit={submitProject} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <label className="m-field">
+            <span className="m-field-label">Project name</span>
+            <input className="m-input" name="name" placeholder="e.g. Q2 Store Rollout" required />
+          </label>
+          <label className="m-field">
+            <span className="m-field-label">Description</span>
+            <textarea className="m-textarea" name="description" placeholder="Scope and key deliverables…" />
+          </label>
+          <button type="submit" className="m-btn m-btn-primary m-btn-block" disabled={creatingTask}>
+            {creatingTask ? 'Creating…' : 'Create Project'}
+          </button>
+        </form>
+      </BottomSheet>
 
       <BottomSheet
         open={Boolean(selectedProject)}
@@ -1306,16 +1357,22 @@ export function DocumentsMobileView({
   scope: string;
 }) {
   const [view, setView] = useState<'all' | 'starred' | 'recent'>('all');
+  const [folderStack, setFolderStack] = useState<{ id: string; name: string }[]>([]);
   const [docs, setDocs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [createFolderOpen, setCreateFolderOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
+
+  const currentFolder = folderStack[folderStack.length - 1] || null;
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setError('');
-    api(`/documents?view=${view}&offset=0`)
+    const parentQuery = currentFolder ? `&parent_id=${encodeURIComponent(currentFolder.id)}` : '';
+    api(`/documents?view=${view}&offset=0${parentQuery}`)
       .then((res) => {
         if (!alive) return;
         setDocs(res?.data || []);
@@ -1329,7 +1386,7 @@ export function DocumentsMobileView({
     return () => {
       alive = false;
     };
-  }, [scope, view, revision]);
+  }, [scope, view, currentFolder?.id, revision]);
 
   async function toggleStar(doc: any) {
     try {
@@ -1340,20 +1397,73 @@ export function DocumentsMobileView({
     }
   }
 
+  async function submitFolder(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.currentTarget));
+    setBusy(true);
+    setError('');
+    try {
+      await api('/documents/folders', 'POST', {
+        name: String(fd.name || '').trim(),
+        parent_id: currentFolder?.id || null,
+      });
+      setCreateFolderOpen(false);
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
-      <div className="m-pill-row">
-        {(['all', 'starred', 'recent'] as const).map((v) => (
-          <button
-            key={v}
-            type="button"
-            className={`m-action-pill${view === v ? ' is-primary' : ''}`}
-            onClick={() => setView(v)}
-          >
-            {v[0].toUpperCase() + v.slice(1)}
-          </button>
-        ))}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <div className="m-pill-row" style={{ margin: 0, padding: 0 }}>
+          {(['all', 'starred', 'recent'] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              className={`m-action-pill${view === v ? ' is-primary' : ''}`}
+              onClick={() => {
+                setView(v);
+                setFolderStack([]);
+              }}
+            >
+              {v[0].toUpperCase() + v.slice(1)}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="m-btn m-btn-primary m-btn-sm"
+          onClick={() => setCreateFolderOpen(true)}
+        >
+          <Plus size={14} /> Folder
+        </button>
       </div>
+
+      {folderStack.length > 0 && (
+        <div className="m-pill-row">
+          <button
+            type="button"
+            className="m-action-pill"
+            onClick={() => setFolderStack([])}
+          >
+            Root
+          </button>
+          {folderStack.map((f, idx) => (
+            <button
+              key={f.id}
+              type="button"
+              className={`m-action-pill${idx === folderStack.length - 1 ? ' is-active' : ''}`}
+              onClick={() => setFolderStack((prev) => prev.slice(0, idx + 1))}
+            >
+              / {f.name}
+            </button>
+          ))}
+        </div>
+      )}
 
       {error && <div className="m-alert is-error">{error}</div>}
 
@@ -1365,34 +1475,50 @@ export function DocumentsMobileView({
       ) : docs.length === 0 ? (
         <div className="m-empty">
           <FileText size={20} />
-          <p className="m-empty-title">No files in {view}</p>
+          <p className="m-empty-title">No files in {currentFolder ? currentFolder.name : view}</p>
         </div>
       ) : (
         <div className="m-flat-list">
           {docs.map((doc) => {
             const d = doc.data || doc;
             const isFolder = doc.kind === 'folder';
+            const title = d.name || d.file_name || 'Document';
             return (
               <div key={doc.id} className="m-flat-row">
-                <span className="m-row-icon">
-                  {isFolder ? <Folder size={15} /> : <FileText size={15} />}
-                </span>
-                <div className="m-row-main">
-                  <div className="m-row-title">{d.name || d.file_name || 'Document'}</div>
-                  <div className="m-row-sub">
-                    {isFolder ? 'Folder' : formatFileSize(d.size_bytes) || d.mime_type || 'File'} ·{' '}
-                    {formatShortDate(doc.updated_at || doc.created_at)}
+                <button
+                  type="button"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 12,
+                    flex: 1,
+                    minWidth: 0,
+                    textAlign: 'left',
+                  }}
+                  onClick={() => {
+                    if (isFolder) setFolderStack((prev) => [...prev, { id: doc.id, name: title }]);
+                  }}
+                >
+                  <span className={`m-row-icon ${isFolder ? 'tone-amber' : 'tone-blue'}`}>
+                    {isFolder ? <Folder size={16} /> : <FileText size={16} />}
+                  </span>
+                  <div className="m-row-main">
+                    <div className="m-row-title">{title}</div>
+                    <div className="m-row-sub">
+                      {isFolder ? 'Folder · tap to open' : formatFileSize(d.size_bytes) || d.mime_type || 'File'} ·{' '}
+                      {formatShortDate(doc.updated_at || doc.created_at)}
+                    </div>
                   </div>
-                </div>
+                </button>
                 <button
                   type="button"
                   className="m-icon-btn"
-                  style={{ width: 32, height: 32, border: 0, background: 'transparent' }}
+                  style={{ width: 38, height: 38, border: 0, background: 'transparent' }}
                   aria-label={doc.starred ? 'Unstar' : 'Star'}
                   onClick={() => void toggleStar(doc)}
                 >
                   <Star
-                    size={15}
+                    size={16}
                     fill={doc.starred ? 'var(--warning)' : 'none'}
                     color={doc.starred ? 'var(--warning)' : 'var(--fg-muted)'}
                   />
@@ -1402,6 +1528,22 @@ export function DocumentsMobileView({
           })}
         </div>
       )}
+
+      <BottomSheet
+        open={createFolderOpen}
+        title={currentFolder ? `New folder in ${currentFolder.name}` : 'New Folder'}
+        onClose={() => setCreateFolderOpen(false)}
+      >
+        <form onSubmit={submitFolder} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <label className="m-field">
+            <span className="m-field-label">Folder name</span>
+            <input className="m-input" name="name" placeholder="e.g. Supplier Contracts" required />
+          </label>
+          <button type="submit" className="m-btn m-btn-primary m-btn-block" disabled={busy}>
+            {busy ? 'Creating…' : 'Create Folder'}
+          </button>
+        </form>
+      </BottomSheet>
     </>
   );
 }

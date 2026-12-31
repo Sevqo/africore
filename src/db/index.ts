@@ -473,4 +473,10 @@ export {
   inTransaction,
   isPostgres,
   closeDb,
+  withTenantDatabaseContext,
+  runWithTenantContext,
+  currentTenantDatabaseContext,
+  tenantDatabaseMode,
+  registerTenantDatabaseDsn,
+  unregisterTenantDatabaseDsn,
 } from './adapter';

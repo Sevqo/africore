@@ -59,10 +59,12 @@ export function CommerceMobileView({
   api,
   scope,
   currency,
+  environment = 'sandbox',
 }: {
   api: OrgApi;
   scope: string;
   currency: string;
+  environment?: 'sandbox' | 'production';
 }) {
   const [stores, setStores] = useState<any[]>([]);
   const [selectedStore, setSelectedStore] = useState<any>(null);
@@ -163,7 +165,7 @@ export function CommerceMobileView({
           <div className="m-kv-row">
             <span className="m-kv-label">Public URL</span>
             <a
-              href={`/s/sandbox/${sd.slug}`}
+              href={`/s/${environment}/${sd.slug}`}
               target="_blank"
               rel="noreferrer"
               style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--brand-blue)' }}
@@ -666,7 +668,7 @@ export function PassportMobileView({
 const EXTENDED_CONFIG: Record<
   string,
   {
-    tabs: { id: string; label: string; path: string }[];
+    tabs: { id: string; label: string; path: string; method?: 'GET' | 'POST'; body?: Record<string, unknown> }[];
     create?: {
       label: string;
       path: string;
@@ -678,7 +680,7 @@ const EXTENDED_CONFIG: Record<
   marketing: {
     tabs: [
       { id: 'campaigns', label: 'Campaigns', path: '/marketing/campaigns' },
-      { id: 'funnel', label: 'Funnel', path: '/marketing/funnel' },
+      { id: 'funnel', label: 'Funnel', path: '/marketing/funnel', method: 'POST', body: {} },
     ],
     create: {
       label: 'Campaign',
@@ -791,7 +793,11 @@ export function SmartExtendedAppView({
     let alive = true;
     setLoading(true);
     setError('');
-    api(currentTab.path)
+    const req =
+      currentTab.method === 'POST'
+        ? api(currentTab.path, 'POST', currentTab.body || {})
+        : api(currentTab.path);
+    req
       .then((res) => {
         if (!alive) return;
         setPayload(res);
@@ -805,7 +811,7 @@ export function SmartExtendedAppView({
     return () => {
       alive = false;
     };
-  }, [scope, currentTab.path, revision]);
+  }, [scope, currentTab.path, currentTab.method, revision]);
 
   async function submitCreate(e: FormEvent<HTMLFormElement>) {
     if (!cfg.create) return;
@@ -824,6 +830,9 @@ export function SmartExtendedAppView({
       setBusy(false);
     }
   }
+
+  const isAnalyticsSummary = module === 'analytics' && currentTab.id === 'summary' && payload && !Array.isArray(payload);
+  const isFunnelSummary = module === 'marketing' && currentTab.id === 'funnel' && payload && !Array.isArray(payload);
 
   const rows: any[] = Array.isArray(payload)
     ? payload
@@ -872,6 +881,82 @@ export function SmartExtendedAppView({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div className="m-skeleton" />
           <div className="m-skeleton" />
+        </div>
+      ) : isAnalyticsSummary ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {payload.financial?.totals && (
+            <div className="m-kpi-grid">
+              <div className="m-kpi-tile">
+                <span className="m-kpi-label">Confirmed inflows</span>
+                <span className="m-kpi-val">
+                  {formatMoney(payload.financial.totals.confirmed_inflows_minor || 0, payload.currency || currency)}
+                </span>
+              </div>
+              <div className="m-kpi-tile">
+                <span className="m-kpi-label">Recorded outflows</span>
+                <span className="m-kpi-val">
+                  {formatMoney(payload.financial.totals.recorded_outflows_minor || 0, payload.currency || currency)}
+                </span>
+              </div>
+              <div className="m-kpi-tile">
+                <span className="m-kpi-label">Invoiced sales</span>
+                <span className="m-kpi-val">
+                  {formatMoney(payload.financial.totals.invoiced_sales_minor || 0, payload.currency || currency)}
+                </span>
+              </div>
+              <div className="m-kpi-tile">
+                <span className="m-kpi-label">Outstanding AR</span>
+                <span className="m-kpi-val">
+                  {formatMoney(payload.financial.totals.outstanding_minor || 0, payload.currency || currency)}
+                </span>
+              </div>
+            </div>
+          )}
+          {payload.inventory && (
+            <section className="m-section">
+              <h3 className="m-section-title">Inventory snapshot</h3>
+              <div className="m-kv-list">
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Tracked products</span>
+                  <span className="m-kv-value">{payload.inventory.total_products ?? 0}</span>
+                </div>
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Low stock</span>
+                  <span className="m-kv-value">{payload.inventory.low_stock ?? 0}</span>
+                </div>
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Out of stock</span>
+                  <span className="m-kv-value">{payload.inventory.out_of_stock ?? 0}</span>
+                </div>
+              </div>
+            </section>
+          )}
+          {Array.isArray(payload.orders) && payload.orders.length > 0 && (
+            <section className="m-section">
+              <h3 className="m-section-title">Orders by status</h3>
+              <div className="m-kv-list">
+                {payload.orders.map((o: any, i: number) => (
+                  <div key={i} className="m-kv-row">
+                    <span className="m-kv-label">{String(o.status || 'other').replaceAll('_', ' ')}</span>
+                    <span className="m-kv-value">{o.count}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      ) : isFunnelSummary ? (
+        <div className="m-kv-list">
+          {Object.entries(payload.funnel || payload)
+            .filter(([, v]) => typeof v === 'number' || typeof v === 'string')
+            .map(([k, v]) => (
+              <div key={k} className="m-kv-row">
+                <span className="m-kv-label">{k.replaceAll('_', ' ')}</span>
+                <span className="m-kv-value">
+                  {k.endsWith('_minor') && typeof v === 'number' ? formatMoney(v, currency) : String(v)}
+                </span>
+              </div>
+            ))}
         </div>
       ) : rows.length === 0 ? (
         <div className="m-empty">
