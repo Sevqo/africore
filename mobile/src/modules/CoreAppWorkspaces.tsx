@@ -1356,7 +1356,7 @@ export function DocumentsMobileView({
   api: OrgApi;
   scope: string;
 }) {
-  const [view, setView] = useState<'all' | 'starred' | 'recent'>('all');
+  const [view, setView] = useState<'mine' | 'company' | 'shared' | 'starred' | 'recent'>('mine');
   const [folderStack, setFolderStack] = useState<{ id: string; name: string }[]>([]);
   const [docs, setDocs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1366,13 +1366,24 @@ export function DocumentsMobileView({
   const [revision, setRevision] = useState(0);
 
   const currentFolder = folderStack[folderStack.length - 1] || null;
+  const viewLabels: Record<typeof view, string> = {
+    mine: 'My Files',
+    company: 'Company',
+    shared: 'Shared',
+    starred: 'Starred',
+    recent: 'Recent',
+  };
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setError('');
-    const parentQuery = currentFolder ? `&parent_id=${encodeURIComponent(currentFolder.id)}` : '';
-    api(`/documents?view=${view}&offset=0${parentQuery}`)
+    const folderParam = currentFolder
+      ? `&folder_id=${encodeURIComponent(currentFolder.id)}`
+      : view === 'mine' || view === 'company'
+        ? '&folder_id=root'
+        : '';
+    api(`/documents?view=${view}&offset=0${folderParam}`)
       .then((res) => {
         if (!alive) return;
         setDocs(res?.data || []);
@@ -1380,7 +1391,7 @@ export function DocumentsMobileView({
       })
       .catch((err) => {
         if (!alive) return;
-        setError((err as Error).message);
+        setError((err as Error).message || 'Documents could not be loaded.');
         setLoading(false);
       });
     return () => {
@@ -1400,12 +1411,25 @@ export function DocumentsMobileView({
   async function submitFolder(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.currentTarget));
+    const folderName = String(fd.name || '').trim();
+    if (!folderName) return;
     setBusy(true);
     setError('');
     try {
-      await api('/documents/folders', 'POST', {
-        name: String(fd.name || '').trim(),
-        parent_id: currentFolder?.id || null,
+      await api('/documents', 'POST', {
+        kind: 'folder',
+        metadata: {
+          name: folderName,
+          description: '',
+          tags: [],
+        },
+        policy: {
+          visibility: view === 'company' ? 'company' : 'private',
+          grants: [],
+          folder_id: currentFolder?.id || null,
+          inherit_folder: false,
+          employee_id: null,
+        },
       });
       setCreateFolderOpen(false);
       setRevision((n) => n + 1);
@@ -1419,8 +1443,8 @@ export function DocumentsMobileView({
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <div className="m-pill-row" style={{ margin: 0, padding: 0 }}>
-          {(['all', 'starred', 'recent'] as const).map((v) => (
+        <div className="m-pill-row" style={{ margin: 0, padding: 0, flex: 1, minWidth: 0 }}>
+          {(['mine', 'company', 'shared', 'starred', 'recent'] as const).map((v) => (
             <button
               key={v}
               type="button"
@@ -1430,13 +1454,14 @@ export function DocumentsMobileView({
                 setFolderStack([]);
               }}
             >
-              {v[0].toUpperCase() + v.slice(1)}
+              {viewLabels[v]}
             </button>
           ))}
         </div>
         <button
           type="button"
           className="m-btn m-btn-primary m-btn-sm"
+          style={{ flexShrink: 0 }}
           onClick={() => setCreateFolderOpen(true)}
         >
           <Plus size={14} /> Folder
@@ -1475,14 +1500,17 @@ export function DocumentsMobileView({
       ) : docs.length === 0 ? (
         <div className="m-empty">
           <FileText size={20} />
-          <p className="m-empty-title">No files in {currentFolder ? currentFolder.name : view}</p>
+          <p className="m-empty-title">
+            No files in {currentFolder ? currentFolder.name : viewLabels[view].toLowerCase()}
+          </p>
         </div>
       ) : (
         <div className="m-flat-list">
           {docs.map((doc) => {
             const d = doc.data || doc;
-            const isFolder = doc.kind === 'folder';
-            const title = d.name || d.file_name || 'Document';
+            const kind = doc.doc_kind || doc.kind || d.kind;
+            const isFolder = kind === 'folder';
+            const title = d.name || d.filename || d.file_name || doc.name || 'Document';
             return (
               <div key={doc.id} className="m-flat-row">
                 <button
@@ -1505,8 +1533,13 @@ export function DocumentsMobileView({
                   <div className="m-row-main">
                     <div className="m-row-title">{title}</div>
                     <div className="m-row-sub">
-                      {isFolder ? 'Folder · tap to open' : formatFileSize(d.size_bytes) || d.mime_type || 'File'} ·{' '}
-                      {formatShortDate(doc.updated_at || doc.created_at)}
+                      {isFolder
+                        ? 'Folder · tap to open'
+                        : formatFileSize(d.size_bytes || d.current_version?.size_bytes) ||
+                          d.content_type ||
+                          d.mime_type ||
+                          'File'}{' '}
+                      · {formatShortDate(doc.updated_at || doc.created_at)}
                     </div>
                   </div>
                 </button>

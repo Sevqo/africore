@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { dbAll, dbGet } from '../db/adapter';
+import { dbAll, dbGet, dbRun } from '../db/adapter';
 import { audit, fail, type Access } from '../platform/auth';
 import { deriveUsername, getUserAvatarProfiles } from '../platform/profile-avatar';
 import {
@@ -55,10 +55,10 @@ export const workChannelAttachmentInput = z
   .object({
     name: z.string().trim().min(1).max(160),
     mime: z.string().trim().min(3).max(80),
-    size_bytes: z.number().int().min(0).max(512_000),
+    size_bytes: z.number().int().min(0).max(700_000),
     data_url: z
       .string()
-      .max(600_000)
+      .max(950_000)
       .refine(
         (v) =>
           v.startsWith('data:image/') ||
@@ -425,6 +425,10 @@ export async function markWorkChannelRead(a: Access, channelId: string) {
       last_read_at: stamp,
     });
   }
+  await dbRun(
+    "UPDATE ac2_notifications SET read_at=? WHERE org_id=? AND environment=? AND user_id=? AND category='work' AND resource_id IN (?,?) AND read_at IS NULL AND dismissed_at IS NULL",
+    [stamp, a.org, a.environment, a.actor, channel.id, channel.project_id || channel.id],
+  ).catch(() => {});
   return { channel_id: channel.id, last_read_at: stamp };
 }
 

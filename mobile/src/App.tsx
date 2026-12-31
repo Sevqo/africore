@@ -295,25 +295,25 @@ function AuthenticatedMobileApp({
   }, [scope, refreshApps]);
 
   // Poll unread notifications lightly
+  const refreshUnread = useCallback(() => {
+    if (!orgApi) return;
+    orgApi('/notifications/summary')
+      .then((r) => {
+        setUnreadCount(Number(r?.unread || 0));
+      })
+      .catch(() => {
+        // ignore
+      });
+  }, [orgApi]);
+
   useEffect(() => {
     if (!orgApi) return;
-    let alive = true;
-    const loadUnread = () => {
-      orgApi('/notifications/summary')
-        .then((r) => {
-          if (alive) setUnreadCount(Number(r?.unread || 0));
-        })
-        .catch(() => {
-          // ignore
-        });
-    };
-    loadUnread();
-    const id = window.setInterval(loadUnread, 45_000);
+    refreshUnread();
+    const id = window.setInterval(refreshUnread, 45_000);
     return () => {
-      alive = false;
       window.clearInterval(id);
     };
-  }, [orgApi, scope]);
+  }, [orgApi, scope, refreshUnread]);
 
   const pushNavState = useCallback((nextTab: BusinessTab, nextModule: ModuleView) => {
     try {
@@ -877,6 +877,7 @@ function AuthenticatedMobileApp({
                   scope={scope}
                   currency={currency}
                   onChannelModeChange={setInChatChannel}
+                  onNotificationsChanged={refreshUnread}
                 />
               )}
 

@@ -544,33 +544,92 @@ export function WorkDiscussions({
     composerRef.current?.focus();
   }
 
-  function handleFileAttach(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleFileAttach(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 450_000) {
-      setError('Attachments must be 450 KB or smaller.');
-      return;
+    setError('');
+    const mime = file.type || 'application/octet-stream';
+    const readAsDataUrl = (f: File) =>
+      new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          typeof reader.result === 'string' && reader.result
+            ? resolve(reader.result)
+            : reject(new Error('Could not read file.'));
+        reader.onerror = () => reject(new Error('Could not read file.'));
+        reader.readAsDataURL(f);
+      });
+
+    try {
+      if (!mime.startsWith('image/')) {
+        if (file.size > 650_000) {
+          setError('Documents must be 650 KB or smaller.');
+          return;
+        }
+        const dataUrl = await readAsDataUrl(file);
+        setPendingAttachments((prev) =>
+          prev.length >= 4 ? prev : [...prev, { name: file.name, mime, size_bytes: file.size, data_url: dataUrl }],
+        );
+        return;
+      }
+
+      if (file.size <= 380_000) {
+        const dataUrl = await readAsDataUrl(file);
+        if (dataUrl.length <= 880_000) {
+          setPendingAttachments((prev) =>
+            prev.length >= 4 ? prev : [...prev, { name: file.name, mime, size_bytes: file.size, data_url: dataUrl }],
+          );
+          return;
+        }
+      }
+
+      const objectUrl = URL.createObjectURL(file);
+      try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('Could not decode image.'));
+          el.src = objectUrl;
+        });
+        let compressed = '';
+        for (const maxDim of [1440, 1120, 860, 640]) {
+          const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+          canvas.height = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) break;
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          for (const q of [0.82, 0.7, 0.56, 0.44]) {
+            const candidate = canvas.toDataURL('image/jpeg', q);
+            if (candidate.length <= 880_000) {
+              compressed = candidate;
+              break;
+            }
+          }
+          if (compressed) break;
+        }
+        if (!compressed) {
+          setError('Could not compress image small enough to attach.');
+          return;
+        }
+        const comma = compressed.indexOf(',');
+        const estBytes = comma === -1 ? compressed.length : Math.round(((compressed.length - comma - 1) * 3) / 4);
+        const baseName = file.name.replace(/\.[^.]+$/, '') || 'photo';
+        setPendingAttachments((prev) =>
+          prev.length >= 4
+            ? prev
+            : [...prev, { name: `${baseName}.jpg`, mime: 'image/jpeg', size_bytes: estBytes, data_url: compressed }],
+        );
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    } catch (err) {
+      setError((err as Error).message || 'Could not attach selected file.');
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) return;
-      setPendingAttachments((prev) =>
-        prev.length >= 4
-          ? prev
-          : [
-              ...prev,
-              {
-                name: file.name,
-                mime: file.type || 'application/octet-stream',
-                size_bytes: file.size,
-                data_url: dataUrl,
-              },
-            ],
-      );
-    };
-    reader.readAsDataURL(file);
   }
 
   async function sendMessage(e?: React.FormEvent) {

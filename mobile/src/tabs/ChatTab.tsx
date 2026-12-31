@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { OrgApi } from '../lib/api';
+import { prepareChatAttachment } from '../lib/chatAttachments';
 import { BottomSheet } from '../components/BottomSheet';
 import { RichMessageBody } from '../components/RichMessageBody';
 
@@ -137,11 +138,13 @@ export function ChatTab({
   scope,
   currency,
   onChannelModeChange,
+  onNotificationsChanged,
 }: {
   api: OrgApi;
   scope: string;
   currency: string;
   onChannelModeChange?: (inChannel: boolean) => void;
+  onNotificationsChanged?: () => void;
 }) {
   const [directory, setDirectory] = useState<{
     workspace: { id: string; name: string; members_count: number };
@@ -178,6 +181,36 @@ export function ChatTab({
   const prevMsgCount = useRef(0);
   const activeChannelRef = useRef<string | null>(null);
 
+  const markChannelRead = useCallback(
+    (channelId: string) => {
+      // Optimistically clear the unread badge immediately in the UI
+      setDirectory((prev) =>
+        prev
+          ? {
+              ...prev,
+              channels: prev.channels.map((c) =>
+                c.id === channelId ? { ...c, unread_count: 0 } : c,
+              ),
+            }
+          : prev,
+      );
+      void api(`/work/channels/${encodeChannelPath(channelId)}/read`, 'POST', {})
+        .then(() => {
+          onNotificationsChanged?.();
+        })
+        .catch(() => undefined);
+    },
+    [api, onNotificationsChanged],
+  );
+
+  const openChannel = useCallback(
+    (channelId: string) => {
+      markChannelRead(channelId);
+      setActiveChannelId(channelId);
+    },
+    [markChannelRead],
+  );
+
   const loadDirectory = useCallback(async () => {
     setError('');
     try {
@@ -213,20 +246,7 @@ export function ChatTab({
           });
         } else {
           setMessages(res.data || []);
-          void api(`/work/channels/${encodeChannelPath(channelId)}/read`, 'POST', {})
-            .then(() => {
-              setDirectory((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      channels: prev.channels.map((c) =>
-                        c.id === channelId ? { ...c, unread_count: 0 } : c,
-                      ),
-                    }
-                  : prev,
-              );
-            })
-            .catch(() => undefined);
+          markChannelRead(channelId);
         }
       } catch (err) {
         if (!silent && activeChannelRef.current === channelId) {
@@ -238,7 +258,7 @@ export function ChatTab({
         }
       }
     },
-    [api],
+    [api, markChannelRead],
   );
 
   useEffect(() => {
@@ -343,33 +363,17 @@ export function ChatTab({
     window.setTimeout(() => composerRef.current?.focus(), 40);
   }
 
-  function handleAttachFile(e: ChangeEvent<HTMLInputElement>) {
+  async function handleAttachFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 450_000) {
-      setError('Attachments must be 450 KB or smaller.');
-      return;
+    setError('');
+    try {
+      const prepared = await prepareChatAttachment(file);
+      setPendingAttachments((prev) => (prev.length >= 4 ? prev : [...prev, prepared]));
+    } catch (err) {
+      setError((err as Error).message || 'Could not attach selected file.');
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) return;
-      setPendingAttachments((prev) =>
-        prev.length >= 4
-          ? prev
-          : [
-              ...prev,
-              {
-                name: file.name,
-                mime: file.type || 'application/octet-stream',
-                size_bytes: file.size,
-                data_url: dataUrl,
-              },
-            ],
-      );
-    };
-    reader.readAsDataURL(file);
   }
 
   async function sendMessage(e?: FormEvent) {
@@ -567,7 +571,17 @@ export function ChatTab({
           )}
         </div>
 
-        {error && <div className="m-alert is-error">{error}</div>}
+        {error && (
+          <div
+            className="m-alert is-error"
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+          >
+            <span>{error}</span>
+            <button type="button" aria-label="Dismiss error" onClick={() => setError('')}>
+              <X size={14} />
+            </button>
+          </div>
+        )}
 
         {loadingDir ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -595,7 +609,7 @@ export function ChatTab({
                       key={ch.id}
                       type="button"
                       className="m-chat-channel-row"
-                      onClick={() => setActiveChannelId(ch.id)}
+                      onClick={() => openChannel(ch.id)}
                     >
                       <span className="m-row-icon tone-green">
                         <Hash size={16} />
@@ -635,7 +649,7 @@ export function ChatTab({
                       key={ch.id}
                       type="button"
                       className="m-chat-channel-row"
-                      onClick={() => setActiveChannelId(ch.id)}
+                      onClick={() => openChannel(ch.id)}
                     >
                       <span className="m-row-icon tone-blue">
                         <Hash size={16} />
@@ -716,7 +730,11 @@ export function ChatTab({
           type="button"
           className="m-back-btn"
           aria-label="Back to channels"
-          onClick={() => setActiveChannelId(null)}
+          onClick={() => {
+            setActiveChannelId(null);
+            void loadDirectory();
+            onNotificationsChanged?.();
+          }}
         >
           <ChevronLeft size={18} />
         </button>
@@ -775,7 +793,17 @@ export function ChatTab({
       )}
 
       {notice && <div className="m-alert is-success">{notice}</div>}
-      {error && <div className="m-alert is-error">{error}</div>}
+      {error && (
+        <div
+          className="m-alert is-error"
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+        >
+          <span>{error}</span>
+          <button type="button" aria-label="Dismiss error" onClick={() => setError('')}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {hasMore && messages.length > 0 && (
         <div style={{ textAlign: 'center' }}>
