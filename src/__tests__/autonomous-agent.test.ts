@@ -789,3 +789,61 @@ test('Personal workspace supports Hermes BYOK, personal budget tools, and blocks
     });
   }
 });
+
+test('Natural-language meeting scheduling separates title vs time and honors inline edited_params on approval', async () => {
+  await api(`/api/v1/organizations/${businessOrg1}/agent/permissions`, 'PUT', {
+    autonomy_mode: 'supervised',
+  });
+  const convId = 'conv_meeting_nlp_' + randomUUID().slice(0, 8);
+
+  // Turn 1: vague request -> agent asks for title & preferred time
+  const ask = await api(`/api/v1/organizations/${businessOrg1}/agent/runs`, 'POST', {
+    prompt: 'Can you create a new meeting for me',
+    currency: 'KES',
+    conversation_id: convId,
+  });
+  assert.equal(ask.status, 201);
+  assert.equal(ask.data.status, 'needs_input');
+
+  // Turn 2: natural English reply -> separates Title = "Weekly Checkup" and start_time = "11:00"
+  const staged = await api(`/api/v1/organizations/${businessOrg1}/agent/runs`, 'POST', {
+    prompt: 'Weekly checkup from 11 in the morning',
+    currency: 'KES',
+    conversation_id: convId,
+    stage_in_sandbox: true,
+  });
+  assert.equal(staged.status, 201);
+  assert.equal(staged.data.status, 'awaiting_approval');
+  assert.equal(staged.data.result?.planned_params?.title, 'Weekly Checkup');
+  assert.equal(staged.data.result?.planned_params?.preferred_hour, 11);
+  assert.equal(staged.data.result?.planned_params?.preferred_minute, 0);
+  assert.equal(staged.data.result?.planned_params?.start_time, '11:00');
+  assert.ok(
+    Array.isArray(staged.data.result?.sandbox_clone?.editable_fields) &&
+      staged.data.result.sandbox_clone.editable_fields.some((f: any) => f.key === 'start_time'),
+    'Staged meeting must expose editable start_time field for inline editing',
+  );
+
+  // Turn 3: approve with inline edited_params (changed title + start_time 14:30 + duration 60)
+  const approvalId = staged.data.result.approval_id;
+  assert.ok(approvalId);
+  const approved = await api(
+    `/api/v1/organizations/${businessOrg1}/agent/approvals/${approvalId}/decide`,
+    'POST',
+    {
+      decision: 'approve',
+      edited_params: {
+        title: 'Executive Weekly Checkup',
+        start_time: '14:30',
+        duration_minutes: 60,
+        location: 'Google Meet',
+      },
+    },
+  );
+  assert.equal(approved.status, 200);
+  assert.equal(approved.data.status, 'approved');
+  assert.ok(
+    String(approved.data.run?.summary || '').includes('Executive Weekly Checkup'),
+    'Approved calendar event must use edited title',
+  );
+});

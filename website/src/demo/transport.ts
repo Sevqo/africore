@@ -844,8 +844,8 @@ export async function transport(path: string, options: RequestInit = {}): Promis
     if (route === '/agent/overview' && method === 'GET') return finish(buildOverview());
     if (route === '/agent/runs' && method === 'POST') {
       const prompt = String(input.prompt || '');
-      const isWrite = /\b(meet|meeting|schedule|project|lead|invoice|expense)\b/i.test(prompt);
-      const toolName = /meet|schedule/i.test(prompt)
+      const isWrite = /\b(meet|meeting|schedule|checkup|project|lead|invoice|expense)\b/i.test(prompt);
+      const toolName = /meet|schedule|checkup/i.test(prompt)
         ? 'schedule_meeting'
         : /project/i.test(prompt)
           ? 'create_project'
@@ -856,10 +856,39 @@ export async function transport(path: string, options: RequestInit = {}): Promis
       const runId = id();
       const targetTab = toolName === 'schedule_meeting' ? 'Apps' : toolName === 'create_project' ? 'Work' : toolName === 'create_crm_lead' ? 'Customer Relationships' : 'Intelligence';
       const cloneKind = toolName === 'schedule_meeting' ? 'calendar' : toolName === 'create_project' ? 'work' : toolName === 'create_crm_lead' ? 'crm' : 'intelligence';
-      const pageTitle = toolName === 'schedule_meeting' ? 'AfriCore Calendar' : toolName === 'create_project' ? 'AfriCore Work · Projects' : toolName === 'create_crm_lead' ? 'Customer Relationships · Pipeline' : 'Intelligence';
+      const pageTitle = toolName === 'schedule_meeting' ? 'AfriCore Calendar' : toolName === 'create_project' ? 'AfriCore Work · Projects' : toolName === 'create_crm_lead' ? 'Customer Relationships · Pipeline' : 'AfriCore Business Intelligence';
       const shouldStage = isWrite && (input.stage_in_sandbox || perm === 'approval_required');
       const isByok = ag.provider?.billing_mode === 'byok_zero_credits';
       const credits = isByok ? 0 : shouldStage ? 1 : isWrite ? 5 : 1;
+
+      // Cleanly separate title vs time in browser demo too
+      let parsedHour = 10;
+      let parsedMin = 0;
+      const podM = prompt.match(/\b(?:(?:at|from|around)\s+)?(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(?:in\s+the\s+)?(morning|afternoon|evening)\b/i);
+      const ampmM = prompt.match(/\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)\b/i);
+      if (podM) {
+        const h = Number(podM[1]);
+        const per = podM[3].toLowerCase();
+        parsedHour = per === 'morning' ? (h === 12 ? 0 : h) : (h < 12 ? h + 12 : h);
+        parsedMin = Number(podM[2] || 0);
+      } else if (ampmM) {
+        const h = Number(ampmM[1]);
+        const mer = ampmM[3].toLowerCase();
+        parsedHour = mer === 'pm' && h !== 12 ? h + 12 : mer === 'am' && h === 12 ? 0 : h;
+        parsedMin = Number(ampmM[2] || 0);
+      }
+      const startTimeStr = `${String(parsedHour).padStart(2, '0')}:${String(parsedMin).padStart(2, '0')}`;
+      const dayLabel = /\btoday\b/i.test(prompt) ? 'Today' : 'Tomorrow';
+      const cleanTitle = prompt
+        .replace(/^(?:please\s+)?(?:schedule|book|create|set\s+up)\s+(?:a\s+|an\s+|new\s+)?(?:meeting|call|sync|project|lead)\s*(?:for|about|called|titled)?\s*/i, '')
+        .replace(/\b(?:(?:at|from|around)\s+)?(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:in\s+the\s+)?(?:morning|afternoon|evening)\b/gi, '')
+        .replace(/\b(?:(?:at|from|around)\s+)?(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:am|pm)\b/gi, '')
+        .replace(/\b(?:tomorrow|today)\b/gi, '')
+        .replace(/\b(?:from|at|on|in|for)\s*$/i, '')
+        .replace(/\s+/g, ' ')
+        .trim() || 'Weekly Checkup';
+      const titled = cleanTitle.replace(/\b\w/g, (c) => c.toUpperCase());
+
       ag.billing.credits_used += credits;
       ag.billing.credits_remaining = Math.max(0, ag.billing.total_credits_pool - ag.billing.credits_used);
       ag.billing.ledger.unshift({
@@ -872,22 +901,53 @@ export async function transport(path: string, options: RequestInit = {}): Promis
         created_at: now(),
       });
       const approvalId = shouldStage ? id() : null;
-      const sandboxClone = isWrite
-        ? {
-            clone_kind: cloneKind,
-            page_title: pageTitle,
-            section_label: 'Isolated Sandbox Staging',
-            primary_cta: `Approve & Send to ${pageTitle}`,
-            tool_id: toolName,
-            target_tab: targetTab,
-            target_app: toolName === 'schedule_meeting' ? 'calendar' : toolName === 'create_project' ? 'work' : toolName === 'create_crm_lead' ? 'crm' : undefined,
-            currency: input.currency || 'KES',
-            staged_params: { title: prompt, name: prompt, duration_minutes: 45, location: 'Workspace Meeting Room' },
-            editable_fields: [
-              { key: 'title', label: 'Title', type: 'text', value: prompt },
-            ],
-          }
-        : null;
+      const stagedParams =
+        toolName === 'schedule_meeting'
+          ? {
+              title: titled,
+              day_label: dayLabel,
+              hours_from_now: dayLabel === 'Today' ? 2 : 24,
+              preferred_hour: parsedHour,
+              preferred_minute: parsedMin,
+              start_time: startTimeStr,
+              duration_minutes: 45,
+              location: 'Workspace Meeting Room',
+            }
+          : { title: titled, name: titled, prompt };
+      const sandboxClone = {
+        clone_kind: cloneKind,
+        page_title: pageTitle,
+        section_label: isWrite ? 'Isolated Sandbox Staging' : 'Live Workspace Intelligence',
+        primary_cta: isWrite ? `Approve & Send to ${pageTitle}` : 'Open in Workspace',
+        tool_id: toolName,
+        target_tab: targetTab,
+        target_app: toolName === 'schedule_meeting' ? 'calendar' : toolName === 'create_project' ? 'work' : toolName === 'create_crm_lead' ? 'crm' : undefined,
+        currency: input.currency || 'KES',
+        staged_params: stagedParams,
+        editable_fields:
+          toolName === 'schedule_meeting'
+            ? [
+                { key: 'title', label: 'Meeting title', type: 'text', value: titled },
+                { key: 'start_time', label: 'Start time (HH:MM)', type: 'time', value: startTimeStr },
+                { key: 'duration_minutes', label: 'Duration (min)', type: 'number', value: 45 },
+                { key: 'location', label: 'Location / Room', type: 'text', value: 'Workspace Meeting Room' },
+              ]
+            : isWrite
+              ? [{ key: 'title', label: 'Title', type: 'text', value: titled }]
+              : [],
+      };
+      const steps = isWrite
+        ? [
+            { step_index: 1, phase: 'observe', label: 'Boot Isolated Sandbox Clone', detail: 'Confirmed strict Business-only boundary.', target_tab: targetTab, target_element: 'Isolation Shield', cursor_hint: { x_pct: 20, y_pct: 18 }, status: 'completed', duration_ms: 48 },
+            { step_index: 2, phase: 'navigate', label: `Open ${pageTitle}`, detail: `Navigating virtual screen to ${pageTitle}.`, target_tab: targetTab, target_element: pageTitle, cursor_hint: { x_pct: 46, y_pct: 32 }, status: 'completed', duration_ms: 72 },
+            { step_index: 3, phase: 'input', label: `Populate "${titled}"`, detail: toolName === 'schedule_meeting' ? `Filling title "${titled}" & time ${dayLabel} ${startTimeStr}.` : `Populating ${titled} in sandbox form.`, target_tab: targetTab, target_element: 'Sandbox Form', cursor_hint: { x_pct: 58, y_pct: 54 }, status: 'completed', duration_ms: 95 },
+            { step_index: 4, phase: shouldStage ? 'awaiting_approval' : 'verify', label: shouldStage ? 'Staged & Ready for Approval' : `Verified in ${targetTab}`, detail: 'Review, edit if needed, or click Approve.', target_tab: targetTab, target_element: 'Approval Dock', cursor_hint: { x_pct: 66, y_pct: 76 }, status: shouldStage ? 'pending_approval' : 'completed', duration_ms: 60 },
+          ]
+        : [
+            { step_index: 1, phase: 'observe', label: 'Inspect Workspace Boundary', detail: 'Scoped strictly to Business workspace.', target_tab: targetTab, target_element: 'Isolation Shield', cursor_hint: { x_pct: 22, y_pct: 22 }, status: 'completed', duration_ms: 45 },
+            { step_index: 2, phase: 'navigate', label: 'Query Live Ledgers & Pipeline', detail: 'Reading receivables, invoices, orders & inventory.', target_tab: targetTab, target_element: 'Telemetry Feed', cursor_hint: { x_pct: 54, y_pct: 46 }, status: 'completed', duration_ms: 85 },
+            { step_index: 3, phase: 'verify', label: 'Synthesize Workspace Brief', detail: 'Verified figures compiled.', target_tab: targetTab, target_element: 'Summary View', cursor_hint: { x_pct: 68, y_pct: 68 }, status: 'completed', duration_ms: 65 },
+          ];
       const run: any = {
         id: runId,
         conversation_id: String(input.conversation_id || `conv_${runId}`),
@@ -899,23 +959,35 @@ export async function transport(path: string, options: RequestInit = {}): Promis
         status: shouldStage ? 'awaiting_approval' : 'completed',
         summary:
           shouldStage
-            ? `Staged "${prompt}" inside the isolated ${pageTitle} sandbox clone. Approve to send to workspace.`
+            ? toolName === 'schedule_meeting'
+              ? `Staged **"${titled}"** for **${dayLabel} at ${startTimeStr} (45 min)** in ${pageTitle}. Review, edit if needed, or click Approve.`
+              : `Staged "${titled}" inside the isolated ${pageTitle} sandbox clone. Approve to send to workspace.`
             : `Operational Intelligence Brief: Analyzed live receivables, CRM pipeline, projects, and upcoming schedule.`,
         credits_used: credits,
-        steps: [
-          { step_index: 1, phase: 'observe', label: 'Boot Isolated Sandbox Clone', detail: 'Confirmed strict Business-only boundary.', target_tab: targetTab, target_element: 'Isolation Shield', cursor_hint: { x_pct: 22, y_pct: 20 }, status: 'completed', duration_ms: 50 },
-          { step_index: 2, phase: shouldStage ? 'awaiting_approval' : 'verify', label: shouldStage ? `Staged on ${pageTitle}` : `Completed on ${targetTab}`, detail: prompt, target_tab: targetTab, target_element: 'Sandbox Composer', cursor_hint: { x_pct: 58, y_pct: 58 }, status: shouldStage ? 'pending_approval' : 'completed', duration_ms: 110 },
-        ],
+        steps,
         result: {
           ...(approvalId ? { approval_id: approvalId } : {}),
-          ...(sandboxClone ? { sandbox_clone: sandboxClone } : {}),
+          planned_params: stagedParams,
+          sandbox_clone: sandboxClone,
           destination: { tab: targetTab, ...(toolName === 'schedule_meeting' ? { app: 'calendar', section: 'calendar' } : {}) },
         },
         created_at: now(),
       };
       ag.runs.unshift(run);
       if (shouldStage && approvalId) {
-        ag.approvals.unshift({ id: approvalId, run_id: runId, tool_name: toolName, target_workspace_id: state['/organization'].id, action_summary: prompt, payload: { sandbox_clone: sandboxClone }, status: 'pending', created_at: now() });
+        ag.approvals.unshift({
+          id: approvalId,
+          run_id: runId,
+          tool_name: toolName,
+          target_workspace_id: state['/organization'].id,
+          action_summary:
+            toolName === 'schedule_meeting'
+              ? `Schedule meeting: ${titled} (${dayLabel} at ${startTimeStr}, 45 min)`
+              : titled,
+          payload: { params: stagedParams, sandbox_clone: sandboxClone },
+          status: 'pending',
+          created_at: now(),
+        });
       }
       return finish(run, 201);
     }
@@ -924,11 +996,17 @@ export async function transport(path: string, options: RequestInit = {}): Promis
       const ap = ag.approvals.find((x: any) => x.id === approvalId);
       if (ap) {
         ap.status = input.decision === 'approve' ? 'approved' : 'rejected';
+        const merged = { ...(ap.payload?.params || {}), ...(input.edited_params || {}) };
+        const finalTitle = merged.title || merged.name || ap.action_summary;
+        const finalTime = merged.start_time ? ` at ${merged.start_time}` : '';
         const run = ag.runs.find((r: any) => r.id === ap.run_id);
         if (run) {
           run.status = input.decision === 'approve' ? 'completed' : 'rejected';
-          run.summary = input.decision === 'approve' ? `Approved and executed "${run.prompt}" in browser demo.` : `Rejected "${run.prompt}".`;
-          if (run.steps?.[1]) run.steps[1].status = input.decision === 'approve' ? 'completed' : 'failed';
+          run.summary =
+            input.decision === 'approve'
+              ? `Approved and scheduled **"${finalTitle}"**${finalTime} in browser demo.`
+              : `Rejected "${finalTitle}".`;
+          if (run.steps?.length) run.steps[run.steps.length - 1].status = input.decision === 'approve' ? 'completed' : 'failed';
         }
         return finish({ approval_id: approvalId, status: ap.status, run });
       }

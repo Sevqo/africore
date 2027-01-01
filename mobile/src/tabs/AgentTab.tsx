@@ -13,6 +13,7 @@ import {
   MessageSquarePlus,
   MessagesSquare,
   Pause,
+  Pencil,
   Play,
   Plus,
   ShieldAlert,
@@ -110,6 +111,10 @@ export function AgentTab({
   const [activeConvId, setActiveConvId] = useState<string>(() => createConversationId());
   const [convSheetOpen, setConvSheetOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
+  const [pendingPrompt, setPendingPrompt] = useState('');
+  const [workingTick, setWorkingTick] = useState(0);
+  const [editingApprovalId, setEditingApprovalId] = useState<string | null>(null);
+  const [editedParams, setEditedParams] = useState<Record<string, any>>({});
   const [showStarters, setShowStarters] = useState(false);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
@@ -236,10 +241,17 @@ export function AgentTab({
   const activeConversation = conversations.find((c) => c.id === activeConvId) || null;
 
   useEffect(() => {
-    if (section === 'chat' && activeRuns.length > 0) {
+    if (!sending) return;
+    setWorkingTick(0);
+    const id = window.setInterval(() => setWorkingTick((t) => t + 1), 1100);
+    return () => window.clearInterval(id);
+  }, [sending]);
+
+  useEffect(() => {
+    if (section === 'chat' && (activeRuns.length > 0 || (sending && pendingPrompt))) {
       endRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [section, activeConvId, activeRuns.length]);
+  }, [section, activeConvId, activeRuns.length, sending, pendingPrompt]);
 
   function startNewConversation() {
     setActiveConvId(createConversationId());
@@ -255,6 +267,7 @@ export function AgentTab({
     const message = (textOverride ?? prompt).trim();
     if (!message || sending) return;
     setSending(true);
+    setPendingPrompt(message);
     setError('');
     setNotice('');
     setPrompt('');
@@ -295,17 +308,33 @@ export function AgentTab({
       setError((err as Error).message || 'Unable to run agent right now.');
     } finally {
       setSending(false);
+      setPendingPrompt('');
     }
   }
 
-  async function decideApproval(id: string, decision: 'approve' | 'reject') {
+  async function decideApproval(
+    id: string,
+    decision: 'approve' | 'reject',
+    overrideEdits?: Record<string, any>,
+  ) {
     setError('');
     try {
+      const editsToSend = overrideEdits || (editingApprovalId === id ? editedParams : {});
+      const hasEdits = Object.keys(editsToSend).length > 0;
       await api(`/agent/approvals/${id}/decide`, 'POST', {
         decision,
         note: `Decided from AfriCore Mobile (${decision})`,
+        ...(decision === 'approve' && hasEdits ? { edited_params: editsToSend } : {}),
       });
-      setNotice(decision === 'approve' ? 'Action approved & executed.' : 'Action rejected.');
+      setEditingApprovalId(null);
+      setEditedParams({});
+      setNotice(
+        decision === 'approve'
+          ? hasEdits
+            ? 'Changes saved, approved & executed.'
+            : 'Action approved & executed.'
+          : 'Action rejected.',
+      );
       setRevision((n) => n + 1);
     } catch (err) {
       setError((err as Error).message);
@@ -671,6 +700,15 @@ export function AgentTab({
               ? run.result.suggestions
               : [];
             const approvalId: string | null = run.result?.approval_id || null;
+            const linkedApp = approvalId ? approvals.find((a) => a.id === approvalId) : null;
+            const cloneBlueprint = run.result?.sandbox_clone || linkedApp?.payload?.sandbox_clone || null;
+            const editableFields: any[] = Array.isArray(cloneBlueprint?.editable_fields)
+              ? cloneBlueprint.editable_fields
+              : [];
+            const stagedParams: Record<string, any> =
+              cloneBlueprint?.staged_params || run.result?.planned_params || linkedApp?.payload?.params || {};
+            const isEditingThis = Boolean(approvalId && editingApprovalId === approvalId);
+
             return (
               <div key={run.id} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {/* User Message — Right-Aligned Bubble */}
@@ -726,6 +764,78 @@ export function AgentTab({
                         agentHandle={agentHandle}
                       />
 
+                      {/* Structured Parsed Field Preview on Staged Approvals */}
+                      {run.status === 'awaiting_approval' && !isEditingThis && editableFields.length > 0 && (
+                        <div className="m-approval-preview-box">
+                          {editableFields.slice(0, 4).map((f: any) => {
+                            const displayVal =
+                              f.key === 'start_time' && stagedParams.day_label
+                                ? `${stagedParams.day_label} at ${f.value}`
+                                : f.key === 'duration_minutes'
+                                  ? `${f.value} min`
+                                  : String(f.value ?? '');
+                            if (!displayVal) return null;
+                            return (
+                              <div key={f.key} className="m-approval-preview-row">
+                                <span>{f.label}</span>
+                                <strong>{displayVal}</strong>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Inline Edit Form inside Approval Card */}
+                      {run.status === 'awaiting_approval' && approvalId && isEditingThis && (
+                        <div className="m-approval-edit-box">
+                          <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent-fg)' }}>
+                            Edit details before approving
+                          </div>
+                          {editableFields.map((f: any) => {
+                            const val =
+                              editedParams[f.key] !== undefined ? editedParams[f.key] : f.value;
+                            return (
+                              <label key={f.key} className="m-field">
+                                <span className="m-field-label">{f.label}</span>
+                                {f.type === 'textarea' ? (
+                                  <textarea
+                                    rows={2}
+                                    className="m-input"
+                                    style={{ fontSize: 16 }}
+                                    value={String(val ?? '')}
+                                    onChange={(e) =>
+                                      setEditedParams((prev) => ({ ...prev, [f.key]: e.target.value }))
+                                    }
+                                  />
+                                ) : (
+                                  <input
+                                    type={
+                                      f.type === 'number'
+                                        ? 'number'
+                                        : f.type === 'time'
+                                          ? 'time'
+                                          : 'text'
+                                    }
+                                    className="m-input"
+                                    style={{ fontSize: 16 }}
+                                    value={val}
+                                    onChange={(e) =>
+                                      setEditedParams((prev) => ({
+                                        ...prev,
+                                        [f.key]:
+                                          f.type === 'number'
+                                            ? Number(e.target.value)
+                                            : e.target.value,
+                                      }))
+                                    }
+                                  />
+                                )}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+
                       {run.status === 'needs_input' && suggestions.length > 0 && (
                         <div className="m-chips" style={{ margin: 0, padding: 0 }}>
                           {suggestions.map((s) => (
@@ -742,19 +852,37 @@ export function AgentTab({
                       )}
 
                       {run.status === 'awaiting_approval' && approvalId && (
-                        <div style={{ display: 'flex', gap: 8 }}>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                           <button
                             type="button"
                             className="m-btn m-btn-primary m-btn-sm"
-                            style={{ flex: 1 }}
+                            style={{ flex: 2, whiteSpace: 'nowrap' }}
                             onClick={() => void decideApproval(approvalId, 'approve')}
                           >
-                            <Check size={13} /> Approve &amp; Run
+                            <Check size={13} /> {isEditingThis ? 'Save & Approve' : 'Approve & Run'}
                           </button>
+                          {editableFields.length > 0 && (
+                            <button
+                              type="button"
+                              className="m-btn m-btn-secondary m-btn-sm"
+                              style={{ flex: 1, whiteSpace: 'nowrap' }}
+                              onClick={() => {
+                                if (isEditingThis) {
+                                  setEditingApprovalId(null);
+                                  setEditedParams({});
+                                } else {
+                                  setEditedParams({});
+                                  setEditingApprovalId(approvalId);
+                                }
+                              }}
+                            >
+                              <Pencil size={12} /> {isEditingThis ? 'Cancel' : 'Edit'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="m-btn m-btn-secondary m-btn-sm"
-                            style={{ flex: 1 }}
+                            style={{ flex: 1, whiteSpace: 'nowrap' }}
                             onClick={() => void decideApproval(approvalId, 'reject')}
                           >
                             <X size={13} /> Reject
@@ -767,6 +895,52 @@ export function AgentTab({
               </div>
             );
           })}
+
+          {/* Optimistic User Bubble + Live "Agent is Working" Animation */}
+          {sending && pendingPrompt && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="m-chat-msg-wrap is-self" style={{ cursor: 'default' }}>
+                <div className="m-chat-bubble-self">
+                  <RichMessageBody body={pendingPrompt} agentHandle={agentHandle} />
+                </div>
+                <div className="m-chat-meta-line">
+                  <span>You</span>
+                  <span>· sending…</span>
+                </div>
+              </div>
+              <div className="m-chat-msg-wrap is-agent" style={{ cursor: 'default' }} aria-live="polite">
+                <div className="m-chat-card-agent">
+                  <div className="m-chat-card-agent-head">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                      <span className="m-chat-avatar is-agent">
+                        <Bot size={13} />
+                      </span>
+                      <strong style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-fg)' }}>
+                        {agentDisplayName}
+                      </strong>
+                      <span className="m-chat-agent-badge">Working</span>
+                    </div>
+                    <span className="m-agent-working-dots" aria-hidden="true">
+                      <span />
+                      <span />
+                      <span />
+                    </span>
+                  </div>
+                  <div className="m-chat-card-agent-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ fontSize: 13, color: 'var(--fg-secondary)' }}>
+                      {[
+                        'Understanding your request…',
+                        'Separating title, time & workspace details…',
+                        'Checking permissions & running tools…',
+                        'Preparing your response…',
+                      ][workingTick % 4]}
+                    </div>
+                    <div className="m-agent-working-bar" aria-hidden="true" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
           <div ref={endRef} />
         </div>
       )}
@@ -779,48 +953,128 @@ export function AgentTab({
               <span>High-impact agent proposals appear here for one-tap review.</span>
             </div>
           ) : (
-            approvals.map((app) => (
-              <div
-                key={app.id}
-                className="m-flat-row"
-                style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <strong style={{ fontSize: 'var(--fs-title)' }}>
-                    {app.action_summary || app.tool_name || 'Proposed action'}
-                  </strong>
-                  <StatusPill status={app.status} />
+            approvals.map((app) => {
+              const fields: any[] = Array.isArray(app.payload?.sandbox_clone?.editable_fields)
+                ? app.payload.sandbox_clone.editable_fields
+                : [];
+              const isEditing = editingApprovalId === app.id;
+              return (
+                <div
+                  key={app.id}
+                  className="m-flat-row"
+                  style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <strong style={{ fontSize: 'var(--fs-title)' }}>
+                      {app.action_summary || app.tool_name || 'Proposed action'}
+                    </strong>
+                    <StatusPill status={app.status} />
+                  </div>
+                  {!isEditing && fields.length > 0 && (
+                    <div className="m-approval-preview-box">
+                      {fields.slice(0, 4).map((f: any) => (
+                        <div key={f.key} className="m-approval-preview-row">
+                          <span>{f.label}</span>
+                          <strong>{String(f.value ?? '')}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {!isEditing && fields.length === 0 && app.payload?.params && (
+                    <div className="m-row-sub" style={{ whiteSpace: 'normal' }}>
+                      {Object.entries(app.payload.params)
+                        .slice(0, 4)
+                        .map(([k, v]) => `${k.replaceAll('_', ' ')}: ${String(v)}`)
+                        .join(' · ')}
+                    </div>
+                  )}
+                  {isEditing && fields.length > 0 && (
+                    <div className="m-approval-edit-box">
+                      {fields.map((f: any) => {
+                        const val =
+                          editedParams[f.key] !== undefined ? editedParams[f.key] : f.value;
+                        return (
+                          <label key={f.key} className="m-field">
+                            <span className="m-field-label">{f.label}</span>
+                            {f.type === 'textarea' ? (
+                              <textarea
+                                rows={2}
+                                className="m-input"
+                                style={{ fontSize: 16 }}
+                                value={String(val ?? '')}
+                                onChange={(e) =>
+                                  setEditedParams((prev) => ({ ...prev, [f.key]: e.target.value }))
+                                }
+                              />
+                            ) : (
+                              <input
+                                type={
+                                  f.type === 'number'
+                                    ? 'number'
+                                    : f.type === 'time'
+                                      ? 'time'
+                                      : 'text'
+                                }
+                                className="m-input"
+                                style={{ fontSize: 16 }}
+                                value={val}
+                                onChange={(e) =>
+                                  setEditedParams((prev) => ({
+                                    ...prev,
+                                    [f.key]:
+                                      f.type === 'number'
+                                        ? Number(e.target.value)
+                                        : e.target.value,
+                                  }))
+                                }
+                              />
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {app.status === 'pending' && (
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="m-btn m-btn-primary m-btn-sm"
+                        style={{ flex: 2 }}
+                        onClick={() => void decideApproval(app.id, 'approve')}
+                      >
+                        <Check size={13} /> {isEditing ? 'Save & Approve' : 'Approve'}
+                      </button>
+                      {fields.length > 0 && (
+                        <button
+                          type="button"
+                          className="m-btn m-btn-secondary m-btn-sm"
+                          style={{ flex: 1 }}
+                          onClick={() => {
+                            if (isEditing) {
+                              setEditingApprovalId(null);
+                              setEditedParams({});
+                            } else {
+                              setEditedParams({});
+                              setEditingApprovalId(app.id);
+                            }
+                          }}
+                        >
+                          <Pencil size={12} /> {isEditing ? 'Cancel' : 'Edit'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="m-btn m-btn-danger m-btn-sm"
+                        style={{ flex: 1 }}
+                        onClick={() => void decideApproval(app.id, 'reject')}
+                      >
+                        <X size={13} /> Reject
+                      </button>
+                    </div>
+                  )}
                 </div>
-                {app.payload?.params && (
-                  <div className="m-row-sub" style={{ whiteSpace: 'normal' }}>
-                    {Object.entries(app.payload.params)
-                      .slice(0, 4)
-                      .map(([k, v]) => `${k.replaceAll('_', ' ')}: ${String(v)}`)
-                      .join(' · ')}
-                  </div>
-                )}
-                {app.status === 'pending' && (
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="m-btn m-btn-primary m-btn-sm"
-                      style={{ flex: 1 }}
-                      onClick={() => void decideApproval(app.id, 'approve')}
-                    >
-                      <Check size={13} /> Approve
-                    </button>
-                    <button
-                      type="button"
-                      className="m-btn m-btn-danger m-btn-sm"
-                      style={{ flex: 1 }}
-                      onClick={() => void decideApproval(app.id, 'reject')}
-                    >
-                      <X size={13} /> Reject
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}

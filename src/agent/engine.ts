@@ -459,6 +459,46 @@ export async function runAgent(
                 reason: `LLM Agent (${llmOutcome.model}) staged ${llmOutcome.tool.name}`,
               });
         const approvalId = randomUUID();
+        const llmEditableFields = Object.entries(llmOutcome.params || {})
+          .filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v))
+          .slice(0, 6)
+          .map(([k, v]) => ({
+            key: k,
+            label: k.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase()),
+            type:
+              k === 'start_time'
+                ? 'time'
+                : typeof v === 'number'
+                  ? 'number'
+                  : k === 'description' || k === 'content' || k === 'body'
+                    ? 'textarea'
+                    : 'text',
+            value: typeof v === 'boolean' ? String(v) : v,
+          }));
+        const llmCloneKind =
+          llmOutcome.tool.target_app === 'calendar' || llmOutcome.tool.id === 'schedule_meeting'
+            ? 'calendar'
+            : llmOutcome.tool.target_app === 'work'
+              ? 'work'
+              : llmOutcome.tool.target_app === 'crm'
+                ? 'crm'
+                : llmOutcome.tool.target_app === 'invoicing'
+                  ? 'invoices'
+                  : llmOutcome.tool.target_app === 'documents'
+                    ? 'documents'
+                    : 'expenses';
+        const llmSandboxClone = {
+          clone_kind: llmCloneKind,
+          page_title: `AfriCore ${llmOutcome.tool.target_tab || 'Workspace'}`,
+          section_label: llmOutcome.tool.name,
+          primary_cta: `Approve & Run ${llmOutcome.tool.name}`,
+          tool_id: llmOutcome.tool.id,
+          target_tab: llmOutcome.tool.target_tab,
+          target_app: llmOutcome.tool.target_app,
+          currency: d.currency,
+          staged_params: llmOutcome.params || {},
+          editable_fields: llmEditableFields,
+        };
         const savedRun = await create(
           a,
           'agent_run',
@@ -480,6 +520,8 @@ export async function runAgent(
             steps: llmOutcome.steps,
             result: {
               approval_id: approvalId,
+              planned_params: llmOutcome.params,
+              sandbox_clone: llmSandboxClone,
               provider: llmOutcome.provider,
               model: llmOutcome.model,
               billing_mode: providerRuntime.billing_mode,
@@ -510,6 +552,7 @@ export async function runAgent(
             action_summary: llmOutcome.summary,
             payload: {
               params: llmOutcome.params,
+              sandbox_clone: llmSandboxClone,
               currency: d.currency,
               computer_use: d.computer_use,
               credit_category: llmOutcome.tool.credit_category,
@@ -554,6 +597,27 @@ export async function runAgent(
         params: {},
       });
 
+      const llmReadClone = d.computer_use
+        ? {
+            clone_kind: llmOutcome.executed_tools.some((t) => t === 'web_research' || t === 'read_public_url')
+              ? 'research'
+              : 'intelligence',
+            page_title: `AfriCore ${llmOutcome.destination?.tab || 'Intelligence'}`,
+            section_label: `Live ${llmOutcome.model} Workspace Inspection`,
+            primary_cta: 'Open in Workspace',
+            tool_id: llmOutcome.tool_name,
+            target_tab: llmOutcome.destination?.tab || 'Overview',
+            target_app: llmOutcome.destination?.app,
+            currency: d.currency,
+            staged_params: {
+              prompt: d.prompt,
+              executed_tools: llmOutcome.executed_tools.join(', '),
+              summary: llmOutcome.summary,
+            },
+            editable_fields: [],
+          }
+        : null;
+
       const savedRun = await create(
         a,
         'agent_run',
@@ -576,6 +640,7 @@ export async function runAgent(
           result: {
             destination: llmOutcome.destination,
             data: llmOutcome.data,
+            sandbox_clone: llmReadClone,
             provider: llmOutcome.provider,
             model: llmOutcome.model,
             billing_mode: providerRuntime.billing_mode,

@@ -19,6 +19,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from typing import Any
 
 from agent.billing import AGENT_CREDIT_COSTS
@@ -606,41 +607,258 @@ def _extract_amount_minor(prompt: str, currency: str) -> int:
     return min(100_000_000_000, minor)
 
 
+_WEEKDAY_NAMES = {
+    "monday": 0, "mon": 0,
+    "tuesday": 1, "tue": 1, "tues": 1,
+    "wednesday": 2, "wed": 2,
+    "thursday": 3, "thu": 3, "thur": 3, "thurs": 3,
+    "friday": 4, "fri": 4,
+    "saturday": 5, "sat": 5,
+    "sunday": 6, "sun": 6,
+}
+
+_NUMBER_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "eleven": 11, "twelve": 12,
+}
+
+
+def _apply_period_to_hour(hr: int, period: str | None) -> int:
+    if not period:
+        return hr % 24
+    p = period.lower().strip()
+    if p in ("pm", "p.m.", "afternoon", "evening", "night"):
+        if 1 <= hr <= 11:
+            return hr + 12
+        return hr % 24
+    if p in ("am", "a.m.", "morning"):
+        if hr == 12:
+            return 0
+        return hr % 24
+    return hr % 24
+
+
+def _extract_temporal_details(prompt: str) -> dict[str, Any]:
+    """Intelligently extracts start hour, start minute, duration, day offset, and human day label
+    from natural English phrases like:
+      - 'from 11 in the morning' -> 11:00
+      - 'from 11 to 12:30 in the morning' -> 11:00, duration=90
+      - 'tomorrow at 2:30 in the afternoon' -> tomorrow, 14:30
+      - 'between 2 and 4pm' -> 14:00, duration=120
+      - 'half past 10' -> 10:30
+      - 'next Tuesday at noon for 2 hours' -> next Tue, 12:00, duration=120
+    """
+    out: dict[str, Any] = {
+        "preferred_hour": None,
+        "preferred_minute": 0,
+        "duration_minutes": None,
+        "hours_from_now": None,
+        "day_label": None,
+    }
+
+    # 1. Explicit time range: "from 11 to 12:30", "from 11am to 12pm", "between 2 and 4 in the afternoon", "10:00 - 11:30"
+    range_m = re.search(
+        r"\b(?:(?:from|between)\s+)?(\d{1,2})(?::([0-5]\d))?\s*(am|pm)?\s*"
+        r"(?:to|until|till|and|-|–)\s*"
+        r"(\d{1,2})(?::([0-5]\d))?\s*(am|pm)?(?:\s*(?:in\s+the\s+|at\s+)?(morning|afternoon|evening|night))?\b",
+        prompt,
+        re.IGNORECASE,
+    )
+    if range_m and (
+        range_m.group(3)
+        or range_m.group(6)
+        or range_m.group(7)
+        or range_m.group(2)
+        or range_m.group(5)
+        or re.search(r"\b(?:from|between)\s+\d{1,2}\s*(?:to|until|till|and|-)\s*\d{1,2}\b", range_m.group(0), re.I)
+    ):
+        h1 = int(range_m.group(1))
+        m1 = int(range_m.group(2) or 0)
+        p1 = range_m.group(3)
+        h2 = int(range_m.group(4))
+        m2 = int(range_m.group(5) or 0)
+        p2 = range_m.group(6) or range_m.group(7)
+        if 0 <= h1 <= 23 and 0 <= h2 <= 23:
+            end_hr = _apply_period_to_hour(h2, p2)
+            start_hr = _apply_period_to_hour(h1, p1 or (p2 if h1 <= h2 else None))
+            if not p1 and not p2 and start_hr < 7 and h1 >= 1:
+                # Ambiguous business-hour range like "from 2 to 4" -> 14:00 to 16:00
+                start_hr += 12
+                if end_hr < start_hr:
+                    end_hr += 12
+            if end_hr * 60 + m2 <= start_hr * 60 + m1 and not p2 and end_hr < 12:
+                end_hr += 12
+            dur = (end_hr * 60 + m2) - (start_hr * 60 + m1)
+            out["preferred_hour"] = start_hr % 24
+            out["preferred_minute"] = m1
+            if 15 <= dur <= 480:
+                out["duration_minutes"] = dur
+
+    # 2. Natural hour + part-of-day: "from 11 in the morning", "at 3:30 in the afternoon", "11 in the morning", "7 at night"
+    if out["preferred_hour"] is None:
+        pod_m = re.search(
+            r"\b(?:(?:at|from|around|by|starting(?:\s+at)?)\s+)?(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(?:o'?clock\s+)?"
+            r"(?:in\s+the\s+|at\s+)?(morning|afternoon|evening|night)\b",
+            prompt,
+            re.IGNORECASE,
+        )
+        if pod_m:
+            hr = _apply_period_to_hour(int(pod_m.group(1)), pod_m.group(3))
+            out["preferred_hour"] = hr
+            out["preferred_minute"] = int(pod_m.group(2) or 0)
+
+    # 3. "half past 10", "quarter past 9", "quarter to 4"
+    if out["preferred_hour"] is None:
+        rel_t = re.search(
+            r"\b(half\s+past|quarter\s+past|quarter\s+to)\s+(1[0-2]|0?[1-9])(?:\s*(am|pm|in\s+the\s+(?:morning|afternoon|evening)))?\b",
+            prompt,
+            re.IGNORECASE,
+        )
+        if rel_t:
+            kind_t = rel_t.group(1).lower()
+            base_hr = int(rel_t.group(2))
+            per = (rel_t.group(3) or "").lower()
+            period_tok = "afternoon" if "afternoon" in per or "pm" in per else ("evening" if "evening" in per else ("morning" if "morning" in per or "am" in per else None))
+            if "quarter to" in kind_t:
+                hr = _apply_period_to_hour(base_hr - 1 if base_hr > 1 else 12, period_tok)
+                out["preferred_hour"] = hr
+                out["preferred_minute"] = 45
+            elif "quarter past" in kind_t:
+                out["preferred_hour"] = _apply_period_to_hour(base_hr, period_tok)
+                out["preferred_minute"] = 15
+            else:
+                out["preferred_hour"] = _apply_period_to_hour(base_hr, period_tok)
+                out["preferred_minute"] = 30
+
+    # 4. Standard 12-hour am/pm: "11am", "2:30 pm", "from 11 am"
+    if out["preferred_hour"] is None:
+        m12 = re.search(r"\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm|a\.m\.|p\.m\.)\b", prompt, re.IGNORECASE)
+        if m12:
+            out["preferred_hour"] = _apply_period_to_hour(int(m12.group(1)), m12.group(3))
+            out["preferred_minute"] = int(m12.group(2) or 0)
+
+    # 5. Standard 24-hour HH:MM: "at 14:30", "11:00"
+    if out["preferred_hour"] is None:
+        m24 = re.search(r"\b(?:(?:at|from|by|around)\s+)?([01]?\d|2[0-3]):([0-5]\d)\b", prompt, re.IGNORECASE)
+        if m24:
+            out["preferred_hour"] = int(m24.group(1))
+            out["preferred_minute"] = int(m24.group(2))
+
+    # 6. Noon / Midday / Midnight / o'clock / bare "at 11" or "from 11"
+    if out["preferred_hour"] is None:
+        if re.search(r"\b(?:noon|midday)\b", prompt, re.I):
+            out["preferred_hour"] = 12
+        elif re.search(r"\bmidnight\b", prompt, re.I):
+            out["preferred_hour"] = 0
+        else:
+            bare_m = re.search(
+                r"\b(?:at|from|around|starting(?:\s+at)?)\s+(1[0-2]|0?[1-9])\s*(?:o'?clock)?\b(?!\s*(?:min|mins|minutes|hr|hrs|hour|hours|day|days|week|weeks|kes|ksh|usd|eur|%))",
+                prompt,
+                re.IGNORECASE,
+            )
+            if bare_m:
+                hr = int(bare_m.group(1))
+                # Business-hours heuristic for bare "at 2" -> 14:00, "at 9" -> 09:00
+                out["preferred_hour"] = hr + 12 if 1 <= hr <= 6 else hr
+                out["preferred_minute"] = 0
+            elif re.search(r"\bmorning\b", prompt, re.I):
+                out["preferred_hour"] = 9
+            elif re.search(r"\bafternoon\b", prompt, re.I):
+                out["preferred_hour"] = 14
+            elif re.search(r"\bevening\b", prompt, re.I):
+                out["preferred_hour"] = 17
+
+    # 7. Explicit duration if not already derived from a range
+    if out["duration_minutes"] is None:
+        if re.search(r"\b(?:for\s+)?(?:an?\s+hour\s+and\s+a\s+half|1\.5\s*hours?|90\s*(?:min|mins|minutes))\b", prompt, re.I):
+            out["duration_minutes"] = 90
+        elif re.search(r"\b(?:for\s+)?half\s+an?\s+hour\b", prompt, re.I):
+            out["duration_minutes"] = 30
+        else:
+            dur_min = re.search(r"\b(?:for\s+)?(\d{1,3})\s*(?:min|mins|minutes)\b", prompt, re.I)
+            dur_hr = re.search(r"\b(?:for\s+)?(\d(?:\.\d)?|an?|one|two|three|four)\s*(?:hr|hrs|hour|hours)\b", prompt, re.I)
+            if dur_min:
+                val = int(dur_min.group(1))
+                if 10 <= val <= 480:
+                    out["duration_minutes"] = val
+            elif dur_hr:
+                tok = dur_hr.group(1).lower()
+                hrs = 1.0 if tok in ("a", "an", "one") else float(_NUMBER_WORDS.get(tok, tok))
+                val = int(round(hrs * 60))
+                if 15 <= val <= 480:
+                    out["duration_minutes"] = val
+
+    # 8. Day / Weekday / Relative offset
+    if re.search(r"\bday\s+after\s+tomorrow\b", prompt, re.I):
+        out["hours_from_now"] = 48
+        out["day_label"] = "In 2 days"
+    elif re.search(r"\b(tomorrow|tommorow|tomorow|tmrw)\b", prompt, re.I):
+        out["hours_from_now"] = 24
+        out["day_label"] = "Tomorrow"
+    elif re.search(r"\b(today|tonight|this\s+(?:afternoon|evening|morning))\b", prompt, re.I):
+        out["hours_from_now"] = 2
+        out["day_label"] = "Today"
+    elif re.search(r"\bnext\s+week\b", prompt, re.I):
+        out["hours_from_now"] = 7 * 24
+        out["day_label"] = "Next week"
+    else:
+        in_days = re.search(r"\bin\s+(\d{1,2})\s+days?\b", prompt, re.I)
+        wd_m = re.search(
+            r"\b(?:on\s+|this\s+|next\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
+            prompt,
+            re.I,
+        )
+        if in_days:
+            d_cnt = max(1, min(60, int(in_days.group(1))))
+            out["hours_from_now"] = d_cnt * 24
+            out["day_label"] = f"In {d_cnt} days"
+        elif wd_m:
+            wd_name = wd_m.group(1).lower()
+            target_wd = _WEEKDAY_NAMES[wd_name]
+            today_wd = datetime.now(timezone.utc).weekday()
+            delta = (target_wd - today_wd) % 7
+            if delta == 0 or re.search(r"\bnext\s+" + wd_name + r"\b", prompt, re.I):
+                delta = delta + 7 if delta == 0 else delta
+            out["hours_from_now"] = delta * 24
+            out["day_label"] = wd_name.capitalize()
+
+    return out
+
+
 def _extract_time_of_day_hour(prompt: str) -> int | None:
-    m12 = re.search(r"\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)\b", prompt, re.IGNORECASE)
-    if m12:
-        hr = int(m12.group(1))
-        mer = m12.group(3).lower()
-        if mer == "pm" and hr != 12:
-            hr += 12
-        elif mer == "am" and hr == 12:
-            hr = 0
-        return hr
-    m24 = re.search(r"\b(?:at\s+)?([01]?\d|2[0-3]):([0-5]\d)\b", prompt, re.IGNORECASE)
-    if m24:
-        return int(m24.group(1))
-    if re.search(r"\bmorning\b", prompt, re.I):
-        return 9
-    if re.search(r"\bafternoon\b", prompt, re.I):
-        return 14
-    if re.search(r"\bevening\b", prompt, re.I):
-        return 17
-    return None
+    return _extract_temporal_details(prompt)["preferred_hour"]
 
 
 def _extract_day_offset_hours(prompt: str) -> int | None:
-    if re.search(r"\b(tomorrow|tommorow|tomorow|tmrw)\b", prompt, re.I):
-        return 24
-    if re.search(r"\btoday|tonight|this\s+(?:afternoon|evening|morning)\b", prompt, re.I):
-        return 2
-    if re.search(r"\bnext\s+week\b", prompt, re.I):
-        return 7 * 24
-    return None
+    return _extract_temporal_details(prompt)["hours_from_now"]
+
+
+def _extract_location_and_attendees(prompt: str) -> tuple[str | None, str | None]:
+    location: str | None = None
+    attendees: str | None = None
+
+    known_loc = re.search(
+        r"\b(?:in|at|via|on)\s+(?:the\s+)?(Boardroom|Zoom|Google\s+Meet|Microsoft\s+Teams|Teams|Main\s+Office|Nairobi\s+HQ|Conference\s+Room(?:\s+[A-Z0-9]+)?|Meeting\s+Room(?:\s+[A-Z0-9]+)?|Office|Online)\b",
+        prompt,
+        re.IGNORECASE,
+    )
+    if known_loc:
+        location = known_loc.group(1).strip()
+
+    att_m = re.search(
+        r"\bwith\s+([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?(?:\s*(?:,|and|&)\s*[A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?)*|(?:the\s+)?(?:sales|finance|hr|ops|operations|engineering|marketing|support|executive|leadership)\s+team)\b",
+        prompt,
+    )
+    if att_m:
+        attendees = att_m.group(1).strip()
+
+    return location, attendees
 
 
 def _strip_scheduling_boilerplate(text: str) -> str:
-    """Strips conversational request framing, temporal adverbs, and app location suffixes
-    so only the genuine meeting/project/task subject remains."""
+    """Strips conversational request framing, natural temporal/range/day/duration/location/attendee
+    clauses, and app suffixes so ONLY the clean meeting/project/task subject remains."""
     s = text.strip()
     # If explicitly quoted title exists, prefer it immediately!
     quoted = re.search(r'["“]([^"”]{2,120})["”]', s)
@@ -659,7 +877,7 @@ def _strip_scheduling_boilerplate(text: str) -> str:
     s = re.sub(
         r"^(?:set\s+up|schedule|book|create|arrange|organize|plan|start|launch|add|make|log|draft|prepare)\s+"
         r"(?:a\s+|an\s+|the\s+|my\s+|our\s+)?(?:new\s+|quick\s+|team\s+|short\s+|draft\s+|crm\s+)?"
-        r"(?:meeting|call|sync|appointment|event|session|invite|project|task|todo|action\s+item|lead|deal|opportunity|invoice|customer|client|contact)?\s*"
+        r"(?:meeting|call|sync|appointment|event|session|invite|project|task|todo|action\s+item|lead|deal|opportunity|invoice|(?:customer|client|contact)(?!\s+(?:review|sync|call|meeting|onboarding|checkup|check-in|demo|session|briefing|growth|outreach)))?\s*"
         r"(?:for\s+(?:me|us|my\s+team|our\s+team)\b)?\s*",
         "",
         s,
@@ -672,20 +890,68 @@ def _strip_scheduling_boilerplate(text: str) -> str:
         s,
         flags=re.IGNORECASE,
     )
-    # Strip standalone time/date expressions
-    s = re.sub(r"\b(?:at|around|by|from)\s+(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:am|pm)\b", " ", s, flags=re.I)
-    s = re.sub(r"\b(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:am|pm)\b", " ", s, flags=re.I)
-    s = re.sub(r"\b(?:at\s+)?([01]?\d|2[0-3]):([0-5]\d)\b", " ", s, flags=re.I)
-    s = re.sub(r"\b(?:for\s+)?(?:30|45|60|90|15)\s*(?:min|mins|minutes)\b", " ", s, flags=re.I)
-    s = re.sub(r"\b(?:for\s+)?1\s*hour\b", " ", s, flags=re.I)
+    # Strip venue/location phrases ("on Google Meet", "via Zoom", "in Conference Room B")
     s = re.sub(
-        r"\b(?:for\s+)?(?:tomorrow|tommorow|tomorow|tmrw|today|tonight|next\s+week|this\s+(?:morning|afternoon|evening|week))\b",
+        r"\b(?:in|at|via|on)\s+(?:the\s+)?(?:Boardroom|Zoom|Google\s+Meet|Microsoft\s+Teams|Teams|Main\s+Office|Nairobi\s+HQ|Conference\s+Room(?:\s+[A-Z0-9]+)?|Meeting\s+Room(?:\s+[A-Z0-9]+)?|Online)\b",
+        " ",
+        s,
+        flags=re.IGNORECASE,
+    )
+    # Strip time ranges FIRST: "from 11 to 12:30 in the morning", "between 2 and 4pm", "10am - 11:30am"
+    s = re.sub(
+        r"\b(?:(?:from|between|starting)\s+)?\d{1,2}(?::[0-5]\d)?\s*(?:am|pm|a\.m\.|p\.m\.)?\s*"
+        r"(?:to|until|till|and|-|–)\s*"
+        r"\d{1,2}(?::[0-5]\d)?\s*(?:am|pm|a\.m\.|p\.m\.)?(?:\s*(?:in\s+the\s+|at\s+)?(?:morning|afternoon|evening|night))?\b",
+        " ",
+        s,
+        flags=re.IGNORECASE,
+    )
+    # Strip natural hour + part-of-day: "from 11 in the morning", "at 2:30 in the afternoon", "11 o'clock in the morning"
+    s = re.sub(
+        r"\b(?:(?:at|around|by|from|starting(?:\s+at)?)\s+)?(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:o'?clock\s+)?"
+        r"(?:in\s+the\s+|at\s+)?(?:morning|afternoon|evening|night)\b",
+        " ",
+        s,
+        flags=re.IGNORECASE,
+    )
+    # Strip "half past 10", "quarter past 9", "quarter to 4"
+    s = re.sub(
+        r"\b(?:(?:at|from|around|by)\s+)?(?:half\s+past|quarter\s+past|quarter\s+to)\s+(?:1[0-2]|0?[1-9])(?:\s*(?:am|pm|in\s+the\s+(?:morning|afternoon|evening)))?\b",
+        " ",
+        s,
+        flags=re.IGNORECASE,
+    )
+    # Strip standard 12h/24h/noon/midnight/o'clock/bare "at 11" or "from 11"
+    s = re.sub(r"\b(?:at|around|by|from|starting(?:\s+at)?)\s+(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:am|pm|a\.m\.|p\.m\.|o'?clock)\b", " ", s, flags=re.I)
+    s = re.sub(r"\b(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:am|pm|a\.m\.|p\.m\.|o'?clock)\b", " ", s, flags=re.I)
+    s = re.sub(r"\b(?:(?:at|from|around|by|starting(?:\s+at)?)\s+)?([01]?\d|2[0-3]):([0-5]\d)\b", " ", s, flags=re.I)
+    s = re.sub(r"\b(?:(?:at|around|by|from)\s+)?(?:noon|midday|midnight)\b", " ", s, flags=re.I)
+    s = re.sub(
+        r"\b(?:at|from|around|starting(?:\s+at)?)\s+(?:1[0-2]|0?[1-9])\b(?!\s*(?:min|mins|minutes|hr|hrs|hour|hours|day|days|week|weeks|kes|ksh|usd|eur|%))",
+        " ",
+        s,
+        flags=re.IGNORECASE,
+    )
+    # Strip durations: "for 45 minutes", "for 2 hours", "for an hour and a half", "for half an hour"
+    s = re.sub(r"\b(?:for\s+)?(?:an?\s+hour\s+and\s+a\s+half|half\s+an?\s+hour)\b", " ", s, flags=re.I)
+    s = re.sub(r"\b(?:for\s+)?\d{1,3}\s*(?:min|mins|minutes)\b", " ", s, flags=re.I)
+    s = re.sub(r"\b(?:for\s+)?(?:\d(?:\.\d)?|an?|one|two|three|four)\s*(?:hr|hrs|hour|hours)\b", " ", s, flags=re.I)
+    # Strip relative dates & weekdays: "day after tomorrow", "tomorrow", "in 3 days", "on Monday", "next Friday"
+    s = re.sub(
+        r"\b(?:for\s+|on\s+)?(?:day\s+after\s+tomorrow|tomorrow|tommorow|tomorow|tmrw|today|tonight|next\s+week|this\s+(?:morning|afternoon|evening|week))\b",
+        " ",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(r"\bin\s+\d{1,2}\s+days?\b", " ", s, flags=re.I)
+    s = re.sub(
+        r"\b(?:on\s+|this\s+|next\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
         " ",
         s,
         flags=re.IGNORECASE,
     )
     s = re.sub(
-        r"\b(?:in|at)\s+(?:the\s+)?(?:morning|afternoon|evening)\b",
+        r"\b(?:in|at)\s+(?:the\s+)?(?:morning|afternoon|evening|night)\b",
         " ",
         s,
         flags=re.IGNORECASE,
@@ -699,11 +965,13 @@ def _strip_scheduling_boilerplate(text: str) -> str:
     )
     # Strip leading connector prepositions ("about", "regarding", "for", "called", "titled", "to")
     s = re.sub(
-        r"^(?:it'?s\s+|it\s+is\s+|this\s+is\s+)?(?:for|about|regarding|on|called|named|titled|entitled|covering|to\s+discuss|discussing|to\s+review|reviewing|to)\s+",
+        r"^(?:it'?s\s+|it\s+is\s+|this\s+is\s+|title\s*(?:is|:)\s*)?(?:for|about|regarding|on|called|named|titled|entitled|covering|to\s+discuss|discussing|to\s+review|reviewing|to)\s+",
         "",
         s,
         flags=re.IGNORECASE,
     )
+    # Strip dangling trailing prepositions left behind after temporal extraction ("from", "at", "on", "starting")
+    s = re.sub(r"\b(?:from|at|on|in|by|around|starting|between|for)\s*$", "", s, flags=re.IGNORECASE)
     s = re.sub(r"\s+", " ", s).strip(" ,.:;!?-")
     return s
 
@@ -809,7 +1077,7 @@ def _select_tool(kind: str, available: list[dict[str, Any]], prompt: str, tool_h
 
     # Safe internet web research (available across all workspace kinds)
     if "web_research" in by_id and re.search(
-        r"\b(search\s+(?:the\s+)?(?:web|internet|online)|web\s+research|research\s+online|look\s+up\s+online|google\s+|find\s+online|internet\s+search|market\s+trends\s+online)\b",
+        r"\b(search\s+(?:the\s+)?(?:web|internet|online)|web\s+research|research\s+online|look\s+up\s+online|google\s+(?!meet\b|calendar\b|docs\b|drive\b|sheets\b|workspace\b)|find\s+online|internet\s+search|market\s+trends\s+online)\b",
         p,
     ):
         return by_id["web_research"]
@@ -973,6 +1241,8 @@ def _derive_params(
     prefs = memory_prefs or {}
     derived: dict[str, Any] = {}
     if tool_id == "schedule_meeting":
+        temporal = _extract_temporal_details(prompt)
+        loc_found, att_found = _extract_location_and_attendees(prompt)
         stripped = _strip_scheduling_boilerplate(prompt)
         if _has_meaningful_topic(stripped):
             title, agenda = synthesize_title_and_agenda(prompt, kind="meeting")
@@ -982,31 +1252,34 @@ def _derive_params(
             derived["title"] = "Team Strategy Sync"
             derived["description"] = "Scheduled via AfriCore Autonomous Agent."
 
-        day_hours = _extract_day_offset_hours(prompt)
-        derived["hours_from_now"] = day_hours if day_hours is not None else 24
+        derived["hours_from_now"] = temporal["hours_from_now"] if temporal["hours_from_now"] is not None else 24
+        derived["day_label"] = temporal["day_label"] or ("Today" if derived["hours_from_now"] <= 6 else "Tomorrow")
         preferred_dur = prefs.get("preferred_duration_minutes") or 45
         derived["duration_minutes"] = (
-            30 if re.search(r"30\s*min", prompt, re.I)
-            else (60 if re.search(r"60\s*min|1\s*hour", prompt, re.I)
-                  else (90 if re.search(r"90\s*min", prompt, re.I) else int(preferred_dur)))
+            int(temporal["duration_minutes"])
+            if temporal["duration_minutes"] is not None
+            else int(preferred_dur)
         )
-        explicit_hour = _extract_time_of_day_hour(prompt)
-        if explicit_hour is not None:
-            derived["preferred_hour"] = explicit_hour
+        if temporal["preferred_hour"] is not None:
+            derived["preferred_hour"] = int(temporal["preferred_hour"])
+            derived["preferred_minute"] = int(temporal["preferred_minute"] or 0)
         elif prefs.get("preferred_meeting_hour") is not None:
             derived["preferred_hour"] = int(prefs["preferred_meeting_hour"])
+            derived["preferred_minute"] = 0
         else:
             derived["preferred_hour"] = 10
+            derived["preferred_minute"] = 0
+        derived["start_time"] = f"{derived['preferred_hour']:02d}:{derived['preferred_minute']:02d}"
 
-        if prefs.get("default_location"):
+        if loc_found:
+            derived["location"] = loc_found
+        elif prefs.get("default_location"):
             derived["location"] = str(prefs["default_location"])
         else:
-            loc_m = re.search(
-                r"\b(?:in|at|via)\s+(Boardroom|Zoom|Google Meet|Teams|Main Office|Nairobi HQ|Conference Room)\b",
-                prompt,
-                re.I,
-            )
-            derived["location"] = loc_m.group(1) if loc_m else "Workspace Meeting Room"
+            derived["location"] = "Workspace Meeting Room"
+        if att_found:
+            derived["attendees_note"] = att_found
+            derived["description"] = f"Attendees: {att_found}\n{derived['description']}"
         derived["timezone"] = "Africa/Nairobi"
 
     elif tool_id == "create_project":
@@ -1160,20 +1433,59 @@ def _derive_params(
         derived["amount_minor"] = _extract_amount_minor(prompt, currency)
 
     elif tool_id in ("record_expense", "record_personal_income", "create_obligation"):
-        derived["description"] = prompt[:160]
+        cleaned_desc = re.sub(
+            r"^(?:please\s+)?(?:record|log|add|create|save|track|spent|paid(?:\s+for)?)\s+(?:an?\s+)?(?:new\s+)?(?:expense|income|bill|obligation|payment|salary)?\s*(?:of|for)?\s*",
+            "",
+            prompt.strip(),
+            flags=re.IGNORECASE,
+        )
+        cleaned_desc = re.sub(
+            r"\b(?:kes|ksh|usd|eur|gbp|ugx|tzs|rwf|\$)\s*\d[\d,]*(?:\.\d{1,2})?\b",
+            " ",
+            cleaned_desc,
+            flags=re.IGNORECASE,
+        )
+        cleaned_desc = re.sub(r"\b(?:for|of|on)\s*$", "", cleaned_desc, flags=re.I)
+        cleaned_desc = re.sub(r"^(?:for|of|on)\s+", "", cleaned_desc, flags=re.I)
+        cleaned_desc = re.sub(r"\s+", " ", cleaned_desc).strip(" ,.:;-")
+        derived["description"] = (cleaned_desc[0].upper() + cleaned_desc[1:])[:160] if cleaned_desc else prompt[:160]
         derived["amount_minor"] = _extract_amount_minor(prompt, currency)
-        if re.search(r"rent", prompt, re.I):
+        if re.search(r"rent|lease", prompt, re.I):
             derived["category"] = "rent"
-        elif re.search(r"software|cloud|hosting", prompt, re.I):
+        elif re.search(r"software|cloud|hosting|internet|wifi|saas", prompt, re.I):
             derived["category"] = "software"
         elif re.search(r"subscription|netflix|spotify", prompt, re.I):
             derived["category"] = "subscriptions"
-        elif re.search(r"transport|fuel|uber", prompt, re.I):
+        elif re.search(r"transport|fuel|uber|bolt|taxi|matatu", prompt, re.I):
             derived["category"] = "transport"
-        elif re.search(r"groceries|food", prompt, re.I):
+        elif re.search(r"groceries|food|lunch|dinner|supermarket", prompt, re.I):
             derived["category"] = "groceries"
+        elif re.search(r"salary|payroll|wages", prompt, re.I):
+            derived["category"] = "salary"
+        elif re.search(r"utilities|electricity|water|kplc", prompt, re.I):
+            derived["category"] = "utilities"
         else:
             derived["category"] = "other"
+
+    elif tool_id == "manage_personal_budget":
+        derived["limit_minor"] = _extract_amount_minor(prompt, currency)
+        derived["currency"] = currency
+        derived["period"] = "weekly" if re.search(r"\bweekly\b", prompt, re.I) else ("yearly" if re.search(r"\byearly|annual\b", prompt, re.I) else "monthly")
+        cat_clean = re.sub(r"\b(?:create|set|add|update|monthly|weekly|yearly|annual|budget|limit|of|for|a|my)\b", " ", prompt, flags=re.I)
+        cat_clean = re.sub(r"\b(?:kes|ksh|usd|eur|gbp|ugx|tzs|rwf|\$)\s*\d[\d,]*(?:\.\d{1,2})?\b", " ", cat_clean, flags=re.I)
+        cat_clean = re.sub(r"\b\d[\d,]*(?:\.\d{1,2})?\b", " ", cat_clean)
+        cat_clean = re.sub(r"\s+", " ", cat_clean).strip(" ,.:;-")
+        derived["category"] = cat_clean.title()[:60] if cat_clean else "General"
+
+    elif tool_id == "create_document":
+        stripped = _strip_scheduling_boilerplate(prompt)
+        derived["title"] = stripped[:120] if _has_meaningful_topic(stripped) else "Workspace Note"
+        derived["content"] = prompt[:4000]
+
+    elif tool_id == "post_channel_message":
+        ch_m = re.search(r"(?:#|channel\s+)([a-z0-9_-]{2,40})", prompt, re.I)
+        derived["channel"] = ch_m.group(1).lower() if ch_m else "general"
+        derived["body"] = prompt[:1000]
 
     elif tool_id == "send_workspace_reply":
         derived["title"] = "Agent Workspace Update"
@@ -1222,26 +1534,30 @@ def _merge_pending_continuation(
 
     merged = dict(collected)
     if tool_id == "schedule_meeting":
+        temporal = _extract_temporal_details(reply_prompt)
+        loc_found, att_found = _extract_location_and_attendees(reply_prompt)
         title, agenda = synthesize_title_and_agenda(reply_prompt, kind="meeting")
         merged["title"] = title
-        merged["description"] = agenda
-        hr = _extract_time_of_day_hour(reply_prompt)
-        if hr is not None:
-            merged["preferred_hour"] = hr
-        day_h = _extract_day_offset_hours(reply_prompt)
-        if day_h is not None:
-            merged["hours_from_now"] = day_h
-        if re.search(r"30\s*min", reply_prompt, re.I):
-            merged["duration_minutes"] = 30
-        elif re.search(r"60\s*min|1\s*hour", reply_prompt, re.I):
-            merged["duration_minutes"] = 60
-        loc_m = re.search(
-            r"\b(?:in|at|via)\s+(Boardroom|Zoom|Google Meet|Teams|Main Office|Nairobi HQ|Conference Room)\b",
-            reply_prompt,
-            re.I,
-        )
-        if loc_m:
-            merged["location"] = loc_m.group(1)
+        merged["description"] = f"Attendees: {att_found}\n{agenda}" if att_found else agenda
+        if temporal["preferred_hour"] is not None:
+            merged["preferred_hour"] = int(temporal["preferred_hour"])
+            merged["preferred_minute"] = int(temporal["preferred_minute"] or 0)
+        else:
+            merged.setdefault("preferred_hour", 10)
+            merged.setdefault("preferred_minute", 0)
+        merged["start_time"] = f"{int(merged['preferred_hour']):02d}:{int(merged.get('preferred_minute', 0)):02d}"
+        if temporal["hours_from_now"] is not None:
+            merged["hours_from_now"] = temporal["hours_from_now"]
+        if temporal["day_label"]:
+            merged["day_label"] = temporal["day_label"]
+        else:
+            merged.setdefault("day_label", "Today" if int(merged.get("hours_from_now") or 24) <= 6 else "Tomorrow")
+        if temporal["duration_minutes"] is not None:
+            merged["duration_minutes"] = int(temporal["duration_minutes"])
+        if loc_found:
+            merged["location"] = loc_found
+        if att_found:
+            merged["attendees_note"] = att_found
         return tool_id, merged, f"{orig_prompt} — {reply_prompt}"
 
     if tool_id == "create_project":
@@ -1474,7 +1790,13 @@ def plan_agent_run(payload: dict[str, Any]) -> dict[str, Any]:
         if chained_actions
         else ""
     )
-    action_summary = f"{chosen['name']}: {label_val}{chain_suffix}"
+    if chosen["id"] == "schedule_meeting":
+        day_lbl = params.get("day_label") or ("Today" if int(params.get("hours_from_now") or 24) <= 6 else "Tomorrow")
+        st_lbl = params.get("start_time") or f"{int(params.get('preferred_hour', 10)):02d}:{int(params.get('preferred_minute', 0)):02d}"
+        dur_lbl = int(params.get("duration_minutes") or 45)
+        action_summary = f"{chosen['name']}: {label_val} ({day_lbl} at {st_lbl}, {dur_lbl} min){chain_suffix}"
+    else:
+        action_summary = f"{chosen['name']}: {label_val}{chain_suffix}"
 
     credit_category = (
         "routine_run"
@@ -1485,7 +1807,7 @@ def plan_agent_run(payload: dict[str, Any]) -> dict[str, Any]:
 
     sandbox_clone = (
         build_sandbox_clone_blueprint(chosen, params, currency, chained_actions)
-        if chosen["access_kind"] == "write"
+        if use_computer_use
         else None
     )
     preview_steps = (

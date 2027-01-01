@@ -73,6 +73,7 @@ export function FloatingAgent({
   const [minimizedForSandbox, setMinimizedForSandbox] = useState(false);
   const [overview, setOverview] = useState<any>(null);
   const [prompt, setPrompt] = useState('');
+  const [pendingPrompt, setPendingPrompt] = useState('');
   const [activeConvId, setActiveConvId] = useState<string>(() => 'conv_' + crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -85,8 +86,11 @@ export function FloatingAgent({
     blueprint: SandboxCloneBlueprint;
     steps: ComputerUseStep[];
     destination?: AgentDestination;
+    isWorking?: boolean;
+    workingPrompt?: string;
   } | null>(null);
   const [editedParams, setEditedParams] = useState<Record<string, any>>({});
+  const [editingApprovalId, setEditingApprovalId] = useState<string | null>(null);
   const [sandboxWidth, setSandboxWidth] = useState<number>(480);
   const [usedVoice, setUsedVoice] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -106,6 +110,7 @@ export function FloatingAgent({
     setSandboxRun(null);
     setMinimizedForSandbox(false);
     setEditedParams({});
+    setEditingApprovalId(null);
   }, []);
 
   useEffect(() => {
@@ -149,7 +154,31 @@ export function FloatingAgent({
     const effectivePrompt = clean || (hasImages ? 'Analyze this attached image and suggest the best workspace action' : '');
     if (effectivePrompt.length < 2 || busy) return;
     setBusy(true);
+    setPendingPrompt(effectivePrompt);
+    setPrompt('');
     setError('');
+    // Immediately open Desktop split-screen Computer Use in active "working" state!
+    const bootingBlueprint: SandboxCloneBlueprint = {
+      clone_kind: 'intelligence',
+      page_title: 'AfriCore Virtual Screen',
+      section_label: 'Operating workspace tools…',
+      primary_cta: 'Open in Workspace',
+      tool_id: 'working',
+      target_tab: 'Workspace',
+      currency,
+      staged_params: { prompt: effectivePrompt },
+      editable_fields: [],
+    };
+    setSandboxRun({
+      runId: 'working',
+      approvalId: null,
+      actionSummary: effectivePrompt,
+      status: 'running',
+      blueprint: bootingBlueprint,
+      steps: [],
+      isWorking: true,
+      workingPrompt: effectivePrompt,
+    });
     try {
       const modality =
         hasImages && usedVoice
@@ -175,13 +204,28 @@ export function FloatingAgent({
         },
         { 'Idempotency-Key': crypto.randomUUID() },
       );
-      setPrompt('');
       setUsedVoice(false);
       multimodal.clearAttachments();
       await refresh();
 
-      const clone: SandboxCloneBlueprint | undefined = run?.result?.sandbox_clone;
-      if (clone && run.status === 'awaiting_approval') {
+      const fallbackClone: SandboxCloneBlueprint = {
+        clone_kind: run?.tool_name === 'web_research' || run?.tool_name === 'read_public_url' ? 'research' : 'intelligence',
+        page_title: `AfriCore ${run?.result?.destination?.tab || 'Intelligence'}`,
+        section_label: run?.tool_name || 'Workspace Inspection',
+        primary_cta: 'Open in Workspace',
+        tool_id: run?.tool_name || 'analyze_business',
+        target_tab: run?.result?.destination?.tab || 'Overview',
+        target_app: run?.result?.destination?.app,
+        currency,
+        staged_params: { prompt: effectivePrompt, summary: run?.summary || '' },
+        editable_fields: [],
+      };
+      const clone: SandboxCloneBlueprint = run?.result?.sandbox_clone || fallbackClone;
+      if (run?.status === 'needs_input') {
+        closeAllSandbox();
+        setOpen(true);
+        window.setTimeout(() => textareaRef.current?.focus(), 40);
+      } else if (run?.status === 'awaiting_approval') {
         setEditedParams({});
         setOpen(false);
         setMinimizedForSandbox(true);
@@ -193,31 +237,48 @@ export function FloatingAgent({
           blueprint: clone,
           steps: run.steps || [],
           destination: run.result?.destination,
+          isWorking: false,
         });
       } else {
-        setOpen(true);
-        if (run?.status === 'needs_input') {
-          window.setTimeout(() => textareaRef.current?.focus(), 40);
-        }
+        setEditedParams({});
+        setOpen(false);
+        setMinimizedForSandbox(true);
+        setSandboxRun({
+          runId: run.id,
+          approvalId: null,
+          actionSummary: run.summary || clean,
+          status: run.status || 'completed',
+          blueprint: clone,
+          steps: run.steps || [],
+          destination: run.result?.destination,
+          isWorking: false,
+        });
       }
     } catch (e) {
+      closeAllSandbox();
       setError((e as Error).message);
       setOpen(true);
     } finally {
       setBusy(false);
+      setPendingPrompt('');
     }
   }
 
-  async function decide(approvalId: string, decision: 'approve' | 'reject') {
+  async function decide(
+    approvalId: string,
+    decision: 'approve' | 'reject',
+    overrideEdits?: Record<string, any>,
+  ) {
     if (busy) return;
     setBusy(true);
     setError('');
     try {
-      const hasEdits = Object.keys(editedParams).length > 0;
+      const editsToSend = overrideEdits || editedParams;
+      const hasEdits = Object.keys(editsToSend).length > 0;
       const res = await api(`/agent/approvals/${approvalId}/decide`, 'POST', {
         decision,
         note: '',
-        ...(decision === 'approve' && hasEdits ? { edited_params: editedParams } : {}),
+        ...(decision === 'approve' && hasEdits ? { edited_params: editsToSend } : {}),
       });
       await refresh();
 
@@ -274,12 +335,24 @@ export function FloatingAgent({
           onWidthChange={setSandboxWidth}
           approvalId={sandboxRun.approvalId}
           busy={busy}
+          isWorking={sandboxRun.isWorking}
+          workingPrompt={sandboxRun.workingPrompt}
+          runSummary={sandboxRun.actionSummary}
           error={error}
           onApprove={
             sandboxRun.approvalId ? () => void decide(sandboxRun.approvalId!, 'approve') : undefined
           }
           onReject={
             sandboxRun.approvalId ? () => void decide(sandboxRun.approvalId!, 'reject') : undefined
+          }
+          onOpenDestination={
+            sandboxRun.destination
+              ? () => {
+                  const d = sandboxRun.destination!;
+                  closeAllSandbox();
+                  onNavigateDestination(d);
+                }
+              : undefined
           }
           onOpenChat={() => {
             setOpen(true);
@@ -463,53 +536,125 @@ export function FloatingAgent({
                   ))}
                 </div>
 
-            {pendingApprovals.map((item: any) => (
-              <article key={item.id} className="agent-approval-card">
-                <div className="agent-run-top">
-                  <strong>{item.action_summary}</strong>
-                  <span className="agent-status-chip agent-status-pending">Staged</span>
-                </div>
-                <div className="agent-approval-actions">
-                  {item.payload?.sandbox_clone && !sandboxRun && (
+            {pendingApprovals.map((item: any) => {
+              const fields: any[] = item.payload?.sandbox_clone?.editable_fields || [];
+              const isEditing = editingApprovalId === item.id;
+              return (
+                <article key={item.id} className="agent-approval-card">
+                  <div className="agent-run-top">
+                    <strong>{item.action_summary}</strong>
+                    <span className="agent-status-chip agent-status-pending">Staged</span>
+                  </div>
+                  {isEditing && fields.length > 0 && (
+                    <div className="agent-clone-editor-grid" style={{ marginTop: 8, marginBottom: 8 }}>
+                      {fields.map((field: any) => {
+                        const val =
+                          editedParams[field.key] !== undefined
+                            ? editedParams[field.key]
+                            : field.value;
+                        return (
+                          <label
+                            key={field.key}
+                            className={
+                              field.type === 'textarea'
+                                ? 'agent-clone-field agent-clone-field-wide'
+                                : 'agent-clone-field'
+                            }
+                          >
+                            <span>{field.label}</span>
+                            {field.type === 'textarea' ? (
+                              <textarea
+                                rows={2}
+                                value={String(val ?? '')}
+                                onChange={(e) =>
+                                  setEditedParams((prev) => ({ ...prev, [field.key]: e.target.value }))
+                                }
+                              />
+                            ) : (
+                              <input
+                                type={
+                                  field.type === 'number'
+                                    ? 'number'
+                                    : field.type === 'time'
+                                      ? 'time'
+                                      : 'text'
+                                }
+                                value={val}
+                                onChange={(e) =>
+                                  setEditedParams((prev) => ({
+                                    ...prev,
+                                    [field.key]:
+                                      field.type === 'number'
+                                        ? Number(e.target.value)
+                                        : e.target.value,
+                                  }))
+                                }
+                              />
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className="agent-approval-actions">
+                    {item.payload?.sandbox_clone && !sandboxRun && (
+                      <button
+                        type="button"
+                        className="secondary-button agent-cu-btn"
+                        disabled={busy}
+                        onClick={() => {
+                          setOpen(false);
+                          setMinimizedForSandbox(true);
+                          setSandboxRun({
+                            runId: item.run_id,
+                            approvalId: item.id,
+                            actionSummary: item.action_summary,
+                            status: 'awaiting_approval',
+                            blueprint: item.payload.sandbox_clone,
+                            steps: [],
+                          });
+                        }}
+                      >
+                        Computer Use
+                      </button>
+                    )}
+                    {fields.length > 0 && (
+                      <button
+                        type="button"
+                        className="secondary-button agent-cu-btn"
+                        disabled={busy}
+                        onClick={() => {
+                          if (isEditing) {
+                            setEditingApprovalId(null);
+                          } else {
+                            setEditedParams({});
+                            setEditingApprovalId(item.id);
+                          }
+                        }}
+                      >
+                        {isEditing ? 'Done' : 'Edit'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="button agent-cu-btn"
+                      disabled={busy}
+                      onClick={() => void decide(item.id, 'approve')}
+                    >
+                      {isEditing ? 'Save & Approve' : 'Approve'}
+                    </button>
                     <button
                       type="button"
                       className="secondary-button agent-cu-btn"
                       disabled={busy}
-                      onClick={() => {
-                        setOpen(false);
-                        setMinimizedForSandbox(true);
-                        setSandboxRun({
-                          runId: item.run_id,
-                          approvalId: item.id,
-                          actionSummary: item.action_summary,
-                          status: 'awaiting_approval',
-                          blueprint: item.payload.sandbox_clone,
-                          steps: [],
-                        });
-                      }}
+                      onClick={() => void decide(item.id, 'reject')}
                     >
-                      Open Sandbox
+                      Discard
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    className="button agent-cu-btn"
-                    disabled={busy}
-                    onClick={() => void decide(item.id, 'approve')}
-                  >
-                    Approve
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button agent-cu-btn"
-                    disabled={busy}
-                    onClick={() => void decide(item.id, 'reject')}
-                  >
-                    Discard
-                  </button>
-                </div>
-              </article>
-            ))}
+                  </div>
+                </article>
+              );
+            })}
 
             {runs
               .filter((r: any) => String(r.conversation_id || `conv_${r.id}`) === activeConvId)
@@ -557,6 +702,21 @@ export function FloatingAgent({
                   )}
               </article>
             ))}
+
+            {busy && pendingPrompt && (
+              <article className="agent-working-card" aria-live="polite">
+                <p className="agent-run-prompt" style={{ margin: 0 }}>{pendingPrompt}</p>
+                <div className="agent-working-row">
+                  <span className="agent-working-dots" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                  <span>Agent is working in your workspace…</span>
+                </div>
+                <div className="agent-working-shimmer" aria-hidden="true" />
+              </article>
+            )}
               </>
             )}
           </div>

@@ -23,7 +23,7 @@ export interface AgentDestination {
 export interface SandboxEditableField {
   key: string;
   label: string;
-  type: 'text' | 'number' | 'textarea';
+  type: 'text' | 'number' | 'textarea' | 'time';
   value: string | number;
 }
 
@@ -42,6 +42,8 @@ export interface SandboxCloneBlueprint {
     | 'customers'
     | 'notifications'
     | 'developer'
+    | 'documents'
+    | 'research'
     | 'intelligence';
   page_title: string;
   section_label: string;

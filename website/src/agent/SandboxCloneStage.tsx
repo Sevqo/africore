@@ -18,10 +18,15 @@ export function SandboxCloneStage({
   onWidthChange,
   approvalId,
   busy = false,
+  isWorking = false,
+  workingPrompt = '',
+  runSummary = '',
+  embedded = false,
   error = '',
   onApprove,
   onReject,
   onOpenChat,
+  onOpenDestination,
 }: {
   blueprint: SandboxCloneBlueprint;
   steps: ComputerUseStep[];
@@ -34,29 +39,158 @@ export function SandboxCloneStage({
   onWidthChange: (nextPx: number) => void;
   approvalId?: string | null;
   busy?: boolean;
+  isWorking?: boolean;
+  workingPrompt?: string;
+  runSummary?: string;
+  embedded?: boolean;
   error?: string;
   onApprove?: () => void;
   onReject?: () => void;
   onOpenChat?: () => void;
+  onOpenDestination?: () => void;
 }) {
-  const [activeStepIdx, setActiveStepIdx] = useState(Math.max(0, steps.length - 1));
+  const [activeStepIdx, setActiveStepIdx] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [rippleTick, setRippleTick] = useState(0);
+  const [workingTick, setWorkingTick] = useState(0);
+  const [typedProgress, setTypedProgress] = useState(1);
   const [showLiveDiff, setShowLiveDiff] = useState(false);
   const [dryRunResult, setDryRunResult] = useState<{ ok: boolean; checks: string[] } | null>(null);
   const doneNotified = useRef(false);
   const dragState = useRef<{ startX: number; startW: number } | null>(null);
 
+  const stepsKey = `${blueprint.tool_id}:${steps.length}:${steps[0]?.label || ''}:${status}:${isWorking ? 'w' : 'r'}`;
+
+  // Animate patrolling cursor + live phase messages immediately while Agent is working
   useEffect(() => {
-    setActiveStepIdx(Math.max(0, steps.length - 1));
+    if (!isWorking) return;
+    setWorkingTick(0);
+    const id = window.setInterval(() => {
+      setWorkingTick((t) => t + 1);
+    }, 950);
+    return () => window.clearInterval(id);
+  }, [isWorking, workingPrompt]);
+
+  // Reset playback whenever a new run arrives
+  useEffect(() => {
     setDryRunResult(null);
-    if (!doneNotified.current) {
-      doneNotified.current = true;
-      onPlaybackDone();
+    doneNotified.current = false;
+    if (isWorking) {
+      setActiveStepIdx(0);
+      setIsPlaying(true);
+      setTypedProgress(0);
+      return;
     }
-  }, [blueprint.tool_id, steps, onPlaybackDone]);
+    if (steps.length > 1) {
+      setActiveStepIdx(0);
+      setIsPlaying(true);
+      setTypedProgress(0);
+      setRippleTick((t) => t + 1);
+    } else {
+      setActiveStepIdx(0);
+      setIsPlaying(false);
+      setTypedProgress(1);
+      if (!doneNotified.current) {
+        doneNotified.current = true;
+        onPlaybackDone();
+      }
+    }
+  }, [stepsKey, isWorking, steps.length, onPlaybackDone]);
+
+  // Step-by-step animated playback through every Computer Use step
+  useEffect(() => {
+    if (isWorking || !isPlaying || steps.length <= 1) return;
+    if (activeStepIdx >= steps.length - 1) {
+      setIsPlaying(false);
+      setTypedProgress(1);
+      if (!doneNotified.current) {
+        doneNotified.current = true;
+        onPlaybackDone();
+      }
+      return;
+    }
+    const currentStep = steps[activeStepIdx];
+    const stepMs = currentStep?.phase === 'input' ? 1150 : 780;
+    const timer = window.setTimeout(() => {
+      setActiveStepIdx((idx) => Math.min(steps.length - 1, idx + 1));
+      setRippleTick((t) => t + 1);
+    }, stepMs);
+    return () => window.clearTimeout(timer);
+  }, [activeStepIdx, isPlaying, isWorking, steps, onPlaybackDone]);
+
+  // Live typing progress animation during input/populate steps
+  useEffect(() => {
+    if (isWorking) return;
+    const currentStep = steps[Math.min(activeStepIdx, Math.max(0, steps.length - 1))];
+    if (!currentStep) {
+      setTypedProgress(1);
+      return;
+    }
+    if (currentStep.phase === 'observe' || currentStep.phase === 'navigate') {
+      setTypedProgress(0.15);
+      return;
+    }
+    if (currentStep.phase === 'input' && isPlaying) {
+      setTypedProgress(0.15);
+      const id = window.setInterval(() => {
+        setTypedProgress((p) => {
+          if (p >= 1) {
+            window.clearInterval(id);
+            return 1;
+          }
+          return Math.min(1, p + 0.14);
+        });
+      }, 95);
+      return () => window.clearInterval(id);
+    }
+    setTypedProgress(1);
+  }, [activeStepIdx, isPlaying, isWorking, steps]);
 
   const activeStep = steps[Math.min(activeStepIdx, Math.max(0, steps.length - 1))];
   const merged = { ...(blueprint.staged_params || {}), ...editedParams };
   const currency = blueprint.currency || 'KES';
+
+  // Compute live cursor coordinates (patrolling while working, or tracking exact step cursor_hint)
+  const workingCoords = [
+    { x: 20, y: 24, label: 'Booting isolated sandbox…' },
+    { x: 56, y: 36, label: 'Separating title, time & parameters…' },
+    { x: 38, y: 58, label: 'Inspecting workspace permissions & tools…' },
+    { x: 68, y: 48, label: 'Operating virtual workspace surface…' },
+  ];
+  const workingFrame = workingCoords[workingTick % workingCoords.length];
+  const cursorX = isWorking
+    ? workingFrame.x
+    : Math.max(8, Math.min(90, activeStep?.cursor_hint?.x_pct ?? 52));
+  const cursorY = isWorking
+    ? workingFrame.y
+    : Math.max(10, Math.min(86, activeStep?.cursor_hint?.y_pct ?? 46));
+  const cursorActionLabel = isWorking
+    ? 'Working…'
+    : isPlaying
+      ? activeStep?.phase === 'input'
+        ? 'Typing…'
+        : activeStep?.phase === 'navigate'
+          ? 'Navigating…'
+          : activeStep?.phase === 'verify'
+            ? 'Verifying…'
+            : 'Inspecting…'
+      : status === 'awaiting_approval'
+        ? 'Ready for approval'
+        : 'Completed';
+
+  const typeSlice = (raw: string): string => {
+    if (typedProgress >= 0.99 || !isPlaying) return raw;
+    const len = Math.max(1, Math.round(raw.length * typedProgress));
+    return raw.slice(0, len);
+  };
+
+  function replayPlayback() {
+    if (!steps.length) return;
+    setActiveStepIdx(0);
+    setTypedProgress(0.15);
+    setIsPlaying(true);
+    setRippleTick((t) => t + 1);
+  }
 
   function runInteractiveDryCheck() {
     const checks: string[] = [];
@@ -72,7 +206,7 @@ export function SandboxCloneStage({
       }
     }
     checks.push(`✓ Privacy Shield: encrypted workspace execution (${blueprint.tool_id})`);
-    checks.push(`✓ Target surface: ${blueprint.page_title} (+1 staged write, live workspace untouched until Approve)`);
+    checks.push(`✓ Target surface: ${blueprint.page_title} (${status === 'awaiting_approval' ? 'staged until Approve' : 'verified read'})`);
     setDryRunResult({ ok, checks });
   }
 
@@ -84,188 +218,322 @@ export function SandboxCloneStage({
 
   return (
     <aside
-      className="agent-sandbox-pane"
-      style={{ '--agent-sandbox-width': `${widthPx}px` } as React.CSSProperties}
-      aria-label={`Isolated Sandbox Clone: ${blueprint.page_title}`}
+      className={embedded ? 'agent-sandbox-pane is-embedded' : 'agent-sandbox-pane'}
+      style={
+        embedded ? undefined : ({ '--agent-sandbox-width': `${widthPx}px` } as React.CSSProperties)
+      }
+      aria-label={`Computer Use Virtual Screen: ${blueprint.page_title}`}
     >
-      <div
-        className="agent-sandbox-resizer"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize Computer Use sandbox pane"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowLeft') {
-            e.preventDefault();
-            onWidthChange(clampWidth(widthPx + 36));
-          } else if (e.key === 'ArrowRight') {
-            e.preventDefault();
-            onWidthChange(clampWidth(widthPx - 36));
-          }
-        }}
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          dragState.current = { startX: e.clientX, startW: widthPx };
-        }}
-        onPointerMove={(e) => {
-          if (!dragState.current) return;
-          const delta = dragState.current.startX - e.clientX;
-          onWidthChange(clampWidth(dragState.current.startW + delta));
-        }}
-        onPointerUp={(e) => {
-          if (dragState.current) {
-            dragState.current = null;
-            e.currentTarget.releasePointerCapture(e.pointerId);
-          }
-        }}
-      >
-        <span className="agent-sandbox-grip" aria-hidden="true" />
-      </div>
+      {!embedded && (
+        <div
+          className="agent-sandbox-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize Computer Use sandbox pane"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              onWidthChange(clampWidth(widthPx + 36));
+            } else if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              onWidthChange(clampWidth(widthPx - 36));
+            }
+          }}
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            dragState.current = { startX: e.clientX, startW: widthPx };
+          }}
+          onPointerMove={(e) => {
+            if (!dragState.current) return;
+            const delta = dragState.current.startX - e.clientX;
+            onWidthChange(clampWidth(dragState.current.startW + delta));
+          }}
+          onPointerUp={(e) => {
+            if (dragState.current) {
+              dragState.current = null;
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+          }}
+        >
+          <span className="agent-sandbox-grip" aria-hidden="true" />
+        </div>
+      )}
 
       <div className="agent-sandbox-inner">
         <header className="agent-sandbox-topbar">
           <div className="agent-sandbox-topbar-left">
-            <span className="agent-sandbox-pill">
+            <span className={`agent-sandbox-pill${isWorking || isPlaying ? ' is-live' : ''}`}>
               <span className="agent-sandbox-live-dot" aria-hidden="true" />
-              INTERACTIVE SANDBOX CLONE
+              {isWorking
+                ? 'COMPUTER USE · WORKING'
+                : isPlaying
+                  ? 'COMPUTER USE · LIVE'
+                  : 'COMPUTER USE SANDBOX'}
             </span>
-            <strong>{blueprint.page_title}</strong>
+            <strong>{isWorking ? 'AfriCore Virtual Screen' : blueprint.page_title}</strong>
           </div>
           <div className="agent-sandbox-topbar-actions">
-            <div className="agent-sandbox-presets" role="group" aria-label="Sandbox width presets">
-              {(
-                [
-                  ['Compact', 400],
-                  ['Balanced', 520],
-                  ['Wide', 680],
-                ] as [string, number][]
-              ).map(([label, px]) => (
+            {!isWorking && steps.length > 1 && (
+              <div className="agent-sandbox-presets" role="group" aria-label="Playback controls">
                 <button
-                  key={label}
                   type="button"
-                  className={
-                    Math.abs(widthPx - px) < 40
-                      ? 'agent-sandbox-preset is-active'
-                      : 'agent-sandbox-preset'
-                  }
-                  onClick={() => onWidthChange(clampWidth(px))}
+                  className={isPlaying ? 'agent-sandbox-preset is-active' : 'agent-sandbox-preset'}
+                  onClick={() => setIsPlaying((p) => !p)}
                 >
-                  {label}
+                  {isPlaying ? 'Pause' : 'Play'}
                 </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="agent-sandbox-dismiss-btn"
-              onClick={onDismiss}
-              aria-label="Close Sandbox"
-              title="Close Sandbox and return workspace to full width"
-            >
-              <Icon name="close" width={14} height={14} />
-              <span>Dismiss</span>
-            </button>
+                <button
+                  type="button"
+                  className="agent-sandbox-preset"
+                  onClick={replayPlayback}
+                >
+                  Replay
+                </button>
+              </div>
+            )}
+            {!embedded && (
+              <div className="agent-sandbox-presets" role="group" aria-label="Sandbox width presets">
+                {(
+                  [
+                    ['Compact', 400],
+                    ['Balanced', 520],
+                    ['Wide', 680],
+                  ] as [string, number][]
+                ).map(([label, px]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className={
+                      Math.abs(widthPx - px) < 40
+                        ? 'agent-sandbox-preset is-active'
+                        : 'agent-sandbox-preset'
+                    }
+                    onClick={() => onWidthChange(clampWidth(px))}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {!embedded && (
+              <button
+                type="button"
+                className="agent-sandbox-dismiss-btn"
+                onClick={onDismiss}
+                aria-label="Close Sandbox"
+                title="Close Computer Use and return workspace to full width"
+              >
+                <Icon name="close" width={14} height={14} />
+                <span>Dismiss</span>
+              </button>
+            )}
           </div>
         </header>
 
         <div className="agent-sandbox-step-strip" role="status" aria-live="polite">
           <div className="agent-sandbox-step-meta">
             <span className="agent-sandbox-step-count">
-              {status === 'completed'
-                ? 'LIVE EXECUTION COMMITTED'
-                : 'LIVE INTERACTIVE SANDBOX · INSPECT, VALIDATE & EDIT DIRECTLY'}
+              {isWorking
+                ? 'AGENT AT WORK · OPERATING VIRTUAL WORKSPACE'
+                : isPlaying
+                  ? `STEP ${activeStepIdx + 1} OF ${steps.length} · AGENT OPERATING SCREEN`
+                  : status === 'completed'
+                    ? 'LIVE EXECUTION COMPLETE'
+                    : 'STAGED IN ISOLATED SANDBOX · EDIT OR APPROVE BELOW'}
             </span>
             <p className="agent-sandbox-step-text">
-              {activeStep ? `${activeStep.label} — ${activeStep.detail}` : blueprint.section_label}
+              {isWorking
+                ? `${workingFrame.label}${workingPrompt ? ` ("${workingPrompt.slice(0, 64)}")` : ''}`
+                : activeStep
+                  ? `${activeStep.label} — ${activeStep.detail}`
+                  : blueprint.section_label}
             </p>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="quiet-button"
-              style={{ padding: '3px 8px', minHeight: 24, fontSize: 11 }}
-              onClick={runInteractiveDryCheck}
-            >
-              Validate
-            </button>
-            <button
-              type="button"
-              className="quiet-button"
-              style={{ padding: '3px 8px', minHeight: 24, fontSize: 11 }}
-              onClick={() => setShowLiveDiff((v) => !v)}
-            >
-              {showLiveDiff ? 'Hide diff' : 'Live diff'}
-            </button>
-            {steps.length > 0 && (
-              <div className="agent-sandbox-step-dots" aria-label="Live execution steps">
-                {steps.map((st, idx) => (
-                  <button
-                    key={st.step_index}
-                    type="button"
-                    className={
-                      idx === activeStepIdx
-                        ? 'agent-step-pill is-current'
-                        : idx < activeStepIdx
-                          ? 'agent-step-pill is-done'
-                          : 'agent-step-pill'
-                    }
-                    title={`${st.label}: ${st.detail}`}
-                    onClick={() => setActiveStepIdx(idx)}
-                  >
-                    {idx + 1}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          {!isWorking && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="quiet-button"
+                style={{ padding: '3px 8px', minHeight: 24, fontSize: 11 }}
+                onClick={runInteractiveDryCheck}
+              >
+                Validate
+              </button>
+              <button
+                type="button"
+                className="quiet-button"
+                style={{ padding: '3px 8px', minHeight: 24, fontSize: 11 }}
+                onClick={() => setShowLiveDiff((v) => !v)}
+              >
+                {showLiveDiff ? 'Hide diff' : 'Live diff'}
+              </button>
+              {steps.length > 0 && (
+                <div className="agent-sandbox-step-dots" aria-label="Live execution steps">
+                  {steps.map((st, idx) => (
+                    <button
+                      key={st.step_index}
+                      type="button"
+                      className={
+                        idx === activeStepIdx
+                          ? 'agent-step-pill is-current'
+                          : idx < activeStepIdx
+                            ? 'agent-step-pill is-done'
+                            : 'agent-step-pill'
+                      }
+                      title={`${st.label}: ${st.detail}`}
+                      onClick={() => {
+                        setIsPlaying(false);
+                        setActiveStepIdx(idx);
+                        setTypedProgress(1);
+                        setRippleTick((t) => t + 1);
+                      }}
+                    >
+                      {idx + 1}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="agent-sandbox-body">
           <div className="agent-clone-window">
             <div className="agent-clone-browser-bar">
               <span className="agent-clone-route-badge">
-                sandbox://{blueprint.clone_kind}/
+                computer-use://{isWorking ? 'booting' : blueprint.clone_kind}/
                 {blueprint.target_tab.toLowerCase().replace(/\s+/g, '-')}
               </span>
-              <span className="agent-clone-safe-note">Isolated preview · Live workspace untouched</span>
+              <span className="agent-clone-safe-note">
+                {isWorking
+                  ? 'Live workspace session…'
+                  : status === 'awaiting_approval'
+                    ? 'Isolated preview · Live workspace untouched'
+                    : 'Verified workspace execution'}
+              </span>
             </div>
 
-            <div className="agent-clone-canvas">
-              {blueprint.clone_kind === 'calendar' && (
-                <CalendarPageClone
-                  merged={merged}
-                  context={blueprint.live_context}
-                  onChangeParam={onChangeParam}
-                />
-              )}
-              {blueprint.clone_kind === 'work' && (
-                <WorkPageClone
-                  merged={merged}
-                  context={blueprint.live_context}
-                  onChangeParam={onChangeParam}
-                />
-              )}
-              {blueprint.clone_kind === 'crm' && (
-                <CrmPageClone
-                  merged={merged}
-                  currency={currency}
-                  context={blueprint.live_context}
-                  onChangeParam={onChangeParam}
-                />
-              )}
-              {blueprint.clone_kind === 'invoices' && (
-                <InvoicePageClone
-                  merged={merged}
-                  currency={currency}
-                  context={blueprint.live_context}
-                />
-              )}
-              {![ 'calendar', 'work', 'crm', 'invoices' ].includes(blueprint.clone_kind) && (
-                <LedgerOrFormPageClone
-                  cloneKind={blueprint.clone_kind}
-                  pageTitle={blueprint.page_title}
-                  merged={merged}
-                  currency={currency}
-                />
+            <div className="agent-clone-canvas agent-cu-stage-canvas">
+              {/* Animated Live Agent Cursor & Click Ripple Overlay */}
+              <div
+                className={`agent-cu-cursor${isWorking || isPlaying ? ' is-active' : ''}`}
+                style={{ left: `${cursorX}%`, top: `${cursorY}%` }}
+                aria-hidden="true"
+              >
+                <span key={rippleTick} className="agent-cu-ripple" />
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="M5 3L19 12L12 13.5L9 20L5 3Z"
+                    fill="#14532d"
+                    stroke="#ffffff"
+                    strokeWidth="2"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                <span className="agent-cu-cursor-badge">{cursorActionLabel}</span>
+              </div>
+
+              {isWorking ? (
+                <div className="agent-cu-working-screen">
+                  <div className="agent-cu-working-header">
+                    <span className="agent-working-dots" aria-hidden="true">
+                      <span />
+                      <span />
+                      <span />
+                    </span>
+                    <strong>Agent is operating AfriCore…</strong>
+                  </div>
+                  {workingPrompt && (
+                    <p className="agent-cu-working-prompt">“{workingPrompt}”</p>
+                  )}
+                  <ol className="agent-cu-working-feed">
+                    {workingCoords.map((frame, i) => {
+                      const done = workingTick > i;
+                      const current = workingTick % workingCoords.length === i;
+                      return (
+                        <li
+                          key={frame.label}
+                          className={
+                            current ? 'is-current' : done ? 'is-done' : ''
+                          }
+                        >
+                          <span className="agent-cu-feed-dot" />
+                          <span>{frame.label}</span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </div>
+              ) : (
+                <>
+                  {blueprint.clone_kind === 'calendar' && (
+                    <CalendarPageClone
+                      merged={{
+                        ...merged,
+                        title: typeSlice(String(merged.title || 'Team Strategy Sync')),
+                      }}
+                      typing={isPlaying && activeStep?.phase === 'input'}
+                      context={blueprint.live_context}
+                      onChangeParam={onChangeParam}
+                    />
+                  )}
+                  {blueprint.clone_kind === 'work' && (
+                    <WorkPageClone
+                      merged={{
+                        ...merged,
+                        name: merged.name ? typeSlice(String(merged.name)) : merged.name,
+                        title: merged.title ? typeSlice(String(merged.title)) : merged.title,
+                      }}
+                      context={blueprint.live_context}
+                      onChangeParam={onChangeParam}
+                    />
+                  )}
+                  {blueprint.clone_kind === 'crm' && (
+                    <CrmPageClone
+                      merged={{
+                        ...merged,
+                        title: merged.title ? typeSlice(String(merged.title)) : merged.title,
+                      }}
+                      currency={currency}
+                      context={blueprint.live_context}
+                      onChangeParam={onChangeParam}
+                    />
+                  )}
+                  {blueprint.clone_kind === 'invoices' && (
+                    <InvoicePageClone
+                      merged={merged}
+                      currency={currency}
+                      context={blueprint.live_context}
+                    />
+                  )}
+                  {(blueprint.clone_kind === 'research' || blueprint.clone_kind === 'intelligence') && (
+                    <ResearchOrIntelligenceClone
+                      cloneKind={blueprint.clone_kind}
+                      pageTitle={blueprint.page_title}
+                      sectionLabel={blueprint.section_label}
+                      merged={merged}
+                      summary={runSummary || String(merged.summary || '')}
+                      steps={steps}
+                      activeStepIdx={activeStepIdx}
+                    />
+                  )}
+                  {![
+                    'calendar',
+                    'work',
+                    'crm',
+                    'invoices',
+                    'research',
+                    'intelligence',
+                  ].includes(blueprint.clone_kind) && (
+                    <LedgerOrFormPageClone
+                      cloneKind={blueprint.clone_kind}
+                      pageTitle={blueprint.page_title}
+                      merged={merged}
+                      currency={currency}
+                    />
+                  )}
+                </>
               )}
 
               {dryRunResult && (
@@ -316,7 +584,7 @@ export function SandboxCloneStage({
               )}
             </div>
 
-            {blueprint.editable_fields?.length > 0 && status === 'awaiting_approval' && (
+            {!isWorking && blueprint.editable_fields?.length > 0 && status === 'awaiting_approval' && (
               <div className="agent-clone-editor">
                 <div className="agent-clone-editor-head">
                   <strong>Edit staged fields directly</strong>
@@ -344,7 +612,13 @@ export function SandboxCloneStage({
                           />
                         ) : (
                           <input
-                            type={field.type === 'number' ? 'number' : 'text'}
+                            type={
+                              field.type === 'number'
+                                ? 'number'
+                                : field.type === 'time'
+                                  ? 'time'
+                                  : 'text'
+                            }
                             value={val}
                             onChange={(e) =>
                               onChangeParam(
@@ -361,7 +635,7 @@ export function SandboxCloneStage({
               </div>
             )}
 
-            {blueprint.chained_actions && blueprint.chained_actions.length > 0 && (
+            {!isWorking && blueprint.chained_actions && blueprint.chained_actions.length > 0 && (
               <div className="agent-clone-chained">
                 <strong>Chained Multi-Step Actions Queued:</strong>
                 <ul>
@@ -377,7 +651,7 @@ export function SandboxCloneStage({
         </div>
 
         {/* Sticky Non-Overlapping Footer Action Bar inside Sandbox Pane */}
-        {approvalId && status === 'awaiting_approval' && (
+        {!isWorking && approvalId && status === 'awaiting_approval' && (
           <footer className="agent-sandbox-footer" role="region" aria-label="Sandbox Approval Controls">
             {error && (
               <div className="alert error" role="alert" style={{ marginBottom: 6 }}>
@@ -422,6 +696,38 @@ export function SandboxCloneStage({
             </div>
           </footer>
         )}
+
+        {!isWorking && !approvalId && status === 'completed' && (onOpenDestination || onOpenChat) && (
+          <footer className="agent-sandbox-footer" role="region" aria-label="Completed Computer Use Actions">
+            <div className="agent-sandbox-footer-copy">
+              <span className="agent-dock-kicker">COMPUTER USE COMPLETE</span>
+              <p>
+                Finished inspecting <strong>{blueprint.page_title}</strong>.
+              </p>
+            </div>
+            <div className="agent-sandbox-footer-btns">
+              {onOpenDestination && (
+                <button
+                  type="button"
+                  className="button agent-sandbox-approve-btn"
+                  onClick={onOpenDestination}
+                >
+                  <span>Open in Workspace</span>
+                  <Icon name="right" width={14} height={14} />
+                </button>
+              )}
+              {onOpenChat && (
+                <button
+                  type="button"
+                  className="secondary-button agent-sandbox-chat-btn"
+                  onClick={onOpenChat}
+                >
+                  Back to Chat
+                </button>
+              )}
+            </div>
+          </footer>
+        )}
       </div>
     </aside>
   );
@@ -429,31 +735,44 @@ export function SandboxCloneStage({
 
 function CalendarPageClone({
   merged,
+  typing = false,
   context,
   onChangeParam,
 }: {
   merged: Record<string, any>;
+  typing?: boolean;
   context?: Record<string, any>;
   onChangeParam: (key: string, value: string | number) => void;
 }) {
   const existing = (context?.existing_events || []) as any[];
   const duration = Number(merged.duration_minutes || 45);
-  const hour = merged.preferred_hour !== undefined ? Number(merged.preferred_hour) : 10;
+  let hour = merged.preferred_hour !== undefined ? Number(merged.preferred_hour) : 10;
+  let minute = merged.preferred_minute !== undefined ? Number(merged.preferred_minute) : 0;
+  if (typeof merged.start_time === 'string' && /^\d{1,2}:\d{2}$/.test(merged.start_time.trim())) {
+    const [hStr, mStr] = merged.start_time.trim().split(':');
+    hour = Number(hStr);
+    minute = Number(mStr);
+  }
   const dayOffset = Number(merged.hours_from_now || 24);
-  const endMinutesTotal = hour * 60 + duration;
+  const endMinutesTotal = hour * 60 + minute + duration;
   const endHour = Math.floor(endMinutesTotal / 60) % 24;
   const endMin = endMinutesTotal % 60;
-  const startLabel = `${String(hour).padStart(2, '0')}:00`;
+  const startLabel = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
   const endLabel = `${String(endHour).padStart(2, '0')}:${String(endMin).padStart(2, '0')}`;
 
   return (
     <div className="agent-clone-surface">
       <div className="agent-clone-surface-head">
         <div>
-          <span className="agent-clone-kicker">ODOO-STYLE CALENDAR · INTERACTIVE STAGE</span>
-          <h4>{merged.title || 'Team Strategy Sync'}</h4>
+          <span className="agent-clone-kicker">AFRICORE CALENDAR · COMPUTER USE STAGE</span>
+          <h4>
+            {merged.title || 'Team Strategy Sync'}
+            {typing && <span className="agent-cu-caret" aria-hidden="true" />}
+          </h4>
         </div>
-        <span className="agent-clone-tag">{merged.timezone || 'Africa/Nairobi'}</span>
+        <span className="agent-clone-tag">
+          {merged.day_label || (dayOffset <= 6 ? 'Today' : 'Tomorrow')} · {merged.timezone || 'Africa/Nairobi'}
+        </span>
       </div>
 
       {/* Interactive Day, Time Slot, Duration & Room Quick Pickers */}
@@ -473,7 +792,10 @@ function CalendarPageClone({
                 key={lbl}
                 type="button"
                 className={dayOffset === hrs ? 'agent-slot-chip is-selected' : 'agent-slot-chip'}
-                onClick={() => onChangeParam('hours_from_now', hrs)}
+                onClick={() => {
+                  onChangeParam('hours_from_now', hrs);
+                  onChangeParam('day_label', lbl);
+                }}
               >
                 {lbl}
               </button>
@@ -488,8 +810,12 @@ function CalendarPageClone({
               <button
                 key={h}
                 type="button"
-                className={hour === h ? 'agent-slot-chip is-selected' : 'agent-slot-chip'}
-                onClick={() => onChangeParam('preferred_hour', h)}
+                className={hour === h && minute === 0 ? 'agent-slot-chip is-selected' : 'agent-slot-chip'}
+                onClick={() => {
+                  onChangeParam('preferred_hour', h);
+                  onChangeParam('preferred_minute', 0);
+                  onChangeParam('start_time', `${String(h).padStart(2, '0')}:00`);
+                }}
               >
                 {String(h).padStart(2, '0')}:00
               </button>
@@ -746,6 +1072,79 @@ function LedgerOrFormPageClone({
             </div>
           ))}
       </div>
+    </div>
+  );
+}
+
+function ResearchOrIntelligenceClone({
+  cloneKind,
+  pageTitle,
+  sectionLabel,
+  merged,
+  summary,
+  steps,
+  activeStepIdx,
+}: {
+  cloneKind: string;
+  pageTitle: string;
+  sectionLabel: string;
+  merged: Record<string, any>;
+  summary: string;
+  steps: ComputerUseStep[];
+  activeStepIdx: number;
+}) {
+  const query = String(merged.query || merged.prompt || sectionLabel || '');
+  const activeStep = steps[Math.min(activeStepIdx, Math.max(0, steps.length - 1))];
+  return (
+    <div className="agent-clone-surface">
+      <div className="agent-clone-surface-head">
+        <div>
+          <span className="agent-clone-kicker">
+            {cloneKind === 'research'
+              ? 'LIVE WEB RESEARCH · PII-SCRUBBED BROWSER'
+              : 'WORKSPACE INTELLIGENCE · LIVE INSPECTION'}
+          </span>
+          <h4>{pageTitle}</h4>
+        </div>
+        <span className="agent-clone-tag">
+          {cloneKind === 'research' ? 'HTTPS Verified' : 'Read-Only Safe'}
+        </span>
+      </div>
+
+      {query && (
+        <div className="agent-cu-searchbar">
+          <span className="agent-cu-searchbar-icon" aria-hidden="true">⌕</span>
+          <span>{query.slice(0, 140)}</span>
+        </div>
+      )}
+
+      {steps.length > 0 && (
+        <ol className="agent-cu-working-feed" style={{ margin: '10px 0' }}>
+          {steps.map((st, idx) => (
+            <li
+              key={st.step_index}
+              className={
+                idx === activeStepIdx
+                  ? 'is-current'
+                  : idx < activeStepIdx
+                    ? 'is-done'
+                    : ''
+              }
+            >
+              <span className="agent-cu-feed-dot" />
+              <span>
+                <strong>{st.label}</strong> — {st.detail}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {(summary || activeStep?.detail) && (
+        <div className="agent-clone-invoice-box" style={{ whiteSpace: 'pre-wrap', lineHeight: 1.55, fontSize: 13 }}>
+          {summary || activeStep?.detail}
+        </div>
+      )}
     </div>
   );
 }

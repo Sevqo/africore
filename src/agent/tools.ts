@@ -430,15 +430,32 @@ function todayDate(tz = 'Africa/Nairobi') {
   return new Date().toLocaleDateString('en-CA', { timeZone: tz });
 }
 
-function futureIso(hoursFromNow = 24, durationMinutes = 45, preferredHour?: number) {
+function futureIso(
+  hoursFromNow = 24,
+  durationMinutes = 45,
+  preferredHour?: number,
+  preferredMinute = 0,
+  startTimeStr?: string,
+) {
+  let hr = preferredHour;
+  let min = Number.isFinite(preferredMinute) ? Math.max(0, Math.min(59, preferredMinute)) : 0;
+  if (typeof startTimeStr === 'string' && /^\d{1,2}:\d{2}$/.test(startTimeStr.trim())) {
+    const [hPart, mPart] = startTimeStr.trim().split(':');
+    const parsedH = Number(hPart);
+    const parsedM = Number(mPart);
+    if (parsedH >= 0 && parsedH <= 23 && parsedM >= 0 && parsedM <= 59) {
+      hr = parsedH;
+      min = parsedM;
+    }
+  }
   const start = new Date(Date.now() + hoursFromNow * 3600_000);
-  if (typeof preferredHour === 'number' && preferredHour >= 0 && preferredHour <= 23) {
-    start.setHours(preferredHour, 0, 0, 0);
+  if (typeof hr === 'number' && hr >= 0 && hr <= 23) {
+    start.setHours(hr, min, 0, 0);
     if (start.getTime() < Date.now() + 10 * 60_000) {
       start.setTime(start.getTime() + 24 * 3600_000);
     }
   } else {
-    start.setMinutes(0, 0, 0);
+    start.setMinutes(min, 0, 0);
   }
   const end = new Date(start.getTime() + durationMinutes * 60_000);
   return { start: start.toISOString(), end: end.toISOString() };
@@ -796,6 +813,8 @@ export async function executeAgentTool(
       Number(params.hours_from_now || 24),
       Number(params.duration_minutes || 45),
       params.preferred_hour !== undefined ? Number(params.preferred_hour) : undefined,
+      params.preferred_minute !== undefined ? Number(params.preferred_minute) : 0,
+      typeof params.start_time === 'string' ? params.start_time : undefined,
     );
     const start = typeof params.start === 'string' && !Number.isNaN(Date.parse(params.start))
       ? params.start

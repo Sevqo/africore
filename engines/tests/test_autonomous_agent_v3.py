@@ -184,6 +184,64 @@ class TestHermesMemoryAndPrivacy(unittest.TestCase):
         self.assertEqual(app_plan["tool"]["id"], "analyze_app")
         self.assertEqual(app_plan["params"]["app_id"], "work")
 
+    def test_intelligent_meeting_title_time_range_and_location_extraction(self):
+        boundary = {
+            "source_workspace_id": "biz-1",
+            "source_kind": "business",
+            "source_name": "Savannah Supplies Ltd",
+            "linked_workspaces": [],
+        }
+        # Exact scenario reported by user: "Weekly checkup from 11 in the morning"
+        p1 = plan_agent_run(
+            {
+                "boundary_input": boundary,
+                "prompt": "Weekly checkup from 11 in the morning",
+                "currency": "KES",
+                "policy": {"autonomy_mode": "supervised", "computer_use_enabled": True},
+                "pending_intent": {
+                    "tool_id": "schedule_meeting",
+                    "original_prompt": "Can you create a new meeting for me",
+                    "collected_params": {"hours_from_now": 24, "duration_minutes": 45, "preferred_hour": 10},
+                },
+            }
+        )
+        self.assertTrue(p1["ok"])
+        self.assertEqual(p1["tool"]["id"], "schedule_meeting")
+        self.assertEqual(p1["params"]["title"], "Weekly Checkup")
+        self.assertEqual(p1["params"]["preferred_hour"], 11)
+        self.assertEqual(p1["params"]["preferred_minute"], 0)
+        self.assertEqual(p1["params"]["start_time"], "11:00")
+        self.assertNotIn("From 11", p1["params"]["title"])
+
+        # Complex range + minutes + location + attendees
+        p2 = plan_agent_run(
+            {
+                "boundary_input": boundary,
+                "prompt": "Schedule client review with Sarah tomorrow from 2:30 to 4 in the afternoon on Google Meet",
+                "currency": "KES",
+                "policy": {"autonomy_mode": "supervised", "computer_use_enabled": True},
+            }
+        )
+        self.assertTrue(p2["ok"])
+        self.assertEqual(p2["params"]["title"], "Client Review with Sarah")
+        self.assertEqual(p2["params"]["preferred_hour"], 14)
+        self.assertEqual(p2["params"]["preferred_minute"], 30)
+        self.assertEqual(p2["params"]["start_time"], "14:30")
+        self.assertEqual(p2["params"]["duration_minutes"], 90)
+        self.assertEqual(p2["params"]["location"], "Google Meet")
+        self.assertIsNotNone(p2["sandbox_clone"])
+        # Read runs also include sandbox_clone for Desktop Computer Use
+        p3 = plan_agent_run(
+            {
+                "boundary_input": boundary,
+                "prompt": "Analyze my business performance",
+                "currency": "KES",
+                "policy": {"autonomy_mode": "supervised", "computer_use_enabled": True},
+            }
+        )
+        self.assertTrue(p3["ok"])
+        self.assertIsNotNone(p3["sandbox_clone"])
+
 
 if __name__ == "__main__":
     unittest.main()

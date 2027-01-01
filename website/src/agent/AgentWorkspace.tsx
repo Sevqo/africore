@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { DataTable } from '../components/DataTable';
-import { ComputerUseStage } from './ComputerUseStage';
+import { SandboxCloneStage } from './SandboxCloneStage';
 import { useMultimodalInput } from './useMultimodalInput';
-import { formatAgentMoney, type AgentDestination } from './computer-use';
+import {
+  formatAgentMoney,
+  type AgentDestination,
+  type SandboxCloneBlueprint,
+} from './computer-use';
 import { roles as allWorkspaceRoles } from '../../../src/platform/roles';
 import type { API } from '../operations/UI';
 import './agent.css';
@@ -108,6 +112,9 @@ export function AgentWorkspace({
   const [subTab, setSubTab] = useState<StudioTab>(initialTab);
   const [overview, setOverview] = useState<any>(null);
   const [prompt, setPrompt] = useState('');
+  const [pendingPrompt, setPendingPrompt] = useState('');
+  const [editingApprovalId, setEditingApprovalId] = useState<string | null>(null);
+  const [editedParams, setEditedParams] = useState<Record<string, any>>({});
   const [activeConvId, setActiveConvId] = useState<string>(() => 'conv_' + crypto.randomUUID());
   const [driveLive, setDriveLive] = useState(true);
   const [selectedRunId, setSelectedRunId] = useState('');
@@ -286,6 +293,8 @@ export function AgentWorkspace({
       clean || (hasImages ? 'Analyze this attached image and suggest the best workspace action' : '');
     if (effectivePrompt.length < 2 || busy) return;
     setBusy(true);
+    setPendingPrompt(effectivePrompt);
+    setPrompt('');
     setError('');
     setNotice('');
     try {
@@ -306,6 +315,7 @@ export function AgentWorkspace({
           currency,
           ...(toolHint ? { tool_hint: toolHint } : {}),
           computer_use: true,
+          stage_in_sandbox: true,
           input_modality: modality,
           attachments: multimodal.attachments,
           conversation_id: activeConvId,
@@ -313,13 +323,14 @@ export function AgentWorkspace({
         },
         { 'Idempotency-Key': crypto.randomUUID() },
       );
-      setPrompt('');
       setUsedVoice(false);
       multimodal.clearAttachments();
+      setEditedParams({});
+      setEditingApprovalId(null);
       setSelectedRunId(run.id);
       setNotice(
         run.status === 'awaiting_approval'
-          ? 'Action planned and paused for your approval.'
+          ? 'Action staged in Computer Use Sandbox — edit fields or approve to execute live.'
           : 'Autonomous run completed.',
       );
       await loadOverview();
@@ -327,16 +338,29 @@ export function AgentWorkspace({
       setError((e as Error).message);
     } finally {
       setBusy(false);
+      setPendingPrompt('');
     }
   }
 
-  async function decideApproval(approvalId: string, decision: 'approve' | 'reject') {
+  async function decideApproval(
+    approvalId: string,
+    decision: 'approve' | 'reject',
+    overrideEdits?: Record<string, any>,
+  ) {
     if (busy) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const res = await api(`/agent/approvals/${approvalId}/decide`, 'POST', { decision, note: '' });
+      const editsToSend = overrideEdits || editedParams;
+      const hasEdits = Object.keys(editsToSend).length > 0;
+      const res = await api(`/agent/approvals/${approvalId}/decide`, 'POST', {
+        decision,
+        note: '',
+        ...(decision === 'approve' && hasEdits ? { edited_params: editsToSend } : {}),
+      });
+      setEditedParams({});
+      setEditingApprovalId(null);
       if (res?.run?.id) setSelectedRunId(res.run.id);
       setNotice(
         decision === 'approve'
@@ -683,38 +707,114 @@ export function AgentWorkspace({
             {pendingApprovals.length > 0 && (
               <div style={{ display: 'grid', gap: 10 }}>
                 <h3>Pending Approvals ({pendingApprovals.length})</h3>
-                {pendingApprovals.map((item: any) => (
-                  <article key={item.id} className="agent-approval-card">
-                    <div className="agent-run-top">
-                      <strong>{item.action_summary}</strong>
-                      <span className="agent-status-chip agent-status-pending">
-                        Approval required
-                      </span>
-                    </div>
-                    <p className="agent-card-muted">
-                      Tool: <code>{item.tool_name}</code> · Target workspace:{' '}
-                      <code>{item.target_workspace_id.slice(0, 8)}</code>
-                    </p>
-                    <div className="agent-approval-actions">
-                      <button
-                        type="button"
-                        className="button"
-                        disabled={busy}
-                        onClick={() => void decideApproval(item.id, 'approve')}
-                      >
-                        Approve & Execute Live
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary-button"
-                        disabled={busy}
-                        onClick={() => void decideApproval(item.id, 'reject')}
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  </article>
-                ))}
+                {pendingApprovals.map((item: any) => {
+                  const fields: any[] = item.payload?.sandbox_clone?.editable_fields || [];
+                  const isEditing = editingApprovalId === item.id;
+                  return (
+                    <article key={item.id} className="agent-approval-card">
+                      <div className="agent-run-top">
+                        <strong>{item.action_summary}</strong>
+                        <span className="agent-status-chip agent-status-pending">
+                          Approval required
+                        </span>
+                      </div>
+                      <p className="agent-card-muted">
+                        Tool: <code>{item.tool_name}</code> · Target workspace:{' '}
+                        <code>{item.target_workspace_id.slice(0, 8)}</code>
+                      </p>
+                      {isEditing && fields.length > 0 && (
+                        <div className="agent-clone-editor-grid" style={{ marginBottom: 10 }}>
+                          {fields.map((field: any) => {
+                            const val =
+                              editedParams[field.key] !== undefined
+                                ? editedParams[field.key]
+                                : field.value;
+                            return (
+                              <label
+                                key={field.key}
+                                className={
+                                  field.type === 'textarea'
+                                    ? 'agent-clone-field agent-clone-field-wide'
+                                    : 'agent-clone-field'
+                                }
+                              >
+                                <span>{field.label}</span>
+                                {field.type === 'textarea' ? (
+                                  <textarea
+                                    rows={2}
+                                    value={String(val ?? '')}
+                                    onChange={(e) =>
+                                      setEditedParams((prev) => ({
+                                        ...prev,
+                                        [field.key]: e.target.value,
+                                      }))
+                                    }
+                                  />
+                                ) : (
+                                  <input
+                                    type={
+                                      field.type === 'number'
+                                        ? 'number'
+                                        : field.type === 'time'
+                                          ? 'time'
+                                          : 'text'
+                                    }
+                                    value={val}
+                                    onChange={(e) =>
+                                      setEditedParams((prev) => ({
+                                        ...prev,
+                                        [field.key]:
+                                          field.type === 'number'
+                                            ? Number(e.target.value)
+                                            : e.target.value,
+                                      }))
+                                    }
+                                  />
+                                )}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                      <div className="agent-approval-actions">
+                        {fields.length > 0 && (
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busy}
+                            onClick={() => {
+                              if (isEditing) {
+                                setEditingApprovalId(null);
+                              } else {
+                                setEditedParams({});
+                                setEditingApprovalId(item.id);
+                                if (item.run_id) setSelectedRunId(item.run_id);
+                              }
+                            }}
+                          >
+                            {isEditing ? 'Close Edit' : 'Edit'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="button"
+                          disabled={busy}
+                          onClick={() => void decideApproval(item.id, 'approve')}
+                        >
+                          {isEditing ? 'Save & Approve Live' : 'Approve & Execute Live'}
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={busy}
+                          onClick={() => void decideApproval(item.id, 'reject')}
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             )}
 
@@ -772,71 +872,174 @@ export function AgentWorkspace({
                   .sort((a: any, b: any) =>
                     String(a.created_at || '').localeCompare(String(b.created_at || '')),
                   );
-                if (!activeConvRuns.length) {
+                if (!activeConvRuns.length && !(busy && pendingPrompt)) {
                   return (
                     <p className="agent-card-muted">
                       New conversation started. Tap a quick action above or type any instruction.
                     </p>
                   );
                 }
-                return activeConvRuns.map((run: any) => (
-                  <article key={run.id} className="agent-run-card">
-                    <div className="agent-run-top">
-                      <span>
-                        <code>{run.tool_name}</code> · {run.credits_used} cr ·{' '}
-                        {new Date(run.created_at).toLocaleTimeString()}
-                      </span>
-                      <span className={`agent-status-chip agent-status-${run.status}`}>
-                        {run.status.replaceAll('_', ' ')}
-                      </span>
-                    </div>
-                    <p className="agent-run-prompt">{run.prompt}</p>
-                    <p className="agent-run-summary">{run.summary}</p>
-                    <div className="agent-approval-actions">
-                      <button
-                        type="button"
-                        className="quiet-button"
-                        onClick={() => setSelectedRunId(run.id)}
-                      >
-                        Watch Computer Use ({run.steps?.length || 0} steps)
-                      </button>
-                      {run.result?.destination && onOpenDestination && (
-                        <button
-                          type="button"
-                          className="secondary-button"
-                          onClick={() => onOpenDestination(run.result.destination)}
-                        >
-                          Open {run.result.destination.tab}{' '}
-                          <Icon name="right" width={14} height={14} />
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                ));
+                return (
+                  <>
+                    {activeConvRuns.map((run: any) => (
+                      <article key={run.id} className="agent-run-card">
+                        <div className="agent-run-top">
+                          <span>
+                            <code>{run.tool_name}</code> · {run.credits_used} cr ·{' '}
+                            {new Date(run.created_at).toLocaleTimeString()}
+                          </span>
+                          <span className={`agent-status-chip agent-status-${run.status}`}>
+                            {run.status.replaceAll('_', ' ')}
+                          </span>
+                        </div>
+                        <p className="agent-run-prompt">{run.prompt}</p>
+                        <p className="agent-run-summary">{run.summary}</p>
+                        <div className="agent-approval-actions">
+                          <button
+                            type="button"
+                            className="quiet-button"
+                            onClick={() => setSelectedRunId(run.id)}
+                          >
+                            Watch Computer Use ({run.steps?.length || 0} steps)
+                          </button>
+                          {run.result?.destination && onOpenDestination && (
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              onClick={() => onOpenDestination(run.result.destination)}
+                            >
+                              Open {run.result.destination.tab}{' '}
+                              <Icon name="right" width={14} height={14} />
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                    {busy && pendingPrompt && (
+                      <article className="agent-working-card" aria-live="polite">
+                        <p className="agent-run-prompt" style={{ margin: 0 }}>
+                          {pendingPrompt}
+                        </p>
+                        <div className="agent-working-row">
+                          <span className="agent-working-dots" aria-hidden="true">
+                            <span />
+                            <span />
+                            <span />
+                          </span>
+                          <span>Agent is working — operating Computer Use on the right…</span>
+                        </div>
+                        <div className="agent-working-shimmer" aria-hidden="true" />
+                      </article>
+                    )}
+                  </>
+                );
               })()}
             </div>
           </div>
 
-          <div style={{ display: 'grid', gap: 14 }}>
-            {selectedRun ? (
-              <ComputerUseStage
-                workspaceId={workspaceId || overview.boundary?.source_workspace_id || ''}
-                steps={selectedRun.steps || []}
-                status={selectedRun.status}
-                destination={selectedRun.result?.destination}
-                driveLive={driveLive}
-                onOpenDestination={onOpenDestination}
-              />
-            ) : (
-              <section className="agent-card">
-                <h3>Live Computer Use Stage</h3>
-                <p className="agent-card-muted">
-                  When you run an instruction, you will watch every navigation, form input, and
-                  verification step live right here—and optionally watch the agent navigate your
-                  workspace in real time.
-                </p>
-              </section>
-            )}
+          <div style={{ display: 'grid', gap: 14, alignContent: 'start' }}>
+            {(() => {
+              if (busy && pendingPrompt) {
+                const workingBp: SandboxCloneBlueprint = {
+                  clone_kind: 'intelligence',
+                  page_title: 'AfriCore Virtual Screen',
+                  section_label: 'Operating workspace tools…',
+                  primary_cta: 'Open in Workspace',
+                  tool_id: 'working',
+                  target_tab: 'Workspace',
+                  currency,
+                  staged_params: { prompt: pendingPrompt },
+                  editable_fields: [],
+                };
+                return (
+                  <SandboxCloneStage
+                    embedded
+                    isWorking
+                    workingPrompt={pendingPrompt}
+                    blueprint={workingBp}
+                    steps={[]}
+                    status="running"
+                    editedParams={{}}
+                    onChangeParam={() => {}}
+                    onPlaybackDone={() => {}}
+                    onDismiss={() => {}}
+                    widthPx={520}
+                    onWidthChange={() => {}}
+                  />
+                );
+              }
+              if (selectedRun) {
+                const linkedApproval = pendingApprovals.find(
+                  (ap: any) => ap.run_id === selectedRun.id || ap.id === selectedRun.result?.approval_id,
+                );
+                const bp: SandboxCloneBlueprint =
+                  selectedRun.result?.sandbox_clone ||
+                  linkedApproval?.payload?.sandbox_clone || {
+                    clone_kind:
+                      selectedRun.tool_name === 'web_research' ||
+                      selectedRun.tool_name === 'read_public_url'
+                        ? 'research'
+                        : 'intelligence',
+                    page_title: `AfriCore ${selectedRun.result?.destination?.tab || 'Intelligence'}`,
+                    section_label: selectedRun.tool_name || 'Workspace Inspection',
+                    primary_cta: 'Open in Workspace',
+                    tool_id: selectedRun.tool_name || 'analyze_business',
+                    target_tab: selectedRun.result?.destination?.tab || 'Overview',
+                    target_app: selectedRun.result?.destination?.app,
+                    currency,
+                    staged_params: {
+                      prompt: selectedRun.prompt || '',
+                      summary: selectedRun.summary || '',
+                    },
+                    editable_fields: [],
+                  };
+                return (
+                  <SandboxCloneStage
+                    embedded
+                    blueprint={bp}
+                    steps={selectedRun.steps || []}
+                    status={selectedRun.status}
+                    editedParams={editedParams}
+                    onChangeParam={(key, val) =>
+                      setEditedParams((prev) => ({ ...prev, [key]: val }))
+                    }
+                    onPlaybackDone={() => {}}
+                    onDismiss={() => setSelectedRunId('')}
+                    widthPx={520}
+                    onWidthChange={() => {}}
+                    approvalId={linkedApproval?.id || null}
+                    busy={busy}
+                    runSummary={selectedRun.summary || ''}
+                    error={error}
+                    onApprove={
+                      linkedApproval
+                        ? () => void decideApproval(linkedApproval.id, 'approve')
+                        : undefined
+                    }
+                    onReject={
+                      linkedApproval
+                        ? () => void decideApproval(linkedApproval.id, 'reject')
+                        : undefined
+                    }
+                    onOpenDestination={
+                      selectedRun.result?.destination && onOpenDestination
+                        ? () => onOpenDestination(selectedRun.result.destination)
+                        : undefined
+                    }
+                  />
+                );
+              }
+              return (
+                <section className="agent-card">
+                  <h3>Live Computer Use Stage</h3>
+                  <p className="agent-card-muted">
+                    Send any instruction on the left to watch the Agent operate AfriCore live in
+                    this split-screen virtual workspace — with cursor tracking, live field entry,
+                    and one-click Edit / Approve controls.
+                  </p>
+                </section>
+              );
+            })()}
 
             <section className="agent-card">
               <h3>Workspace Isolation Guarantee</h3>

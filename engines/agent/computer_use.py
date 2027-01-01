@@ -107,6 +107,60 @@ PAGE_CLONE_MAP: dict[str, dict[str, str]] = {
         "section_label": "Cross-App Live Staging",
         "primary_cta": "Approve & Save Record",
     },
+    "create_document": {
+        "clone_kind": "documents",
+        "page_title": "AfriCore Documents · Vault",
+        "section_label": "Structured Workspace Document",
+        "primary_cta": "Approve & Save Document",
+    },
+    "post_channel_message": {
+        "clone_kind": "notifications",
+        "page_title": "AfriCore Team Chat",
+        "section_label": "Channel Announcement & Update",
+        "primary_cta": "Approve & Post to Channel",
+    },
+    "manage_personal_budget": {
+        "clone_kind": "expenses",
+        "page_title": "Personal Finance · Budgets",
+        "section_label": "Monthly Spending Guardrail",
+        "primary_cta": "Approve & Save Budget",
+    },
+    "update_crm_lead_stage": {
+        "clone_kind": "crm",
+        "page_title": "Customer Relationships · Pipeline",
+        "section_label": "Deal Stage Update",
+        "primary_cta": "Approve & Move Lead",
+    },
+    "web_research": {
+        "clone_kind": "research",
+        "page_title": "AfriCore Web Research Browser",
+        "section_label": "PII-Scrubbed Public Web Lookup",
+        "primary_cta": "Open Research Brief",
+    },
+    "read_public_url": {
+        "clone_kind": "research",
+        "page_title": "AfriCore Web Reader",
+        "section_label": "SSRF-Protected HTTPS Page Reader",
+        "primary_cta": "Open Summary",
+    },
+    "workspace_search": {
+        "clone_kind": "intelligence",
+        "page_title": "AfriCore Universal Workspace Search",
+        "section_label": "Cross-App Live Index",
+        "primary_cta": "Open Workspace",
+    },
+    "analyze_business": {
+        "clone_kind": "intelligence",
+        "page_title": "AfriCore Business Intelligence",
+        "section_label": "Live Financial & Operational Telemetry",
+        "primary_cta": "Open Intelligence",
+    },
+    "analyze_personal_finances": {
+        "clone_kind": "intelligence",
+        "page_title": "AfriCore Personal Overview",
+        "section_label": "Income, Spending & Budgets",
+        "primary_cta": "Open Overview",
+    },
 }
 
 
@@ -129,9 +183,12 @@ def build_sandbox_clone_blueprint(
     editable_fields: list[dict[str, Any]] = []
     tid = tool["id"]
     if tid == "schedule_meeting":
+        hr_val = int(params.get("preferred_hour") if params.get("preferred_hour") is not None else 10)
+        min_val = int(params.get("preferred_minute") or 0)
+        start_time_val = str(params.get("start_time") or f"{hr_val:02d}:{min_val:02d}")
         editable_fields = [
             {"key": "title", "label": "Meeting title", "type": "text", "value": str(params.get("title") or "Team Strategy Sync")},
-            {"key": "preferred_hour", "label": "Start hour (0–23)", "type": "number", "value": int(params.get("preferred_hour") if params.get("preferred_hour") is not None else 10)},
+            {"key": "start_time", "label": "Start time (HH:MM)", "type": "time", "value": start_time_val},
             {"key": "duration_minutes", "label": "Duration (min)", "type": "number", "value": int(params.get("duration_minutes") or 45)},
             {"key": "location", "label": "Location / Room", "type": "text", "value": str(params.get("location") or "Workspace Meeting Room")},
             {"key": "description", "label": "Agenda & notes", "type": "textarea", "value": str(params.get("description") or "")},
@@ -178,6 +235,27 @@ def build_sandbox_clone_blueprint(
             {"key": "suite_app", "label": "Target suite app", "type": "text", "value": str(params.get("suite_app") or "knowledge_learning")},
             {"key": "name", "label": "Name / Title", "type": "text", "value": str(params.get("name") or params.get("title") or "New Record")},
             {"key": "content", "label": "Details / Content", "type": "textarea", "value": str(params.get("content") or "")},
+        ]
+    elif tid == "create_document":
+        editable_fields = [
+            {"key": "title", "label": "Document title", "type": "text", "value": str(params.get("title") or "Workspace Note")},
+            {"key": "content", "label": "Document content", "type": "textarea", "value": str(params.get("content") or params.get("body") or "")},
+        ]
+    elif tid == "post_channel_message":
+        editable_fields = [
+            {"key": "channel", "label": "Target channel", "type": "text", "value": str(params.get("channel") or "general")},
+            {"key": "body", "label": "Message", "type": "textarea", "value": str(params.get("body") or params.get("message") or "")},
+        ]
+    elif tid == "manage_personal_budget":
+        editable_fields = [
+            {"key": "category", "label": "Budget category", "type": "text", "value": str(params.get("category") or "Groceries")},
+            {"key": "limit_minor", "label": f"Limit ({currency} minor)", "type": "number", "value": int(params.get("limit_minor") or 1500000)},
+            {"key": "period", "label": "Period (monthly/weekly/yearly)", "type": "text", "value": str(params.get("period") or "monthly")},
+        ]
+    elif tid == "update_crm_lead_stage":
+        editable_fields = [
+            {"key": "lead_query", "label": "Lead name", "type": "text", "value": str(params.get("lead_query") or "")},
+            {"key": "stage", "label": "Target stage", "type": "text", "value": str(params.get("stage") or "qualified")},
         ]
     elif tid == "create_crm_lead":
         editable_fields = [
