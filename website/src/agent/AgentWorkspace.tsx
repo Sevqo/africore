@@ -8,7 +8,7 @@ import { roles as allWorkspaceRoles } from '../../../src/platform/roles';
 import type { API } from '../operations/UI';
 import './agent.css';
 
-type StudioTab = 'command' | 'routines' | 'permissions' | 'billing' | 'memory';
+type StudioTab = 'command' | 'routines' | 'permissions' | 'provider' | 'billing' | 'memory';
 
 const QUICK_PROMPTS: Record<'business' | 'personal' | 'developer', string[]> = {
   business: [
@@ -138,6 +138,15 @@ export function AgentWorkspace({
   // Agent username/identity form state
   const [agentHandleDraft, setAgentHandleDraft] = useState('');
   const [agentNameDraft, setAgentNameDraft] = useState('');
+  // Hermes-Portal LLM Provider / BYOK settings state
+  const [providerId, setProviderId] = useState('africore_portal');
+  const [providerModel, setProviderModel] = useState('gpt-4.1-mini');
+  const [providerBaseUrl, setProviderBaseUrl] = useState('');
+  const [providerApiKey, setProviderApiKey] = useState('');
+  const [providerMaxTurns, setProviderMaxTurns] = useState(5);
+  const [providerFallback, setProviderFallback] = useState(true);
+  const [testingProvider, setTestingProvider] = useState(false);
+  const [providerTestResult, setProviderTestResult] = useState<any>(null);
 
   const alive = useRef(true);
   const initializedConv = useRef(false);
@@ -176,6 +185,13 @@ export function AgentWorkspace({
       if (data.policy?.agent_display_name) {
         setAgentNameDraft(data.policy.agent_display_name);
       }
+      if (data.provider) {
+        setProviderId(data.provider.provider || 'africore_portal');
+        setProviderModel(data.provider.model || 'gpt-4.1-mini');
+        setProviderBaseUrl(data.provider.base_url || '');
+        setProviderMaxTurns(Number(data.provider.max_turns || 5));
+        setProviderFallback(data.provider.fallback_to_deterministic !== false);
+      }
       if (data.billing?.monthly_spend_cap_minor !== undefined) {
         setCapInput(
           data.billing.monthly_spend_cap_minor === null
@@ -185,6 +201,71 @@ export function AgentWorkspace({
       }
     } catch (e) {
       if (alive.current) setError((e as Error).message);
+    }
+  }
+
+  async function saveProvider(clearKey = false) {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    setProviderTestResult(null);
+    try {
+      const payload: Record<string, unknown> = {
+        provider: providerId,
+        model: providerModel.trim() || undefined,
+        max_turns: providerMaxTurns,
+        fallback_to_deterministic: providerFallback,
+      };
+      if (providerId === 'local_openai') {
+        payload.base_url = providerBaseUrl.trim();
+      }
+      if (clearKey) {
+        payload.clear_api_key = true;
+      } else if (providerApiKey.trim()) {
+        payload.api_key = providerApiKey.trim();
+      }
+      await api('/agent/provider', 'PUT', payload);
+      setProviderApiKey('');
+      setNotice(
+        clearKey
+          ? 'Saved API key cleared.'
+          : 'Saved Model & API Key settings. Keys are encrypted at rest.',
+      );
+      await loadOverview();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runProviderSmokeTest() {
+    setTestingProvider(true);
+    setError('');
+    setProviderTestResult(null);
+    try {
+      const res = await api('/agent/provider/test', 'POST', {});
+      setProviderTestResult(res);
+      await loadOverview();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setTestingProvider(false);
+    }
+  }
+
+  async function purchaseTopUpPack(packId: string) {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api('/agent/billing/topup', 'POST', { pack_id: packId });
+      setNotice('Agent credit top-up pack added to your workspace pool.');
+      await loadOverview();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -392,12 +473,25 @@ export function AgentWorkspace({
                 ? 'Business Sandboxed'
                 : 'Personal + Dev Scope · Business Blocked')}
           </span>
+          {overview?.provider && (
+            <button
+              type="button"
+              className="agent-credits-pill"
+              onClick={() => setSubTab('provider')}
+              title="Configure LLM Provider or API Key (BYOK / Local)"
+            >
+              <Icon name="settings" width={14} height={14} />
+              {overview.provider.billing_mode === 'byok_zero_credits'
+                ? `${overview.provider.provider} · ${overview.provider.model} (BYOK · 0 cr)`
+                : `Portal · ${overview.provider.model}`}
+            </button>
+          )}
           {billing && (
             <button
               type="button"
               className="agent-credits-pill"
               onClick={() => setSubTab('billing')}
-              title="Open separate Agent Billing"
+              title="Open separate Agent Billing & Top-Ups"
             >
               <Icon name="bolt" width={14} height={14} />
               {billing.credits_remaining} / {billing.total_credits_pool} Agent Credits
@@ -412,7 +506,8 @@ export function AgentWorkspace({
             ['command', 'Command & Computer Use', pendingApprovals.length],
             ['routines', 'Routines', overview?.routines?.length || 0],
             ['permissions', 'Permissions & Sandbox', 0],
-            ['billing', 'Agent Billing (Separate)', 0],
+            ['provider', 'Model & API Keys', 0],
+            ['billing', 'Credits & Top-Ups', 0],
             ['memory', 'Workspace Memory', overview?.memory?.length || 0],
           ] as [StudioTab, string, number][]
         ).map(([id, label, count]) => (
@@ -1164,6 +1259,201 @@ export function AgentWorkspace({
         </div>
       )}
 
+      {overview && subTab === 'provider' && (
+        <div style={{ display: 'grid', gap: 16 }}>
+          <section className="agent-card">
+            <div className="agent-run-top">
+              <div>
+                <span className="eyebrow">HERMES PORTAL MODEL ROUTING · BYOK / LOCAL LLM / MANAGED CREDITS</span>
+                <h3>Model &amp; API Key Configuration</h3>
+              </div>
+              <span className="agent-credits-pill">
+                {overview.provider?.billing_mode === 'byok_zero_credits'
+                  ? 'BYOK / Local · 0 Platform Credits'
+                  : 'AfriCore Portal · Managed Credits'}
+              </span>
+            </div>
+            <p className="agent-card-muted">
+              Plug in your own API key (OpenAI, Anthropic Claude, Google Gemini, OpenRouter, DeepSeek)
+              or point to a Local LLM (Ollama, LM Studio, vLLM) for <strong>0 AfriCore platform credits</strong>.
+              Or leave it on <strong>AfriCore Portal</strong> to use your workspace credit subscription and top-ups with zero API key setup.
+            </p>
+
+            <div className="agent-plan-grid" style={{ marginTop: 12 }}>
+              {(overview.provider?.providers || []).map((p: any) => {
+                const selected = providerId === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={selected ? 'agent-plan-card agent-plan-active' : 'agent-plan-card'}
+                    style={{ textAlign: 'left', cursor: 'pointer' }}
+                    onClick={() => {
+                      setProviderId(p.id);
+                      setProviderModel(p.default_model || '');
+                      setProviderBaseUrl(p.default_base_url || '');
+                      setProviderTestResult(null);
+                    }}
+                  >
+                    <strong>{p.label}</strong>
+                    <p className="agent-card-muted" style={{ margin: '4px 0 6px' }}>
+                      {p.tagline}
+                    </p>
+                    <small style={{ color: p.billing_mode === 'byok_zero_credits' ? '#166534' : '#475569', fontWeight: 600 }}>
+                      {p.billing_mode === 'byok_zero_credits'
+                        ? '0 platform credits / run'
+                        : 'Uses Agent Credit Pool'}
+                    </small>
+                  </button>
+                );
+              })}
+            </div>
+
+            {(() => {
+              const activeDef =
+                (overview.provider?.providers || []).find((p: any) => p.id === providerId) || null;
+              return (
+                <form
+                  style={{ display: 'grid', gap: 12, marginTop: 16 }}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void saveProvider(false);
+                  }}
+                >
+                  <div className="agent-boundary-grid">
+                    <label className="agent-boundary-box" style={{ display: 'grid', gap: 6 }}>
+                      <strong>Model ID</strong>
+                      <input
+                        type="text"
+                        value={providerModel}
+                        disabled={!overview.can_manage_policy || busy}
+                        onChange={(e) => setProviderModel(e.target.value)}
+                        placeholder={activeDef?.default_model || 'gpt-4.1-mini'}
+                      />
+                      {activeDef?.suggested_models?.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                          {activeDef.suggested_models.map((m: string) => (
+                            <button
+                              key={m}
+                              type="button"
+                              className="agent-quick-chip"
+                              disabled={!overview.can_manage_policy || busy}
+                              onClick={() => setProviderModel(m)}
+                            >
+                              {m}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </label>
+
+                    <div className="agent-boundary-box" style={{ display: 'grid', gap: 8 }}>
+                      {activeDef?.supports_custom_base_url && (
+                        <label style={{ display: 'grid', gap: 4 }}>
+                          <strong>Local / OpenAI-Compatible Base URL</strong>
+                          <input
+                            type="url"
+                            value={providerBaseUrl}
+                            disabled={!overview.can_manage_policy || busy}
+                            onChange={(e) => setProviderBaseUrl(e.target.value)}
+                            placeholder="http://127.0.0.1:11434/v1"
+                          />
+                        </label>
+                      )}
+                      {providerId !== 'africore_portal' && (
+                        <label style={{ display: 'grid', gap: 4 }}>
+                          <strong>
+                            {activeDef?.requires_api_key ? 'API Key (Encrypted at Rest)' : 'Optional API Key'}
+                          </strong>
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            value={providerApiKey}
+                            disabled={!overview.can_manage_policy || busy}
+                            onChange={(e) => setProviderApiKey(e.target.value)}
+                            placeholder={
+                              overview.provider?.has_api_key && overview.provider?.provider === providerId
+                                ? `Saved (${overview.provider.api_key_hint}) — leave blank to keep`
+                                : 'Paste provider API key…'
+                            }
+                          />
+                          <small className="agent-card-muted">
+                            {activeDef?.docs_hint || 'Keys are encrypted with workspace-bound AES-256-GCM and never returned in plaintext.'}
+                          </small>
+                        </label>
+                      )}
+                      <label style={{ display: 'grid', gap: 4 }}>
+                        <strong>Max Tool Steps per Request (1–8)</strong>
+                        <select
+                          value={providerMaxTurns}
+                          disabled={!overview.can_manage_policy || busy}
+                          onChange={(e) => setProviderMaxTurns(Number(e.target.value))}
+                        >
+                          {[2, 3, 4, 5, 6, 8].map((n) => (
+                            <option key={n} value={n}>
+                              Up to {n} chained tool steps
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="agent-toggle-label">
+                        <input
+                          type="checkbox"
+                          checked={providerFallback}
+                          disabled={!overview.can_manage_policy || busy}
+                          onChange={(e) => setProviderFallback(e.target.checked)}
+                        />
+                        Fall back to built-in workspace engine if external LLM is unreachable
+                      </label>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                    <button
+                      type="submit"
+                      className="button"
+                      disabled={!overview.can_manage_policy || busy}
+                    >
+                      Save Model &amp; Key Settings
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={!overview.can_manage_policy || testingProvider || busy}
+                      onClick={() => void runProviderSmokeTest()}
+                    >
+                      {testingProvider ? 'Testing connection…' : 'Test Connection'}
+                    </button>
+                    {overview.provider?.has_api_key && overview.can_manage_policy && (
+                      <button
+                        type="button"
+                        className="quiet-button"
+                        disabled={busy}
+                        onClick={() => void saveProvider(true)}
+                      >
+                        Clear Saved API Key
+                      </button>
+                    )}
+                  </div>
+
+                  {providerTestResult && (
+                    <div
+                      className={providerTestResult.ok ? 'alert one-time' : 'alert error'}
+                      role="status"
+                    >
+                      <strong>
+                        {providerTestResult.ok ? 'Connection OK' : 'Connection Diagnostic'} ({providerTestResult.latency_ms}ms):
+                      </strong>{' '}
+                      {providerTestResult.diagnostic}
+                    </div>
+                  )}
+                </form>
+              );
+            })()}
+          </section>
+        </div>
+      )}
+
       {overview && subTab === 'billing' && billing && (
         <div style={{ display: 'grid', gap: 16 }}>
           <section className="agent-card">
@@ -1177,7 +1467,19 @@ export function AgentWorkspace({
                 KSh 0.00 (Evaluation)
               </span>
             </div>
-            <p className="agent-card-muted">{billing.policy_note}</p>
+            <p className="agent-card-muted">
+              {billing.policy_note}{' '}
+              <strong>Have your own API key or Local LLM?</strong>{' '}
+              <button
+                type="button"
+                className="quiet-button"
+                style={{ padding: '0 4px', textDecoration: 'underline', minHeight: 0 }}
+                onClick={() => setSubTab('provider')}
+              >
+                Switch to BYOK / Local LLM for 0 platform credits
+              </button>
+              .
+            </p>
 
             <div className="agent-meter-bar" role="progressbar" aria-valuenow={billing.credits_used} aria-valuemax={billing.total_credits_pool}>
               <div
@@ -1191,7 +1493,7 @@ export function AgentWorkspace({
               <span>
                 Used: <strong>{billing.credits_used} credits</strong> · Remaining:{' '}
                 <strong>{billing.credits_remaining} credits</strong> (Pool: {billing.included_credits}{' '}
-                plan + {billing.bonus_credits} bonus)
+                plan + {billing.bonus_credits} bonus/top-up)
               </span>
               <span>
                 Overage: {billing.overage_credits} cr @{' '}
@@ -1223,6 +1525,38 @@ export function AgentWorkspace({
                   </article>
                 );
               })}
+            </div>
+
+            <div style={{ marginTop: 18 }}>
+              <h4 style={{ margin: '0 0 8px' }}>Instant Credit Top-Up Packs (When Credits Deplete)</h4>
+              <div className="agent-plan-grid">
+                {(
+                  billing.topup_packs || [
+                    { id: 'pack_100', label: 'Boost 100', credits: 100, price_minor: 50000, currency: 'KES', unit_label: 'KSh 5 / credit', tagline: 'Quick top-up when monthly credits run low' },
+                    { id: 'pack_300', label: 'Operations 300', credits: 300, price_minor: 120000, currency: 'KES', unit_label: 'KSh 4 / credit', tagline: 'Best for daily research, summaries, and approvals' },
+                    { id: 'pack_1000', label: 'Scale 1,000', credits: 1000, price_minor: 320000, currency: 'KES', unit_label: 'KSh 3.20 / credit', tagline: 'High-volume autonomous routines and multi-tool workflows' },
+                  ]
+                ).map((pack: any) => (
+                  <article key={pack.id} className="agent-plan-card">
+                    <strong>
+                      {pack.label} (+{pack.credits} credits)
+                    </strong>
+                    <div>
+                      <strong>{formatAgentMoney(pack.price_minor, pack.currency)}</strong>{' '}
+                      <small className="agent-card-muted">({pack.unit_label})</small>
+                    </div>
+                    <p className="agent-card-muted">{pack.tagline}</p>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={!overview.can_manage_policy || busy}
+                      onClick={() => void purchaseTopUpPack(pack.id)}
+                    >
+                      + Top Up {pack.credits} Credits
+                    </button>
+                  </article>
+                ))}
+              </div>
             </div>
 
             <div className="agent-boundary-grid">

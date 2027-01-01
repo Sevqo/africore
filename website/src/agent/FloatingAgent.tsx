@@ -306,7 +306,11 @@ export function FloatingAgent({
               </div>
               <span>
                 {isolationLabel}
-                {typeof creditsRemaining === 'number' ? ` · ${creditsRemaining} cr` : ''}
+                {overview?.provider?.billing_mode === 'byok_zero_credits'
+                  ? ` · ${overview.provider.model || overview.provider.provider} (BYOK · 0 cr)`
+                  : typeof creditsRemaining === 'number'
+                    ? ` · ${creditsRemaining} cr`
+                    : ''}
               </span>
             </div>
             <div className="agent-float-header-actions">

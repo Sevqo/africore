@@ -151,3 +151,31 @@ export const agentMemoryPatchInput = z
     content: z.string().trim().min(3).max(800),
   })
   .strict();
+
+export const agentProviderUpdateInput = z
+  .object({
+    provider: z.enum([
+      'africore_portal',
+      'openai',
+      'anthropic',
+      'gemini',
+      'openrouter',
+      'deepseek',
+      'local_openai',
+    ]),
+    model: z.string().trim().min(1).max(120).optional(),
+    base_url: z.string().trim().max(300).optional(),
+    api_key: z.string().trim().min(4).max(300).optional(),
+    clear_api_key: z.boolean().optional(),
+    max_turns: z.number().int().min(1).max(8).optional(),
+    temperature: z.number().min(0).max(1).optional(),
+    fallback_to_deterministic: z.boolean().optional(),
+  })
+  .strict();
+
+export const agentTopUpInput = z
+  .object({
+    pack_id: z.enum(['pack_100', 'pack_300', 'pack_1000']),
+    reason: z.string().trim().min(2).max(200).optional(),
+  })
+  .strict();

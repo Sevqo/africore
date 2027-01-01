@@ -729,6 +729,37 @@ export async function transport(path: string, options: RequestInit = {}): Promis
         monthly_spend_cap_minor: 250000,
         hard_stop: true,
         ledger: [],
+        topup_packs: [
+          {
+            id: 'pack_100',
+            label: 'Boost 100',
+            credits: 100,
+            price_minor: 50000,
+            currency: 'KES',
+            unit_label: 'KSh 5 / credit',
+            tagline: 'Quick top-up when monthly credits run low',
+          },
+          {
+            id: 'pack_300',
+            label: 'Operations 300',
+            credits: 300,
+            price_minor: 120000,
+            currency: 'KES',
+            unit_label: 'KSh 4 / credit',
+            tagline: 'Best for daily research, summaries, and approvals',
+          },
+          {
+            id: 'pack_1000',
+            label: 'Scale 1,000',
+            credits: 1000,
+            price_minor: 320000,
+            currency: 'KES',
+            unit_label: 'KSh 3.20 / credit',
+            tagline: 'High-volume autonomous routines and multi-tool workflows',
+          },
+        ],
+        byok_zero_credit_policy:
+          'Connecting your own LLM API key (OpenAI, Claude, Gemini, OpenRouter, DeepSeek) or Local LLM uses 0 AfriCore platform credits.',
         policy_note: 'Browser demo Agent Credit Wallet (separate from workspace ERP billing).',
       },
       runs: [],
@@ -737,6 +768,42 @@ export async function transport(path: string, options: RequestInit = {}): Promis
       memory: [],
     };
     const ag = state['/agent'];
+    if (!ag.billing.topup_packs) {
+      ag.billing.topup_packs = [
+        { id: 'pack_100', label: 'Boost 100', credits: 100, price_minor: 50000, currency: 'KES', unit_label: 'KSh 5 / credit', tagline: 'Quick top-up when monthly credits run low' },
+        { id: 'pack_300', label: 'Operations 300', credits: 300, price_minor: 120000, currency: 'KES', unit_label: 'KSh 4 / credit', tagline: 'Best for daily research, summaries, and approvals' },
+        { id: 'pack_1000', label: 'Scale 1,000', credits: 1000, price_minor: 320000, currency: 'KES', unit_label: 'KSh 3.20 / credit', tagline: 'High-volume autonomous routines and multi-tool workflows' },
+      ];
+    }
+    if (!ag.provider) {
+      ag.provider = {
+        provider: 'africore_portal',
+        provider_label: 'AfriCore Portal (Managed Credits)',
+        model: 'gpt-4.1-mini',
+        base_url: '',
+        has_api_key: false,
+        api_key_hint: '',
+        billing_mode: 'platform_credits',
+        live_llm_ready: false,
+        platform_llm_available: false,
+        max_turns: 5,
+        temperature: 0.2,
+        fallback_to_deterministic: true,
+        last_tested_at: null,
+        last_test_status: 'untested',
+        last_test_message: '',
+        updated_at: null,
+        providers: [
+          { id: 'africore_portal', label: 'AfriCore Portal (Managed Credits)', tagline: 'Zero API key setup. Uses subscription credits and top-up packs.', requires_api_key: false, supports_custom_base_url: false, default_base_url: '', default_model: 'gpt-4.1-mini', suggested_models: ['gpt-4.1-mini', 'gpt-4o-mini', 'claude-sonnet-4-20250514', 'gemini-2.5-flash'], billing_mode: 'platform_credits', docs_hint: 'Managed credits mode.' },
+          { id: 'openai', label: 'OpenAI (BYOK)', tagline: 'Bring your own OpenAI API key. 0 platform credits.', requires_api_key: true, supports_custom_base_url: false, default_base_url: 'https://api.openai.com/v1', default_model: 'gpt-4.1-mini', suggested_models: ['gpt-4.1-mini', 'gpt-4.1', 'gpt-4o-mini', 'o4-mini'], billing_mode: 'byok_zero_credits', docs_hint: 'platform.openai.com/api-keys' },
+          { id: 'anthropic', label: 'Anthropic Claude (BYOK)', tagline: 'Bring your own Claude key. 0 platform credits.', requires_api_key: true, supports_custom_base_url: false, default_base_url: 'https://api.anthropic.com/v1', default_model: 'claude-sonnet-4-20250514', suggested_models: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-latest', 'claude-3-5-haiku-latest'], billing_mode: 'byok_zero_credits', docs_hint: 'console.anthropic.com' },
+          { id: 'gemini', label: 'Google Gemini (BYOK)', tagline: 'Bring your own Google AI Studio key. 0 platform credits.', requires_api_key: true, supports_custom_base_url: false, default_base_url: 'https://generativelanguage.googleapis.com/v1beta', default_model: 'gemini-2.5-flash', suggested_models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'], billing_mode: 'byok_zero_credits', docs_hint: 'aistudio.google.com/apikey' },
+          { id: 'openrouter', label: 'OpenRouter (BYOK · 200+ Models)', tagline: 'Route across 200+ models with one key. 0 platform credits.', requires_api_key: true, supports_custom_base_url: false, default_base_url: 'https://openrouter.ai/api/v1', default_model: 'openai/gpt-4.1-mini', suggested_models: ['openai/gpt-4.1-mini', 'anthropic/claude-sonnet-4', 'google/gemini-2.5-flash'], billing_mode: 'byok_zero_credits', docs_hint: 'openrouter.ai/keys' },
+          { id: 'deepseek', label: 'DeepSeek (BYOK)', tagline: 'Low-cost DeepSeek models via BYOK. 0 platform credits.', requires_api_key: true, supports_custom_base_url: false, default_base_url: 'https://api.deepseek.com/v1', default_model: 'deepseek-chat', suggested_models: ['deepseek-chat', 'deepseek-reasoner'], billing_mode: 'byok_zero_credits', docs_hint: 'platform.deepseek.com' },
+          { id: 'local_openai', label: 'Local / Custom LLM (Ollama, LM Studio, vLLM)', tagline: 'Any OpenAI-compatible local/self-hosted endpoint. 0 platform credits.', requires_api_key: false, supports_custom_base_url: true, default_base_url: 'http://127.0.0.1:11434/v1', default_model: 'llama3.2', suggested_models: ['llama3.2', 'qwen2.5:14b', 'mistral', 'gemma3'], billing_mode: 'byok_zero_credits', docs_hint: 'Local Ollama/LM Studio endpoint.' },
+        ],
+      };
+    }
     const buildOverview = () => ({
       agent_name: 'AfriCore Agent',
       workspace_kind: 'business',
@@ -757,9 +824,13 @@ export async function transport(path: string, options: RequestInit = {}): Promis
         isolation_label: 'Business Sandboxed',
       },
       policy: ag.policy,
+      provider: ag.provider,
       billing: ag.billing,
       tools: [
         { id: 'analyze_business', name: 'Analyze business performance', description: 'Executive business health brief.', access_kind: 'read', credit_cost: 1, permission: ag.policy.permissions.analyze_business || 'autonomous' },
+        { id: 'workspace_search', name: 'Universal workspace search', description: 'Search across records in this workspace.', access_kind: 'read', credit_cost: 1, permission: ag.policy.permissions.workspace_search || 'autonomous' },
+        { id: 'summarize_workspace_item', name: 'Summarize workspace records', description: 'Generate concise summaries of workspace records.', access_kind: 'read', credit_cost: 1, permission: ag.policy.permissions.summarize_workspace_item || 'autonomous' },
+        { id: 'web_research', name: 'Live public web research', description: 'Search public web knowledge with PII scrubbing.', access_kind: 'read', credit_cost: 1, permission: ag.policy.permissions.web_research || 'autonomous' },
         { id: 'schedule_meeting', name: 'Schedule meeting', description: 'Create a calendar event.', access_kind: 'write', credit_cost: 3, permission: ag.policy.permissions.schedule_meeting || 'approval_required' },
         { id: 'create_project', name: 'Set up project & starter tasks', description: 'Create a workspace project.', access_kind: 'write', credit_cost: 3, permission: ag.policy.permissions.create_project || 'approval_required' },
         { id: 'create_crm_lead', name: 'Create CRM lead', description: 'Log a CRM opportunity.', access_kind: 'write', credit_cost: 3, permission: ag.policy.permissions.create_crm_lead || 'approval_required' },
@@ -787,10 +858,19 @@ export async function transport(path: string, options: RequestInit = {}): Promis
       const cloneKind = toolName === 'schedule_meeting' ? 'calendar' : toolName === 'create_project' ? 'work' : toolName === 'create_crm_lead' ? 'crm' : 'intelligence';
       const pageTitle = toolName === 'schedule_meeting' ? 'AfriCore Calendar' : toolName === 'create_project' ? 'AfriCore Work · Projects' : toolName === 'create_crm_lead' ? 'Customer Relationships · Pipeline' : 'Intelligence';
       const shouldStage = isWrite && (input.stage_in_sandbox || perm === 'approval_required');
-      const credits = shouldStage ? 1 : isWrite ? 5 : 1;
+      const isByok = ag.provider?.billing_mode === 'byok_zero_credits';
+      const credits = isByok ? 0 : shouldStage ? 1 : isWrite ? 5 : 1;
       ag.billing.credits_used += credits;
       ag.billing.credits_remaining = Math.max(0, ag.billing.total_credits_pool - ag.billing.credits_used);
-      ag.billing.ledger.unshift({ id: id(), entry_type: isWrite ? 'computer_use_session' : 'analysis_read', credits_delta: -credits, estimated_minor: 0, currency: 'KES', reason: `Demo run: ${toolName}`, created_at: now() });
+      ag.billing.ledger.unshift({
+        id: id(),
+        entry_type: isByok ? 'byok_zero_credits' : isWrite ? 'computer_use_session' : 'analysis_read',
+        credits_delta: -credits,
+        estimated_minor: 0,
+        currency: 'KES',
+        reason: isByok ? `BYOK demo run (${ag.provider.provider}): ${toolName}` : `Demo run: ${toolName}`,
+        created_at: now(),
+      });
       const approvalId = shouldStage ? id() : null;
       const sandboxClone = isWrite
         ? {
@@ -877,10 +957,79 @@ export async function transport(path: string, options: RequestInit = {}): Promis
       ag.billing.credits_remaining = Math.max(0, ag.billing.total_credits_pool - ag.billing.credits_used);
       return finish(ag.billing);
     }
+    if (route === '/agent/billing/topup' && method === 'POST') {
+      const packCredits: Record<string, number> = { pack_100: 100, pack_300: 300, pack_1000: 1000 };
+      const added = packCredits[String(input.pack_id || 'pack_100')] || 100;
+      ag.billing.bonus_credits += added;
+      ag.billing.total_credits_pool = ag.billing.included_credits + ag.billing.bonus_credits;
+      ag.billing.credits_remaining = Math.max(0, ag.billing.total_credits_pool - ag.billing.credits_used);
+      ag.billing.ledger.unshift({
+        id: id(),
+        entry_type: 'credit_topup_pack',
+        credits_delta: added,
+        estimated_minor: 0,
+        currency: 'KES',
+        reason: `Demo top-up pack (+${added} credits)`,
+        created_at: now(),
+      });
+      return finish(ag.billing);
+    }
+    if (route === '/agent/provider' && method === 'GET') return finish(ag.provider);
+    if (route === '/agent/provider' && method === 'PUT') {
+      const def = ag.provider.providers.find((p: any) => p.id === input.provider) || ag.provider.providers[0];
+      ag.provider.provider = def.id;
+      ag.provider.provider_label = def.label;
+      ag.provider.model = String(input.model || def.default_model);
+      ag.provider.base_url = def.supports_custom_base_url ? String(input.base_url || def.default_base_url) : def.default_base_url;
+      if (input.clear_api_key) {
+        ag.provider.has_api_key = false;
+        ag.provider.api_key_hint = '';
+      } else if (input.api_key) {
+        const k = String(input.api_key);
+        ag.provider.has_api_key = true;
+        ag.provider.api_key_hint = k.length > 8 ? `${k.slice(0, 4)}…${k.slice(-4)}` : '••••';
+      }
+      ag.provider.max_turns = Number(input.max_turns || ag.provider.max_turns || 5);
+      ag.provider.fallback_to_deterministic = input.fallback_to_deterministic !== false;
+      ag.provider.billing_mode = def.id === 'africore_portal' ? 'platform_credits' : 'byok_zero_credits';
+      ag.provider.live_llm_ready = def.id !== 'africore_portal' && (!def.requires_api_key || ag.provider.has_api_key);
+      ag.provider.updated_at = now();
+      return finish(ag.provider);
+    }
+    if (route === '/agent/provider/test' && method === 'POST') {
+      return finish({
+        ok: true,
+        provider: ag.provider.provider,
+        model: ag.provider.model,
+        billing_mode: ag.provider.billing_mode,
+        latency_ms: 42,
+        reply_preview: 'OK (browser demo simulation)',
+        diagnostic: `Browser demo check passed for ${ag.provider.provider} (${ag.provider.model}).`,
+        tested_at: now(),
+      });
+    }
     if (route === '/agent/routines' && method === 'POST') {
-      const item = { id: id(), ...input, enabled: true, created_at: now() };
+      const item = { id: id(), ...input, enabled: input.enabled !== false, created_at: now() };
       ag.routines.unshift(item);
       return finish(item, 201);
+    }
+    if (/^\/agent\/routines\/[^/]+$/.test(route) && method === 'PATCH') {
+      const rid = route.split('/')[3];
+      const rt = ag.routines.find((r: any) => r.id === rid);
+      if (rt) {
+        Object.assign(rt, input);
+        return finish(rt);
+      }
+    }
+    if (/^\/agent\/routines\/[^/]+$/.test(route) && method === 'DELETE') {
+      const rid = route.split('/')[3];
+      ag.routines = ag.routines.filter((r: any) => r.id !== rid);
+      return finish({ deleted: true, id: rid });
+    }
+    if (/^\/agent\/routines\/[^/]+\/run$/.test(route) && method === 'POST') {
+      const rid = route.split('/')[3];
+      const rt = ag.routines.find((r: any) => r.id === rid);
+      return finish({ ok: true, routine_id: rid, summary: `Executed "${rt?.name || 'Routine'}" in browser demo.` });
     }
     if (route === '/agent/memory' && method === 'POST') {
       const item = { id: id(), ...input, created_at: now() };

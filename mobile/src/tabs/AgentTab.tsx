@@ -6,16 +6,22 @@ import {
   Check,
   ChevronLeft,
   Clock,
+  Cpu,
+  KeyRound,
   Lock,
   MessageSquare,
   MessageSquarePlus,
   MessagesSquare,
+  Pause,
   Play,
   Plus,
   ShieldAlert,
+  ShieldCheck,
   Sliders,
+  Trash2,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react';
 import type { OrgApi } from '../lib/api';
 import { formatRelativeTime } from '../lib/format';
@@ -48,12 +54,26 @@ const ALL_ROLES = [
   'viewer',
 ];
 
-const STARTER_PROMPTS = [
-  'Analyze my business performance and receivables',
-  'Which invoices are overdue and need follow-up?',
-  'Check inventory stock and low-stock items',
-  'Schedule a team review meeting tomorrow at 10am',
-];
+const STARTER_PROMPTS_BY_KIND: Record<'business' | 'personal' | 'developer', string[]> = {
+  business: [
+    'Analyze my business performance, receivables, and low-stock items',
+    'Which invoices are overdue and need customer follow-up?',
+    'Research current Kenya CBK benchmark rates on the public web',
+    'Schedule a team review meeting tomorrow at 10am',
+  ],
+  personal: [
+    'Summarize my personal income, spending, and active budgets',
+    'Create a monthly groceries budget of KES 15,000',
+    'Research current East Africa savings & Treasury Bill yields on the web',
+    'Search my personal documents and recent activity',
+  ],
+  developer: [
+    'Summarize my developer workspace webhooks, API keys, and recent events',
+    'Search my workspace documents and technical notes',
+    'Research REST webhook retry and idempotency best practices',
+    'Create a sandbox integration checklist document',
+  ],
+};
 
 function createConversationId(): string {
   return (
@@ -94,6 +114,19 @@ export function AgentTab({
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [savingPolicy, setSavingPolicy] = useState(false);
+  const [savingProvider, setSavingProvider] = useState(false);
+  const [testingProvider, setTestingProvider] = useState(false);
+  const [providerTestResult, setProviderTestResult] = useState<any>(null);
+  const [providerId, setProviderId] = useState<string>('africore_portal');
+  const [providerModel, setProviderModel] = useState<string>('gpt-4.1-mini');
+  const [providerBaseUrl, setProviderBaseUrl] = useState<string>('');
+  const [providerApiKey, setProviderApiKey] = useState<string>('');
+  const [buyingTopUp, setBuyingTopUp] = useState<string | null>(null);
+  const [showNewRoutine, setShowNewRoutine] = useState(false);
+  const [routineName, setRoutineName] = useState('');
+  const [routinePrompt, setRoutinePrompt] = useState('');
+  const [routineSchedule, setRoutineSchedule] = useState('Weekdays at 08:00 EAT');
+  const [savingRoutine, setSavingRoutine] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [revision, setRevision] = useState(0);
@@ -120,6 +153,11 @@ export function AgentTab({
         setApprovals(Array.isArray(ov?.approvals) ? ov.approvals : []);
         setRoutines(Array.isArray(ov?.routines) ? ov.routines : []);
         setMemories(Array.isArray(ov?.memory) ? ov.memory : []);
+        if (ov?.provider) {
+          setProviderId(ov.provider.provider || 'africore_portal');
+          setProviderModel(ov.provider.model || 'gpt-4.1-mini');
+          setProviderBaseUrl(ov.provider.base_url || '');
+        }
         if (!initializedConv.current) {
           initializedConv.current = true;
           const latestConv =
@@ -285,6 +323,62 @@ export function AgentTab({
     }
   }
 
+  async function createRoutine(e: FormEvent) {
+    e.preventDefault();
+    if (!routineName.trim() || !routinePrompt.trim() || savingRoutine) return;
+    setSavingRoutine(true);
+    setError('');
+    try {
+      const defaultTool =
+        workspaceKind === 'personal'
+          ? 'inspect_personal_activity'
+          : workspaceKind === 'developer'
+            ? 'summarize_workspace_item'
+            : 'analyze_business';
+      await api('/agent/routines', 'POST', {
+        name: routineName.trim(),
+        description: `Created from AfriCore Mobile (${workspaceKind})`,
+        trigger_type: 'schedule',
+        schedule_label: routineSchedule.trim() || 'Weekdays at 08:00 EAT',
+        prompt: routinePrompt.trim(),
+        tool_name: defaultTool,
+        execution_mode: 'approval_required',
+        enabled: true,
+      });
+      setRoutineName('');
+      setRoutinePrompt('');
+      setShowNewRoutine(false);
+      setNotice('Routine saved.');
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSavingRoutine(false);
+    }
+  }
+
+  async function toggleRoutine(rt: any) {
+    setError('');
+    try {
+      await api(`/agent/routines/${rt.id}`, 'PATCH', { enabled: !rt.enabled });
+      setNotice(rt.enabled ? 'Routine paused.' : 'Routine resumed.');
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function removeRoutine(id: string) {
+    setError('');
+    try {
+      await api(`/agent/routines/${id}`, 'DELETE');
+      setNotice('Routine deleted.');
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
   async function patchPolicy(patch: Record<string, unknown>) {
     setSavingPolicy(true);
     setError('');
@@ -299,6 +393,87 @@ export function AgentTab({
     }
   }
 
+  async function saveProvider(clearKey = false) {
+    setSavingProvider(true);
+    setError('');
+    setNotice('');
+    setProviderTestResult(null);
+    try {
+      const body: Record<string, unknown> = {
+        provider: providerId,
+        model: providerModel.trim() || undefined,
+      };
+      if (providerBaseUrl.trim()) body.base_url = providerBaseUrl.trim();
+      if (clearKey) {
+        body.clear_api_key = true;
+      } else if (providerApiKey.trim()) {
+        body.api_key = providerApiKey.trim();
+      }
+      const updated = await api('/agent/provider', 'PUT', body);
+      setProviderApiKey('');
+      setOverview((prev: any) => (prev ? { ...prev, provider: updated } : prev));
+      setNotice(
+        clearKey
+          ? 'Saved API key cleared.'
+          : updated?.billing_mode === 'byok_zero_credits'
+            ? `Saved ${updated.provider_label} (${updated.model}). Runs use 0 platform credits.`
+            : `Switched to ${updated?.provider_label || 'AfriCore Portal'}.`,
+      );
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message || 'Could not save model provider settings.');
+    } finally {
+      setSavingProvider(false);
+    }
+  }
+
+  async function testProvider() {
+    setTestingProvider(true);
+    setError('');
+    setProviderTestResult(null);
+    try {
+      const res = await api('/agent/provider/test', 'POST', {});
+      setProviderTestResult(res);
+      if (res?.ok) {
+        setNotice(res.diagnostic || `Connection verified (${res.latency_ms ?? 0}ms).`);
+      } else {
+        setError(res?.diagnostic || 'Provider connection test failed.');
+      }
+    } catch (err) {
+      setError((err as Error).message || 'Connection test failed.');
+    } finally {
+      setTestingProvider(false);
+    }
+  }
+
+  async function switchPlan(planTier: string) {
+    setSavingPolicy(true);
+    setError('');
+    try {
+      await api('/agent/billing', 'PUT', { plan_tier: planTier });
+      setNotice('Agent plan updated.');
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSavingPolicy(false);
+    }
+  }
+
+  async function buyTopUp(packId: string) {
+    setBuyingTopUp(packId);
+    setError('');
+    try {
+      await api('/agent/billing/topup', 'POST', { pack_id: packId });
+      setNotice('Top-up credits added to workspace wallet.');
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBuyingTopUp(null);
+    }
+  }
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     void sendPrompt();
@@ -307,11 +482,32 @@ export function AgentTab({
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   const policy = overview?.policy;
   const billing = overview?.billing;
+  const provider = overview?.provider;
+  const boundary = overview?.boundary;
   const memberCredits = overview?.member_credit_usage;
   const canUseDirect = overview ? overview.can_use_floating_agent !== false : true;
   const canManagePolicy = Boolean(overview?.can_manage_policy);
   const agentHandle = policy?.agent_handle || 'workspace-agent';
   const agentDisplayName = policy?.agent_display_name || 'AfriCore Agent';
+  const creditsRemaining =
+    typeof billing?.credits_remaining === 'number'
+      ? billing.credits_remaining
+      : typeof billing?.remaining_credits === 'number'
+        ? billing.remaining_credits
+        : null;
+  const creditsTotal =
+    typeof billing?.total_credits_pool === 'number'
+      ? billing.total_credits_pool
+      : typeof billing?.total_credits_available === 'number'
+        ? billing.total_credits_available
+        : null;
+  const isByokMode = provider?.billing_mode === 'byok_zero_credits';
+  const starterPrompts = STARTER_PROMPTS_BY_KIND[workspaceKind] || STARTER_PROMPTS_BY_KIND.business;
+  const providerCatalog: any[] = Array.isArray(provider?.providers) ? provider.providers : [];
+  const selectedProviderDef =
+    providerCatalog.find((p) => p.id === providerId) || providerCatalog[0] || null;
+  const topupPacks: any[] = Array.isArray(billing?.topup_packs) ? billing.topup_packs : [];
+  const availablePlans: any[] = Array.isArray(billing?.available_plans) ? billing.available_plans : [];
 
   return (
     <>
@@ -326,10 +522,11 @@ export function AgentTab({
             {activeConversation ? activeConversation.title : 'New Conversation'}
           </h2>
           <div className="m-row-sub">
-            {agentDisplayName} · {workspaceName}
-            {billing && typeof billing.remaining_credits === 'number'
-              ? ` · ${billing.remaining_credits} cr`
-              : ''}
+            {isByokMode
+              ? `BYOK · 0 cr · ${provider?.model || provider?.provider}`
+              : creditsRemaining !== null
+                ? `${creditsRemaining} cr · ${agentDisplayName}`
+                : `${agentDisplayName} · ${workspaceName}`}
           </div>
         </div>
         <button
@@ -354,7 +551,7 @@ export function AgentTab({
         </button>
       </div>
 
-      {/* Flush Desktop Module Bar */}
+      {/* Flush Desktop Module Bar — Unlocked for Business, Personal, and Developer */}
       <div className="m-module-bar" role="tablist" aria-label="Agent sections">
         <button
           type="button"
@@ -374,30 +571,26 @@ export function AgentTab({
         >
           Approvals{pendingApprovals.length > 0 ? ` (${pendingApprovals.length})` : ''}
         </button>
-        {workspaceKind === 'business' && (
-          <>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={section === 'routines'}
-              className={`m-module-tab${section === 'routines' ? ' is-active' : ''}`}
-              onClick={() => setSection('routines')}
-            >
-              <Clock size={12} style={{ verticalAlign: -1, marginRight: 4 }} />
-              Routines
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={section === 'controls'}
-              className={`m-module-tab${section === 'controls' ? ' is-active' : ''}`}
-              onClick={() => setSection('controls')}
-            >
-              <Sliders size={12} style={{ verticalAlign: -1, marginRight: 4 }} />
-              Controls
-            </button>
-          </>
-        )}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'routines'}
+          className={`m-module-tab${section === 'routines' ? ' is-active' : ''}`}
+          onClick={() => setSection('routines')}
+        >
+          <Clock size={12} style={{ verticalAlign: -1, marginRight: 4 }} />
+          Routines
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'controls'}
+          className={`m-module-tab${section === 'controls' ? ' is-active' : ''}`}
+          onClick={() => setSection('controls')}
+        >
+          <Sliders size={12} style={{ verticalAlign: -1, marginRight: 4 }} />
+          Controls
+        </button>
       </div>
 
       {notice && <div className="m-alert is-success">{notice}</div>}
@@ -454,7 +647,7 @@ export function AgentTab({
                 )}
               </div>
               <div className="m-flat-list">
-                {STARTER_PROMPTS.map((starter) => (
+                {starterPrompts.map((starter) => (
                   <button
                     key={starter}
                     type="button"
@@ -633,43 +826,336 @@ export function AgentTab({
       )}
 
       {section === 'routines' && (
-        <div className="m-flat-list">
-          {routines.length === 0 ? (
-            <div className="m-empty">
-              <p className="m-empty-title">No scheduled routines</p>
-              <span>Recurring business briefings &amp; routines appear here.</span>
-            </div>
-          ) : (
-            routines.map((rt) => (
-              <div key={rt.id} className="m-flat-row">
-                <div className="m-row-main">
-                  <div className="m-row-title">{rt.name || rt.title}</div>
-                  <div className="m-row-sub">{rt.schedule_label || rt.schedule || 'On demand'}</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h3 className="m-section-title" style={{ margin: 0 }}>
+              Scheduled routines · {routines.length}
+            </h3>
+            {canUseDirect && (
+              <button
+                type="button"
+                className="m-btn m-btn-secondary m-btn-sm"
+                onClick={() => setShowNewRoutine((v) => !v)}
+              >
+                <Plus size={13} /> {showNewRoutine ? 'Close' : 'New Routine'}
+              </button>
+            )}
+          </div>
+
+          {showNewRoutine && (
+            <form
+              className="m-panel"
+              style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+              onSubmit={createRoutine}
+            >
+              <label className="m-field">
+                <span className="m-field-label">Routine name</span>
+                <input
+                  type="text"
+                  className="m-input"
+                  style={{ fontSize: 16 }}
+                  placeholder={
+                    workspaceKind === 'personal'
+                      ? 'Weekly Personal Spend Brief'
+                      : 'Morning Receivables Check'
+                  }
+                  value={routineName}
+                  onChange={(e) => setRoutineName(e.target.value)}
+                  required
+                />
+              </label>
+              <label className="m-field">
+                <span className="m-field-label">What should the agent do?</span>
+                <textarea
+                  rows={2}
+                  className="m-input"
+                  style={{ fontSize: 16 }}
+                  placeholder="Summarize key updates and highlight items needing attention."
+                  value={routinePrompt}
+                  onChange={(e) => setRoutinePrompt(e.target.value)}
+                  required
+                />
+              </label>
+              <div className="m-field">
+                <span className="m-field-label">Schedule</span>
+                <div className="m-chips" style={{ margin: 0 }}>
+                  {['Weekdays at 08:00 EAT', 'Mondays at 09:00 EAT', 'Daily at 18:00 EAT', 'On demand'].map(
+                    (preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        className={`m-chip${routineSchedule === preset ? ' is-active' : ''}`}
+                        onClick={() => setRoutineSchedule(preset)}
+                      >
+                        {preset}
+                      </button>
+                    ),
+                  )}
                 </div>
-                <button
-                  type="button"
-                  className="m-btn m-btn-secondary m-btn-sm"
-                  disabled={!canUseDirect}
-                  onClick={() => void triggerRoutine(rt.id)}
-                >
-                  <Play size={12} /> Run
-                </button>
               </div>
-            ))
+              <button
+                type="submit"
+                className="m-btn m-btn-primary m-btn-sm"
+                disabled={savingRoutine || !routineName.trim() || !routinePrompt.trim()}
+              >
+                {savingRoutine ? 'Saving…' : 'Save Routine'}
+              </button>
+            </form>
           )}
+
+          <div className="m-flat-list">
+            {routines.length === 0 ? (
+              <div className="m-empty">
+                <p className="m-empty-title">No scheduled routines</p>
+                <span>
+                  Create recurring {workspaceKind} briefings and automated checks here.
+                </span>
+              </div>
+            ) : (
+              routines.map((rt) => (
+                <div
+                  key={rt.id}
+                  className="m-flat-row"
+                  style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                    <div className="m-row-main">
+                      <div className="m-row-title">{rt.name || rt.title}</div>
+                      <div className="m-row-sub">
+                        {rt.schedule_label || rt.schedule || 'On demand'}
+                        {rt.enabled === false ? ' · Paused' : ''}
+                      </div>
+                    </div>
+                    <StatusPill status={rt.enabled === false ? 'paused' : 'active'} />
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="m-btn m-btn-secondary m-btn-sm"
+                      disabled={!canUseDirect}
+                      onClick={() => void triggerRoutine(rt.id)}
+                    >
+                      <Play size={12} /> Run
+                    </button>
+                    <button
+                      type="button"
+                      className="m-btn m-btn-ghost m-btn-sm"
+                      onClick={() => void toggleRoutine(rt)}
+                    >
+                      {rt.enabled === false ? <Play size={12} /> : <Pause size={12} />}
+                      {rt.enabled === false ? 'Resume' : 'Pause'}
+                    </button>
+                    <button
+                      type="button"
+                      className="m-btn m-btn-ghost m-btn-sm"
+                      aria-label="Delete routine"
+                      onClick={() => void removeRoutine(rt.id)}
+                    >
+                      <Trash2 size={12} /> Delete
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       )}
 
       {section === 'controls' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {/* Hermes Portal: Model & API Keys (BYOK / Local LLM / Managed Credits) */}
           <section className="m-section">
-            <h3 className="m-section-title">Credits &amp; quota</h3>
-            <div className="m-panel">
+            <h3 className="m-section-title">
+              <Cpu size={12} style={{ verticalAlign: -1, marginRight: 4 }} />
+              Model &amp; API Keys (Hermes Portal)
+            </h3>
+            <div className="m-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="m-row-sub" style={{ whiteSpace: 'normal' }}>
+                {isByokMode
+                  ? 'Active mode: Bring Your Own Key / Local LLM · 0 AfriCore platform credits charged.'
+                  : 'Active mode: AfriCore Portal Managed Credits · plug in your own API key or local Ollama anytime for 0-credit runs.'}
+              </div>
+
+              {providerCatalog.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {providerCatalog.map((p) => {
+                    const active = providerId === p.id;
+                    const shortLabel =
+                      p.id === 'africore_portal'
+                        ? 'AfriCore Portal'
+                        : p.id === 'local_openai'
+                          ? 'Local LLM'
+                          : p.id === 'openrouter'
+                            ? 'OpenRouter'
+                            : p.id === 'anthropic'
+                              ? 'Claude'
+                              : p.id === 'gemini'
+                                ? 'Gemini'
+                                : p.id === 'deepseek'
+                                  ? 'DeepSeek'
+                                  : 'OpenAI';
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        disabled={!canManagePolicy || savingProvider}
+                        className={`m-chip${active ? ' is-active' : ''}`}
+                        onClick={() => {
+                          setProviderId(p.id);
+                          setProviderModel(p.default_model || '');
+                          setProviderBaseUrl(p.supports_custom_base_url ? p.default_base_url || '' : '');
+                          setProviderTestResult(null);
+                        }}
+                      >
+                        {shortLabel}
+                        {p.billing_mode === 'byok_zero_credits' ? ' · 0 cr' : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {selectedProviderDef && (
+                <div className="m-row-sub" style={{ whiteSpace: 'normal' }}>
+                  <strong>{selectedProviderDef.label}</strong> — {selectedProviderDef.tagline}
+                </div>
+              )}
+
+              {canManagePolicy && (
+                <>
+                  <label className="m-field">
+                    <span className="m-field-label">Model ID</span>
+                    <input
+                      type="text"
+                      className="m-input"
+                      style={{ fontSize: 16 }}
+                      value={providerModel}
+                      onChange={(e) => setProviderModel(e.target.value)}
+                      placeholder={selectedProviderDef?.default_model || 'gpt-4.1-mini'}
+                    />
+                  </label>
+
+                  {Array.isArray(selectedProviderDef?.suggested_models) &&
+                    selectedProviderDef.suggested_models.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {selectedProviderDef.suggested_models.map((m: string) => (
+                          <button
+                            key={m}
+                            type="button"
+                            className={`m-chip${providerModel === m ? ' is-active' : ''}`}
+                            style={{ minHeight: 28, padding: '0 8px', fontSize: 11 }}
+                            onClick={() => setProviderModel(m)}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                  {selectedProviderDef?.supports_custom_base_url && (
+                    <label className="m-field">
+                      <span className="m-field-label">Local / Custom Base URL</span>
+                      <input
+                        type="url"
+                        className="m-input"
+                        style={{ fontSize: 16 }}
+                        value={providerBaseUrl}
+                        onChange={(e) => setProviderBaseUrl(e.target.value)}
+                        placeholder="http://127.0.0.1:11434/v1"
+                      />
+                    </label>
+                  )}
+
+                  {providerId !== 'africore_portal' && (
+                    <div className="m-field">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span className="m-field-label">
+                          <KeyRound size={11} style={{ verticalAlign: -1, marginRight: 4 }} />
+                          Encrypted API Key {selectedProviderDef?.requires_api_key ? '' : '(optional)'}
+                        </span>
+                        {provider?.has_api_key && (
+                          <span style={{ fontSize: 11, color: 'var(--accent-fg)', fontWeight: 600 }}>
+                            Saved: {provider.api_key_hint || '••••'}
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        className="m-input"
+                        style={{ fontSize: 16 }}
+                        value={providerApiKey}
+                        onChange={(e) => setProviderApiKey(e.target.value)}
+                        placeholder={
+                          provider?.has_api_key
+                            ? 'Enter new key to replace saved key'
+                            : 'Paste API key (encrypted at rest)'
+                        }
+                      />
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="m-btn m-btn-primary m-btn-sm"
+                      style={{ flex: 1 }}
+                      disabled={savingProvider}
+                      onClick={() => void saveProvider(false)}
+                    >
+                      {savingProvider ? 'Saving…' : 'Save Model'}
+                    </button>
+                    <button
+                      type="button"
+                      className="m-btn m-btn-secondary m-btn-sm"
+                      style={{ flex: 1, whiteSpace: 'nowrap' }}
+                      disabled={testingProvider || savingProvider}
+                      onClick={() => void testProvider()}
+                    >
+                      <Zap size={12} /> {testingProvider ? 'Testing…' : 'Test Connection'}
+                    </button>
+                    {provider?.has_api_key && (
+                      <button
+                        type="button"
+                        className="m-btn m-btn-ghost m-btn-sm"
+                        disabled={savingProvider}
+                        onClick={() => void saveProvider(true)}
+                      >
+                        Clear Key
+                      </button>
+                    )}
+                  </div>
+
+                  {providerTestResult && (
+                    <div
+                      className={`m-alert ${providerTestResult.ok ? 'is-success' : 'is-error'}`}
+                      style={{ margin: 0 }}
+                    >
+                      {providerTestResult.diagnostic ||
+                        (providerTestResult.ok ? 'Provider reachable.' : 'Connection failed.')}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </section>
+
+          {/* Credits, Subscription Plan & Instant Credit Top-Up Packs */}
+          <section className="m-section">
+            <h3 className="m-section-title">Credits, plan &amp; top-ups</h3>
+            <div className="m-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="m-kv-list">
                 <div className="m-kv-row">
                   <span className="m-kv-label">Workspace credits left</span>
                   <span className="m-kv-value tabular">
-                    {billing?.remaining_credits ?? '—'} / {billing?.total_credits_available ?? '—'}
+                    {creditsRemaining !== null ? creditsRemaining : '—'} /{' '}
+                    {creditsTotal !== null ? creditsTotal : '—'}
+                  </span>
+                </div>
+                <div className="m-kv-row">
+                  <span className="m-kv-label">Billing mode</span>
+                  <span className="m-kv-value">
+                    {isByokMode ? 'BYOK / Local (0 cr)' : billing?.plan?.name || 'AfriCore Portal'}
                   </span>
                 </div>
                 <div className="m-kv-row">
@@ -681,13 +1167,116 @@ export function AgentTab({
                       : ' cr (unlimited)'}
                   </span>
                 </div>
-                <div className="m-kv-row">
-                  <span className="m-kv-label">Channel handle</span>
-                  <span className="m-kv-value mono">@{agentHandle}</span>
-                </div>
+                {workspaceKind === 'business' && (
+                  <div className="m-kv-row">
+                    <span className="m-kv-label">Channel handle</span>
+                    <span className="m-kv-value mono">@{agentHandle}</span>
+                  </div>
+                )}
               </div>
+
+              {canManagePolicy && availablePlans.length > 0 && (
+                <div>
+                  <div className="m-field-label" style={{ marginBottom: 6 }}>
+                    Managed credit plan
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {availablePlans.map((pl) => {
+                      const active = billing?.plan?.id === pl.id;
+                      return (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          disabled={savingPolicy}
+                          className={`m-chip${active ? ' is-active' : ''}`}
+                          onClick={() => void switchPlan(pl.id)}
+                        >
+                          {pl.name.replace(/^Agent\s+/i, '')} · {pl.included_credits} cr
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {canManagePolicy && topupPacks.length > 0 && (
+                <div>
+                  <div className="m-field-label" style={{ marginBottom: 6 }}>
+                    Instant credit top-up packs (evaluation)
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {topupPacks.map((pack) => (
+                      <div
+                        key={pack.id}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 8,
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        <div className="m-row-main">
+                          <div className="m-row-title">
+                            {pack.label} (+{pack.credits} cr)
+                          </div>
+                          <div className="m-row-sub">
+                            {pack.unit_label || `${pack.currency} ${(pack.price_minor / 100).toLocaleString()}`}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="m-btn m-btn-secondary m-btn-sm"
+                          disabled={buyingTopUp !== null}
+                          onClick={() => void buyTopUp(pack.id)}
+                        >
+                          {buyingTopUp === pack.id ? 'Adding…' : 'Top Up'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </section>
+
+          {/* Workspace Isolation Shield */}
+          {boundary?.sandbox_policy && (
+            <section className="m-section">
+              <h3 className="m-section-title">
+                <ShieldCheck size={12} style={{ verticalAlign: -1, marginRight: 4 }} />
+                Workspace boundary
+              </h3>
+              <div className="m-panel" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="m-row-sub" style={{ whiteSpace: 'normal' }}>
+                  {boundary.sandbox_policy}
+                </div>
+                {canManagePolicy && workspaceKind !== 'business' && policy && (
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      fontSize: 13,
+                    }}
+                  >
+                    <span>Allow Personal ↔ Developer bridge</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(policy.cross_dev_bridge_enabled)}
+                      disabled={savingPolicy}
+                      onChange={(e) =>
+                        void patchPolicy({ cross_dev_bridge_enabled: e.target.checked })
+                      }
+                    />
+                  </label>
+                )}
+              </div>
+            </section>
+          )}
 
           {canManagePolicy && policy && (
             <>
@@ -708,78 +1297,87 @@ export function AgentTab({
                 </div>
               </section>
 
-              <section className="m-section">
-                <h3 className="m-section-title">Roles with direct Agent access</h3>
-                <div className="m-row-sub" style={{ whiteSpace: 'normal', marginBottom: 4 }}>
-                  Unselected roles can still tag @{agentHandle} in Team Chat without burning direct
-                  Agent credits.
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {ALL_ROLES.map((r) => {
-                    const activeRoles: string[] = policy.floating_agent_roles || ['owner', 'admin'];
-                    const enabled = r === 'owner' || activeRoles.includes(r);
-                    return (
-                      <button
-                        key={r}
-                        type="button"
-                        disabled={savingPolicy || r === 'owner'}
-                        className={`m-chip${enabled ? ' is-active' : ''}`}
-                        onClick={() => {
-                          const next = enabled
-                            ? activeRoles.filter((x) => x !== r)
-                            : [...new Set([...activeRoles, r])];
-                          void patchPolicy({ floating_agent_roles: next });
-                        }}
-                      >
-                        {enabled ? '✓ ' : '+ '}
-                        {r.replaceAll('_', ' ')}
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-
-              <section className="m-section">
-                <h3 className="m-section-title">Per-role monthly credit caps</h3>
-                <div className="m-flat-list">
-                  {ALL_ROLES.filter((r) => r !== 'owner').map((r) => {
-                    const currentCap = policy.role_credit_limits?.[r] ?? null;
-                    return (
-                      <div key={r} className="m-flat-row">
-                        <div className="m-row-main">
-                          <div className="m-row-title" style={{ textTransform: 'capitalize' }}>
+              {workspaceKind === 'business' && (
+                <>
+                  <section className="m-section">
+                    <h3 className="m-section-title">Roles with direct Agent access</h3>
+                    <div className="m-row-sub" style={{ whiteSpace: 'normal', marginBottom: 4 }}>
+                      Unselected roles can still tag @{agentHandle} in Team Chat without burning
+                      direct Agent credits.
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {ALL_ROLES.map((r) => {
+                        const activeRoles: string[] = policy.floating_agent_roles || [
+                          'owner',
+                          'admin',
+                        ];
+                        const enabled = r === 'owner' || activeRoles.includes(r);
+                        return (
+                          <button
+                            key={r}
+                            type="button"
+                            disabled={savingPolicy || r === 'owner'}
+                            className={`m-chip${enabled ? ' is-active' : ''}`}
+                            onClick={() => {
+                              const next = enabled
+                                ? activeRoles.filter((x) => x !== r)
+                                : [...new Set([...activeRoles, r])];
+                              void patchPolicy({ floating_agent_roles: next });
+                            }}
+                          >
+                            {enabled ? '✓ ' : '+ '}
                             {r.replaceAll('_', ' ')}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  <section className="m-section">
+                    <h3 className="m-section-title">Per-role monthly credit caps</h3>
+                    <div className="m-flat-list">
+                      {ALL_ROLES.filter((r) => r !== 'owner').map((r) => {
+                        const currentCap = policy.role_credit_limits?.[r] ?? null;
+                        return (
+                          <div key={r} className="m-flat-row">
+                            <div className="m-row-main">
+                              <div className="m-row-title" style={{ textTransform: 'capitalize' }}>
+                                {r.replaceAll('_', ' ')}
+                              </div>
+                              <div className="m-row-sub">
+                                {currentCap === null
+                                  ? 'Uses workspace pool'
+                                  : `Capped at ${currentCap} credits/mo`}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: 4 }}>
+                              {[null, 20, 50, 100].map((cap) => (
+                                <button
+                                  key={String(cap)}
+                                  type="button"
+                                  disabled={savingPolicy}
+                                  className={`m-chip${currentCap === cap ? ' is-active' : ''}`}
+                                  style={{ minHeight: 28, padding: '0 8px', fontSize: 11 }}
+                                  onClick={() =>
+                                    void patchPolicy({
+                                      role_credit_limits: {
+                                        ...(policy.role_credit_limits || {}),
+                                        [r]: cap,
+                                      },
+                                    })
+                                  }
+                                >
+                                  {cap === null ? '∞' : cap}
+                                </button>
+                              ))}
+                            </div>
                           </div>
-                          <div className="m-row-sub">
-                            {currentCap === null ? 'Uses workspace pool' : `Capped at ${currentCap} credits/mo`}
-                          </div>
-                        </div>
-                        <div style={{ display: 'flex', gap: 4 }}>
-                          {[null, 20, 50, 100].map((cap) => (
-                            <button
-                              key={String(cap)}
-                              type="button"
-                              disabled={savingPolicy}
-                              className={`m-chip${currentCap === cap ? ' is-active' : ''}`}
-                              style={{ minHeight: 28, padding: '0 8px', fontSize: 11 }}
-                              onClick={() =>
-                                void patchPolicy({
-                                  role_credit_limits: {
-                                    ...(policy.role_credit_limits || {}),
-                                    [r]: cap,
-                                  },
-                                })
-                              }
-                            >
-                              {cap === null ? '∞' : cap}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
+                        );
+                      })}
+                    </div>
+                  </section>
+                </>
+              )}
             </>
           )}
 

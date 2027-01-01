@@ -7,6 +7,8 @@ configureTestEnv('autonomous-agent');
 
 import { migrate, dbGet, closeDb } from '../db';
 import { createApp } from '../app';
+import { setAgentProviderFetchForTests } from '../agent/providers';
+import { assertSafePublicUrl } from '../agent/web-research';
 
 let server: any;
 let base = '';
@@ -58,7 +60,7 @@ before(async () => {
     name: 'Savannah Supplies Ltd',
     display_name: 'Founder Owner',
     timezone: 'Africa/Nairobi',
-    services: ['customers', 'invoicing', 'expenses', 'cash_flow', 'calendar', 'work', 'crm', 'assistant'],
+    services: ['customers', 'invoicing', 'expenses', 'cash_flow', 'calendar', 'work', 'crm', 'documents', 'assistant'],
   });
   assert.equal(b1.status, 201);
   businessOrg1 = b1.data.id;
@@ -450,4 +452,340 @@ test('Agent harness supports separate multi-conversation threads with conversati
   assert.equal(convB.title, 'Stock Audit');
   assert.equal(convA.message_count, 1);
   assert.equal(convB.message_count, 1);
+});
+
+test('Hermes Portal BYOK config encrypts API keys at rest, blocks metadata URLs, and clears cleanly', async () => {
+  const initial = await api(`/api/v1/organizations/${businessOrg1}/agent/provider`);
+  assert.equal(initial.status, 200);
+  assert.equal(initial.data.provider, 'africore_portal');
+  assert.equal(initial.data.billing_mode, 'platform_credits');
+  assert.ok(Array.isArray(initial.data.providers) && initial.data.providers.length >= 7);
+
+  // Reject cloud metadata URL on local_openai
+  const badUrl = await api(`/api/v1/organizations/${businessOrg1}/agent/provider`, 'PUT', {
+    provider: 'local_openai',
+    base_url: 'http://169.254.169.254/latest/meta-data',
+    model: 'llama3.2',
+  });
+  assert.equal(badUrl.status, 400);
+
+  // Save BYOK OpenAI key and verify no plaintext leak in GET or stored row
+  const secretKey = 'sk-proj-synthetic-test-key-99887766';
+  const saved = await api(`/api/v1/organizations/${businessOrg1}/agent/provider`, 'PUT', {
+    provider: 'openai',
+    model: 'gpt-4.1-mini',
+    api_key: secretKey,
+    max_turns: 4,
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.provider, 'openai');
+  assert.equal(saved.data.billing_mode, 'byok_zero_credits');
+  assert.equal(saved.data.has_api_key, true);
+  assert.equal(saved.data.live_llm_ready, true);
+  assert.ok(!JSON.stringify(saved.data).includes(secretKey), 'Raw API key must never be returned');
+
+  const fetched = await api(`/api/v1/organizations/${businessOrg1}/agent/provider`);
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.data.has_api_key, true);
+  assert.ok(String(fetched.data.api_key_hint).includes('7766'));
+  assert.ok(!JSON.stringify(fetched.data).includes(secretKey));
+
+  // Verify database row contains ciphertext, never plaintext
+  const row = await dbGet<any>(
+    `SELECT data FROM ac2_objects WHERE org_id = ? AND kind = 'agent_provider_config'`,
+    [businessOrg1],
+  );
+  assert.ok(row && !String(row.data).includes(secretKey), 'Stored config must encrypt API key');
+
+  // Clear key
+  const cleared = await api(`/api/v1/organizations/${businessOrg1}/agent/provider`, 'PUT', {
+    provider: 'openai',
+    clear_api_key: true,
+  });
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.data.has_api_key, false);
+  assert.equal(cleared.data.live_llm_ready, false);
+});
+
+test('Multi-step BYOK LLM tool-calling loop executes real tools and stages write approvals at 0 platform credits', async () => {
+  await api(`/api/v1/organizations/${businessOrg1}/agent/permissions`, 'PUT', {
+    autonomy_mode: 'supervised',
+  });
+  const saved = await api(`/api/v1/organizations/${businessOrg1}/agent/provider`, 'PUT', {
+    provider: 'openai',
+    model: 'gpt-4.1-mini',
+    api_key: 'sk-synthetic-byok-loop-123456',
+    max_turns: 4,
+  });
+  assert.equal(saved.status, 200);
+
+  const beforeBilling = await api(`/api/v1/organizations/${businessOrg1}/agent/billing`);
+  const creditsBefore = beforeBilling.data.credits_remaining;
+
+  let callCount = 0;
+  let capturedTools: string[] = [];
+  setAgentProviderFetchForTests(async (_url, init) => {
+    callCount += 1;
+    const reqBody = JSON.parse(String(init?.body || '{}'));
+    if (Array.isArray(reqBody.tools)) {
+      capturedTools = reqBody.tools.map((t: any) => t.function?.name).filter(Boolean);
+    }
+
+    // Smoke-test call (/agent/provider/test) sends no tools
+    if (!Array.isArray(reqBody.tools) || reqBody.tools.length === 0) {
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: 'OK' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const userMsg = String(
+      [...(reqBody.messages || [])].reverse().find((m: any) => m.role === 'user')?.content || '',
+    );
+    const hasToolReply = reqBody.messages?.some((m: any) => m.role === 'tool');
+
+    // Write-tool scenario: stage create_document for approval
+    if (userMsg.includes('SOP document')) {
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_doc_1',
+                    type: 'function',
+                    function: {
+                      name: 'create_document',
+                      arguments: JSON.stringify({
+                        title: 'Q4 Collections SOP',
+                        body: '1. Send invoice reminder at Day 7.\n2. Escalate at Day 14.',
+                        folder: 'Finance',
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          usage: { prompt_tokens: 120, completion_tokens: 40, total_tokens: 160 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    // Read-tool scenario: Turn 1 invokes workspace_search, Turn 2 synthesizes answer
+    if (!hasToolReply) {
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_search_1',
+                    type: 'function',
+                    function: {
+                      name: 'workspace_search',
+                      arguments: JSON.stringify({ query: 'Savannah' }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          usage: { prompt_tokens: 110, completion_tokens: 30, total_tokens: 140 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              role: 'assistant',
+              content:
+                'Here is your verified workspace search brief: all records checked strictly inside Savannah Supplies Ltd with zero cross-workspace leakage.',
+            },
+          },
+        ],
+        usage: { prompt_tokens: 180, completion_tokens: 35, total_tokens: 215 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  });
+
+  try {
+    // 1. Live provider smoke test
+    const probe = await api(`/api/v1/organizations/${businessOrg1}/agent/provider/test`, 'POST', {});
+    assert.equal(probe.status, 200);
+    assert.equal(probe.data.ok, true);
+    assert.equal(probe.data.provider, 'openai');
+
+    // 2. Multi-step read tool loop -> 0 platform credits
+    const readRun = await api(`/api/v1/organizations/${businessOrg1}/agent/runs`, 'POST', {
+      prompt: 'Search everything in my business workspace about Savannah',
+      currency: 'KES',
+    });
+    assert.equal(readRun.status, 201);
+    assert.equal(readRun.data.status, 'completed');
+    assert.equal(readRun.data.credits_used, 0, 'BYOK run must charge 0 platform credits');
+    assert.ok(readRun.data.summary.includes('Savannah Supplies Ltd'));
+    assert.ok(capturedTools.includes('workspace_search'));
+    assert.ok(
+      !capturedTools.includes('manage_personal_budget'),
+      'Business LLM tool belt must never expose Personal-only tools',
+    );
+
+    // 3. Write tool staging -> awaiting_approval -> approve -> 0 credits
+    const writeRun = await api(`/api/v1/organizations/${businessOrg1}/agent/runs`, 'POST', {
+      prompt: 'Create a Q4 Collections SOP document in Finance folder',
+      currency: 'KES',
+    });
+    assert.equal(writeRun.status, 201);
+    assert.equal(writeRun.data.status, 'awaiting_approval');
+    assert.equal(writeRun.data.credits_used, 0);
+    assert.ok(writeRun.data.result?.approval_id);
+
+    const decision = await api(
+      `/api/v1/organizations/${businessOrg1}/agent/approvals/${writeRun.data.result.approval_id}/decide`,
+      'POST',
+      { decision: 'approve', note: 'Approved in BYOK test' },
+    );
+    assert.equal(decision.status, 200);
+    assert.equal(decision.data.status, 'approved');
+
+    const afterBilling = await api(`/api/v1/organizations/${businessOrg1}/agent/billing`);
+    assert.equal(
+      afterBilling.data.credits_remaining,
+      creditsBefore,
+      'BYOK read + write approval must leave platform credit pool untouched',
+    );
+    assert.ok(
+      afterBilling.data.ledger.some((l: any) => l.entry_type === 'byok_zero_credits'),
+      'Billing ledger should audit 0-credit BYOK runs',
+    );
+    assert.ok(callCount >= 4);
+  } finally {
+    setAgentProviderFetchForTests(null);
+    await api(`/api/v1/organizations/${businessOrg1}/agent/provider`, 'PUT', {
+      provider: 'africore_portal',
+      clear_api_key: true,
+    });
+  }
+});
+
+test('SSRF guard rejects non-HTTPS, loopback, private RFC1918, and cloud metadata URLs', async () => {
+  await assert.rejects(() => assertSafePublicUrl('http://example.com/page'), /HTTPS/i);
+  await assert.rejects(() => assertSafePublicUrl('https://127.0.0.1/secret'), /private|local|blocked/i);
+  await assert.rejects(() => assertSafePublicUrl('https://localhost/admin'), /local|blocked/i);
+  await assert.rejects(
+    () => assertSafePublicUrl('https://169.254.169.254/latest/meta-data/'),
+    /private|local|blocked/i,
+  );
+  await assert.rejects(() => assertSafePublicUrl('https://10.0.0.5/internal'), /private|local|blocked/i);
+});
+
+test('AfriCore Portal credit top-up packs add credits and record top-up ledger entry', async () => {
+  const before = await api(`/api/v1/organizations/${businessOrg1}/agent/billing`);
+  assert.equal(before.status, 200);
+  assert.ok(Array.isArray(before.data.topup_packs) && before.data.topup_packs.length >= 3);
+
+  const topup = await api(`/api/v1/organizations/${businessOrg1}/agent/billing/topup`, 'POST', {
+    pack_id: 'pack_100',
+    reason: 'Mid-month evaluation boost',
+  });
+  assert.equal(topup.status, 200);
+  assert.equal(topup.data.total_credits_pool, before.data.total_credits_pool + 100);
+  assert.equal(topup.data.credits_remaining, before.data.credits_remaining + 100);
+  assert.ok(topup.data.ledger.some((l: any) => l.entry_type === 'credit_topup_pack' && l.credits_delta === 100));
+});
+
+test('Personal workspace supports Hermes BYOK, personal budget tools, and blocks Business-only tools', async () => {
+  const savePersonal = await api(`/api/v1/organizations/${personalOrg}/agent/provider`, 'PUT', {
+    provider: 'openai',
+    model: 'gpt-4.1-mini',
+    api_key: 'sk-personal-isolated-key-554433',
+  });
+  assert.equal(savePersonal.status, 200);
+
+  let personalToolBelt: string[] = [];
+  setAgentProviderFetchForTests(async (_url, init) => {
+    const reqBody = JSON.parse(String(init?.body || '{}'));
+    if (Array.isArray(reqBody.tools)) {
+      personalToolBelt = reqBody.tools.map((t: any) => t.function?.name).filter(Boolean);
+    }
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              role: 'assistant',
+              content: null,
+              tool_calls: [
+                {
+                  id: 'call_personal_budget_1',
+                  type: 'function',
+                  function: {
+                    name: 'manage_personal_budget',
+                    arguments: JSON.stringify({
+                      category: 'Groceries',
+                      limit_minor: 1500000,
+                      currency: 'KES',
+                      period: 'monthly',
+                    }),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+        usage: { prompt_tokens: 90, completion_tokens: 30, total_tokens: 120 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  });
+
+  try {
+    const run = await api(`/api/v1/organizations/${personalOrg}/agent/runs`, 'POST', {
+      prompt: 'Set a monthly Groceries budget of KES 15,000',
+      currency: 'KES',
+    });
+    assert.equal(run.status, 201);
+    assert.equal(run.data.status, 'awaiting_approval');
+    assert.equal(run.data.credits_used, 0);
+    assert.ok(personalToolBelt.includes('manage_personal_budget'));
+    assert.ok(personalToolBelt.includes('inspect_personal_activity'));
+    assert.ok(
+      !personalToolBelt.includes('list_invoices_and_receivables'),
+      'Personal agent must NEVER see Business ERP tools',
+    );
+    assert.ok(
+      !personalToolBelt.includes('inspect_people_hr'),
+      'Personal agent must NEVER see Business HR tools',
+    );
+
+    const approve = await api(
+      `/api/v1/organizations/${personalOrg}/agent/approvals/${run.data.result.approval_id}/decide`,
+      'POST',
+      { decision: 'approve' },
+    );
+    assert.equal(approve.status, 200);
+    assert.equal(approve.data.status, 'approved');
+  } finally {
+    setAgentProviderFetchForTests(null);
+    await api(`/api/v1/organizations/${personalOrg}/agent/provider`, 'PUT', {
+      provider: 'africore_portal',
+      clear_api_key: true,
+    });
+  }
 });

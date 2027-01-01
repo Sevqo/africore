@@ -8,8 +8,14 @@ import {
   consumeAgentCredits,
   getActorCreditUsage,
   getAgentBillingSummary,
+  recordByokZeroCreditUsage,
   type AgentCreditCategory,
 } from './billing';
+import {
+  getAgentProviderConfig,
+  resolveAgentProviderRuntime,
+} from './providers';
+import { runLlmAgentLoop } from './llm-loop';
 import {
   agentApprovalDecisionInput,
   agentMemoryInput,
@@ -398,6 +404,203 @@ export async function runAgent(
     activePendingIntent = latestActorRun.result.pending_intent;
   }
 
+  const providerRuntime = await resolveAgentProviderRuntime(a);
+  const promptSealedForLlm = seal(d.prompt, sealCtx(a, 'run', runId));
+  let providerFallbackNote = '';
+
+  if (
+    providerRuntime.live_llm_ready &&
+    !d.tool_hint &&
+    !activePendingIntent &&
+    !d.target_workspace_id
+  ) {
+    try {
+      const recentTurns = sortedActorRuns
+        .filter(
+          (r) =>
+            r.status === 'completed' &&
+            String(r.conversation_id || `conv_${r.id}`) === conversationId,
+        )
+        .slice(0, 6)
+        .reverse()
+        .map((r) => ({ prompt: decodePrompt(a, r), summary: String(r.summary || '') }));
+
+      const llmOutcome = await runLlmAgentLoop({
+        access: a,
+        sourceKind: boundaryInput.source_kind,
+        policy,
+        memberOverride,
+        memory,
+        recentConversationTurns: recentTurns,
+        prompt: d.prompt,
+        currency: d.currency,
+        stageInSandbox: d.stage_in_sandbox,
+        runtime: providerRuntime,
+        runId,
+      });
+
+      const resolvedBoundary = await resolveAgentBoundary(a, {
+        crossDevBridgeEnabled: policy.cross_dev_bridge_enabled,
+      });
+
+      if (llmOutcome.kind === 'awaiting_approval') {
+        const billing =
+          providerRuntime.billing_mode === 'byok_zero_credits'
+            ? await recordByokZeroCreditUsage(a, {
+                runId,
+                provider: llmOutcome.provider,
+                model: llmOutcome.model,
+                reason: `Staged ${llmOutcome.tool.name} for approval`,
+              })
+            : await consumeAgentCredits(a, {
+                credits: 1,
+                runId,
+                entryType: 'analysis_read',
+                reason: `LLM Agent (${llmOutcome.model}) staged ${llmOutcome.tool.name}`,
+              });
+        const approvalId = randomUUID();
+        const savedRun = await create(
+          a,
+          'agent_run',
+          {
+            engine: `llm_${llmOutcome.provider}`,
+            workspace_kind: boundaryInput.source_kind,
+            actor: a.actor,
+            conversation_id: conversationId,
+            conversation_title: conversationTitle,
+            idempotency_key: idempotencyKey,
+            fingerprint,
+            prompt_sealed: promptSealedForLlm,
+            input_modality: d.input_modality,
+            status: 'awaiting_approval',
+            isolation_boundary: resolvedBoundary,
+            target_workspace_id: a.org,
+            tool_name: llmOutcome.tool.id,
+            summary: llmOutcome.summary,
+            steps: llmOutcome.steps,
+            result: {
+              approval_id: approvalId,
+              provider: llmOutcome.provider,
+              model: llmOutcome.model,
+              billing_mode: providerRuntime.billing_mode,
+              destination: {
+                tab: llmOutcome.tool.target_tab,
+                ...(llmOutcome.tool.target_app ? { app: llmOutcome.tool.target_app } : {}),
+                workspace_id: a.org,
+                workspace_kind: boundaryInput.source_kind,
+              },
+              remaining_credits: billing.remaining_after,
+            },
+            credits_used: billing.credits_used,
+            estimated_minor: billing.estimated_minor,
+            currency: 'KES',
+            routine_id: opts.routineId || null,
+          },
+          runId,
+        );
+        await create(
+          a,
+          'agent_approval',
+          {
+            run_id: runId,
+            actor: a.actor,
+            tool_name: llmOutcome.tool.id,
+            target_workspace_id: a.org,
+            target_workspace_kind: boundaryInput.source_kind,
+            action_summary: llmOutcome.summary,
+            payload: {
+              params: llmOutcome.params,
+              currency: d.currency,
+              computer_use: d.computer_use,
+              credit_category: llmOutcome.tool.credit_category,
+              credits_cost:
+                providerRuntime.billing_mode === 'byok_zero_credits' ? 0 : d.computer_use ? 5 : 3,
+            },
+            status: 'pending',
+            decided_by: null,
+            decision_note: '',
+            decided_at: null,
+          },
+          approvalId,
+        );
+        await audit(a.org, a.actor, 'agent.run_staged_llm', runId);
+        return formatRun(a, savedRun);
+      }
+
+      const hasWriteExec = llmOutcome.executed_tools.some(
+        (id) => toolById(id)?.access_kind === 'write',
+      );
+      const portalCredits = hasWriteExec ? (d.computer_use ? 5 : 3) : 1;
+      const billing =
+        providerRuntime.billing_mode === 'byok_zero_credits'
+          ? await recordByokZeroCreditUsage(a, {
+              runId,
+              provider: llmOutcome.provider,
+              model: llmOutcome.model,
+              reason: `Completed with ${llmOutcome.executed_tools.length} tool call(s)`,
+            })
+          : await consumeAgentCredits(a, {
+              credits: portalCredits,
+              runId,
+              entryType: hasWriteExec ? 'tool_action' : 'analysis_read',
+              reason: `LLM Agent (${llmOutcome.model}) completed (${llmOutcome.executed_tools.length} tool call(s))`,
+            });
+
+      const learning = await consolidateMemoryAfterTurn(a, {
+        prompt: d.prompt,
+        summary: llmOutcome.summary,
+        toolId: llmOutcome.tool_name,
+        workspaceKind: boundaryInput.source_kind,
+        params: {},
+      });
+
+      const savedRun = await create(
+        a,
+        'agent_run',
+        {
+          engine: `llm_${llmOutcome.provider}`,
+          workspace_kind: boundaryInput.source_kind,
+          actor: a.actor,
+          conversation_id: conversationId,
+          conversation_title: conversationTitle,
+          idempotency_key: idempotencyKey,
+          fingerprint,
+          prompt_sealed: promptSealedForLlm,
+          input_modality: d.input_modality,
+          status: 'completed',
+          isolation_boundary: resolvedBoundary,
+          target_workspace_id: a.org,
+          tool_name: llmOutcome.tool_name,
+          summary: llmOutcome.summary,
+          steps: llmOutcome.steps,
+          result: {
+            destination: llmOutcome.destination,
+            data: llmOutcome.data,
+            provider: llmOutcome.provider,
+            model: llmOutcome.model,
+            billing_mode: providerRuntime.billing_mode,
+            memory_learned_count: learning.learned_count,
+            privacy_shield: { active: true, raw_pii_egress: false },
+            remaining_credits: billing.remaining_after,
+          },
+          credits_used: billing.credits_used,
+          estimated_minor: billing.estimated_minor,
+          currency: 'KES',
+          routine_id: opts.routineId || null,
+        },
+        runId,
+      );
+      await audit(a.org, a.actor, 'agent.run_completed_llm', runId);
+      return formatRun(a, savedRun);
+    } catch (llmErr) {
+      const errMsg = (llmErr as Error).message || 'Configured LLM provider request failed';
+      if (!providerRuntime.fallback_to_deterministic) {
+        fail(502, `LLM provider error (${providerRuntime.provider}/${providerRuntime.model}): ${errMsg}`);
+      }
+      providerFallbackNote = `Note: ${providerRuntime.provider} (${providerRuntime.model}) was unavailable (${errMsg.slice(0, 140)}), so AfriCore answered using its built-in workspace engine.`;
+    }
+  }
+
   // Delegate planning, intent extraction, slot-filling, isolation check, permissions & credit estimation to Python!
   const plan = await runPythonAgent<any>({
     op: 'plan_run',
@@ -644,16 +847,28 @@ export async function runAgent(
     consent_to_provider: d.consent_to_provider,
   });
 
-  const billing = await consumeAgentCredits(a, {
-    credits: plan.credits_cost,
-    runId,
-    entryType: plan.credit_category as AgentCreditCategory,
-    reason: `Python Agent executed ${plan.tool.name}${plan.computer_use ? ' (Computer Use)' : ''}`,
-  });
+  const billing =
+    providerRuntime.billing_mode === 'byok_zero_credits'
+      ? await recordByokZeroCreditUsage(a, {
+          runId,
+          provider: providerRuntime.provider,
+          model: providerRuntime.model,
+          reason: `Executed ${plan.tool.name}`,
+        })
+      : await consumeAgentCredits(a, {
+          credits: plan.credits_cost,
+          runId,
+          entryType: plan.credit_category as AgentCreditCategory,
+          reason: `Python Agent executed ${plan.tool.name}${plan.computer_use ? ' (Computer Use)' : ''}`,
+        });
+
+  const finalSummary = [trace.llm_narrative || combinedSummary, providerFallbackNote]
+    .filter(Boolean)
+    .join('\n\n');
 
   const learning = await consolidateMemoryAfterTurn(a, {
     prompt: d.prompt,
-    summary: trace.llm_narrative || combinedSummary,
+    summary: finalSummary,
     toolId: plan.tool.id,
     workspaceKind: plan.boundary.source_kind,
     params: plan.params,
@@ -677,7 +892,7 @@ export async function runAgent(
       isolation_boundary: plan.boundary,
       target_workspace_id: target.access.org,
       tool_name: plan.tool.id,
-      summary: trace.llm_narrative || combinedSummary,
+      summary: finalSummary,
       steps: trace.steps?.length ? trace.steps : execution.steps,
       result: {
         record_id: execution.record_id || null,
@@ -689,6 +904,7 @@ export async function runAgent(
         sandbox_clone: plan.sandbox_clone || null,
         matched_skill: plan.matched_skill || null,
         computer_use: plan.computer_use,
+        billing_mode: providerRuntime.billing_mode,
         remaining_credits: billing.remaining_after,
       },
       credits_used: billing.credits_used,
@@ -785,16 +1001,25 @@ export async function decideAgentApproval(a: Access, approvalId: string, input: 
     consent_to_provider: !!payload.consent_to_provider,
   });
 
+  const providerRuntime = await resolveAgentProviderRuntime(a);
   const creditCategory: AgentCreditCategory = payload.computer_use
     ? 'computer_use_session'
     : tool.credit_category;
   const creditsCost = creditCategory === 'computer_use_session' ? 5 : 3;
-  const billing = await consumeAgentCredits(a, {
-    credits: creditsCost,
-    runId: approval.run_id,
-    entryType: creditCategory,
-    reason: `Approved Python Agent execution: ${tool.name}`,
-  });
+  const billing =
+    providerRuntime.billing_mode === 'byok_zero_credits' || payload.credits_cost === 0
+      ? await recordByokZeroCreditUsage(a, {
+          runId: approval.run_id,
+          provider: providerRuntime.provider,
+          model: providerRuntime.model,
+          reason: `Approved & executed ${tool.name}`,
+        })
+      : await consumeAgentCredits(a, {
+          credits: creditsCost,
+          runId: approval.run_id,
+          entryType: creditCategory,
+          reason: `Approved Python Agent execution: ${tool.name}`,
+        });
 
   await change(a, approval, {
     status: 'approved',
@@ -1064,15 +1289,17 @@ export async function deleteAgentMemory(a: Access, memoryId: string) {
 }
 
 export async function getAgentOverview(a: Access) {
-  const [policy, billing, runs, approvals, routines, memory, memberOverride] = await Promise.all([
-    getAgentPolicy(a),
-    getAgentBillingSummary(a),
-    listAgentRuns(a, 60),
-    listAgentApprovals(a),
-    listAgentRoutines(a),
-    listAgentMemory(a),
-    getMemberAccessOverride(a.org, a.actor),
-  ]);
+  const [policy, billing, provider, runs, approvals, routines, memory, memberOverride] =
+    await Promise.all([
+      getAgentPolicy(a),
+      getAgentBillingSummary(a),
+      getAgentProviderConfig(a),
+      listAgentRuns(a, 60),
+      listAgentApprovals(a),
+      listAgentRoutines(a),
+      listAgentMemory(a),
+      getMemberAccessOverride(a.org, a.actor),
+    ]);
   const [boundary, actorCreditUsage] = await Promise.all([
     resolveAgentBoundary(a, {
       crossDevBridgeEnabled: policy.cross_dev_bridge_enabled,
@@ -1151,7 +1378,7 @@ export async function getAgentOverview(a: Access) {
 
   return {
     agent_name: 'AfriCore Python Autonomous Agent',
-    runtime: 'python3',
+    runtime: provider.live_llm_ready ? `${provider.provider}:${provider.model}` : 'python3',
     workspace_kind: boundary.source_kind,
     environment: a.environment,
     role: a.role,
@@ -1166,6 +1393,7 @@ export async function getAgentOverview(a: Access) {
     ),
     boundary,
     policy,
+    provider,
     billing,
     tools,
     runs,

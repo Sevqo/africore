@@ -23,6 +23,7 @@ export const kinds = [
   'sales_pricelist',
   'sales_template',
   'agent_policy',
+  'agent_provider_config',
   'agent_run',
   'agent_approval',
   'agent_routine',

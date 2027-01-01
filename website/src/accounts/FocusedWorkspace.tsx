@@ -765,6 +765,17 @@ export function FocusedWorkspace({ workspace: w, account }: { workspace: any; ac
             navigate={setTab}
             manager={['owner', 'admin'].includes(w.role)}
           />
+        ) : tab === 'Assistant' ? (
+          <AssistantView
+            key={w.id + environment}
+            api={call}
+            currency={currency}
+            workspaceId={w.id}
+            workspaceKind={w.kind}
+            onOpenDestination={(dest) => {
+              if (dest.tab && items.includes(dest.tab)) navigateWorkspaceTab(dest.tab);
+            }}
+          />
         ) : (
           <ServiceGate market={market} tab={tab} navigate={setTab}>
             {tab === 'Data' && (
@@ -772,18 +783,6 @@ export function FocusedWorkspace({ workspace: w, account }: { workspace: any; ac
                 key={w.id + environment}
                 api={call}
                 writable={['owner', 'admin', 'finance'].includes(w.role)}
-              />
-            )}{' '}
-            {tab === 'Assistant' && (
-              <AssistantView
-                key={w.id + environment}
-                api={call}
-                currency={currency}
-                workspaceId={w.id}
-                workspaceKind={w.kind}
-                onOpenDestination={(dest) => {
-                  if (dest.tab && items.includes(dest.tab)) navigateWorkspaceTab(dest.tab);
-                }}
               />
             )}
             {personal && (

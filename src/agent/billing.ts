@@ -51,11 +51,51 @@ async function periodLedger(a: Access, period: string) {
     .sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)));
 }
 
+export interface AgentTopUpPack {
+  id: 'pack_100' | 'pack_300' | 'pack_1000';
+  label: string;
+  credits: number;
+  price_minor: number;
+  currency: 'KES';
+  unit_label: string;
+  tagline: string;
+}
+
+export const AGENT_TOPUP_PACKS: AgentTopUpPack[] = [
+  {
+    id: 'pack_100',
+    label: 'Boost 100',
+    credits: 100,
+    price_minor: 50_000,
+    currency: 'KES',
+    unit_label: 'KSh 5 / credit',
+    tagline: 'Quick top-up when monthly credits run low',
+  },
+  {
+    id: 'pack_300',
+    label: 'Operations 300',
+    credits: 300,
+    price_minor: 120_000,
+    currency: 'KES',
+    unit_label: 'KSh 4 / credit',
+    tagline: 'Best for daily research, summaries, and approvals',
+  },
+  {
+    id: 'pack_1000',
+    label: 'Scale 1,000',
+    credits: 1000,
+    price_minor: 320_000,
+    currency: 'KES',
+    unit_label: 'KSh 3.20 / credit',
+    tagline: 'High-volume autonomous routines and multi-tool workflows',
+  },
+];
+
 /** Separate Agent Credit Billing summary computed by Python billing engine (`engines/agent/billing.py`). */
 export async function getAgentBillingSummary(a: Access, period = billingPeriod()) {
   const account = await getOrCreateAccount(a);
   const ledger = await periodLedger(a, period);
-  return runPythonAgent<any>({
+  const summary = await runPythonAgent<any>({
     op: 'summarize_billing',
     plan_tier: account.plan_tier,
     period,
@@ -66,6 +106,12 @@ export async function getAgentBillingSummary(a: Access, period = billingPeriod()
     hard_stop: account.hard_stop,
     ledger,
   });
+  return {
+    ...summary,
+    topup_packs: AGENT_TOPUP_PACKS,
+    byok_zero_credit_policy:
+      'Connecting your own LLM API key (OpenAI, Claude, Gemini, OpenRouter, DeepSeek) or Local LLM uses 0 AfriCore platform credits.',
+  };
 }
 
 export async function getActorCreditUsage(
@@ -88,6 +134,34 @@ export async function getActorCreditUsage(
     return { used, limit: roleLim, source: 'role' };
   }
   return { used, limit: null, source: 'unlimited' };
+}
+
+export async function recordByokZeroCreditUsage(
+  a: Access,
+  opts: { runId: string; provider: string; model: string; reason: string },
+): Promise<{ credits_used: number; estimated_minor: number; remaining_after: number }> {
+  const period = billingPeriod();
+  await create(
+    a,
+    'agent_credit_ledger',
+    {
+      actor: a.actor,
+      run_id: opts.runId,
+      entry_type: 'byok_zero_credits',
+      credits_delta: 0,
+      estimated_minor: 0,
+      currency: 'KES',
+      reason: `BYOK (${opts.provider}/${opts.model}) · 0 platform credits · ${opts.reason}`,
+      period,
+    },
+    randomUUID(),
+  );
+  const summary = await getAgentBillingSummary(a, period);
+  return {
+    credits_used: 0,
+    estimated_minor: 0,
+    remaining_after: Number(summary?.credits_remaining ?? 0),
+  };
 }
 
 export async function consumeAgentCredits(
@@ -225,6 +299,48 @@ export async function grantEvaluationAgentCredits(a: Access, credits: number, re
       period: billingPeriod(),
     });
     await audit(a.org, a.actor, 'agent.credits_granted', String(credits));
+  });
+  return getAgentBillingSummary(a);
+}
+
+/**
+ * Adds a named Agent Credit Top-Up Pack to the workspace credit pool.
+ * Preserves evaluation billing honesty: collection stays disabled (no live card/M-Pesa charge);
+ * in production, returns 409 until live checkout collection is explicitly authorized.
+ */
+export async function purchaseAgentCreditTopUp(
+  a: Access,
+  packId: AgentTopUpPack['id'],
+  reason?: string,
+) {
+  if (a.api || !['owner', 'admin'].includes(a.role)) {
+    fail(403, 'Workspace owner or admin is required to top up Agent credits');
+  }
+  const pack = AGENT_TOPUP_PACKS.find((p) => p.id === packId);
+  if (!pack) throw fail(400, 'Unknown credit top-up pack');
+  if (a.environment === 'production') {
+    fail(
+      409,
+      'Live payment collection for credit top-ups is disabled during evaluation. Use sandbox mode or connect your own LLM API key (BYOK) for 0 platform credits.',
+    );
+  }
+  await atomic(a, async () => {
+    const current = await getOrCreateAccount(a);
+    await change(a, current, {
+      bonus_credits: Number(current.bonus_credits || 0) + pack.credits,
+      updated_by: a.actor,
+    });
+    await create(a, 'agent_credit_ledger', {
+      actor: a.actor,
+      run_id: null,
+      entry_type: 'credit_topup_pack',
+      credits_delta: pack.credits,
+      estimated_minor: pack.price_minor,
+      currency: pack.currency,
+      reason: reason || `Credit top-up pack: ${pack.label} (+${pack.credits} credits · evaluation estimate)`,
+      period: billingPeriod(),
+    });
+    await audit(a.org, a.actor, 'agent.credits_topup', `${pack.id}:${pack.credits}`);
   });
   return getAgentBillingSummary(a);
 }

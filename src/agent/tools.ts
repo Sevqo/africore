@@ -28,6 +28,11 @@ import {
   createStudioApp,
 } from '../erp/apps-17-26';
 import { performSafeWebResearch } from './web-research';
+import {
+  EXTENDED_AGENT_TOOL_CATALOG,
+  EXTENDED_TOOL_IDS,
+  executeExtendedAgentTool,
+} from './extended-tools';
 import { sumMinor } from '../finance/money';
 import { runPythonAgent } from './python-bridge';
 import type { AgentCreditCategory } from './billing';
@@ -396,6 +401,7 @@ export const AGENT_TOOL_CATALOG: AgentToolDefinition[] = [
     target_tab: 'Overview',
     cross_workspace_bridge: 'developer_to_personal',
   },
+  ...EXTENDED_AGENT_TOOL_CATALOG,
 ];
 
 export function toolsForWorkspaceKind(kind: WorkspaceKind): AgentToolDefinition[] {
@@ -581,6 +587,17 @@ export async function executeAgentTool(
     workspace_id: targetAccess.org,
     workspace_kind: targetKind,
   });
+
+  if (EXTENDED_TOOL_IDS.has(tool.id)) {
+    const ext = await executeExtendedAgentTool(tool, targetAccess, params, currency, idempotencySeed);
+    return {
+      summary: ext.summary,
+      record_id: ext.record_id || undefined,
+      destination: dest(ext.destination.tab, ext.destination.app, ext.destination.section),
+      data: ext.data,
+      steps: ext.steps,
+    };
+  }
 
   if (tool.id === 'analyze_business') {
     const snapshot = await financialSnapshot(targetAccess, { currency });

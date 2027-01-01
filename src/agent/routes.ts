@@ -24,9 +24,20 @@ import { transcribeAgentVoice } from './transcribe';
 import {
   getAgentBillingSummary,
   grantEvaluationAgentCredits,
+  purchaseAgentCreditTopUp,
   updateAgentBilling,
 } from './billing';
-import { agentBillingUpdateInput, agentCreditsGrantInput } from './contracts';
+import {
+  getAgentProviderConfig,
+  testAgentProviderConnection,
+  updateAgentProviderConfig,
+} from './providers';
+import {
+  agentBillingUpdateInput,
+  agentCreditsGrantInput,
+  agentProviderUpdateInput,
+  agentTopUpInput,
+} from './contracts';
 
 export const agentRoutes = Router();
 
@@ -163,6 +174,41 @@ agentRoutes.post(
     const a = await access(req, 'admin');
     const d = agentCreditsGrantInput.parse(req.body);
     res.json(await grantEvaluationAgentCredits(a, d.credits, d.reason));
+  }),
+);
+
+agentRoutes.post(
+  '/organizations/:org/agent/billing/topup',
+  route(async (req, res) => {
+    const a = await access(req, 'admin');
+    const d = agentTopUpInput.parse(req.body);
+    res.json(await purchaseAgentCreditTopUp(a, d.pack_id, d.reason));
+  }),
+);
+
+agentRoutes.get(
+  '/organizations/:org/agent/provider',
+  route(async (req, res) => {
+    const a = await access(req);
+    if (a.api) fail(403, 'Human session required');
+    res.json(await getAgentProviderConfig(a));
+  }),
+);
+
+agentRoutes.put(
+  '/organizations/:org/agent/provider',
+  route(async (req, res) => {
+    const a = await access(req, 'admin');
+    const d = agentProviderUpdateInput.parse(req.body);
+    res.json(await updateAgentProviderConfig(a, d));
+  }),
+);
+
+agentRoutes.post(
+  '/organizations/:org/agent/provider/test',
+  route(async (req, res) => {
+    const a = await access(req, 'admin');
+    res.json(await testAgentProviderConnection(a));
   }),
 );
 
