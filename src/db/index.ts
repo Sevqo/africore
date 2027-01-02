@@ -351,6 +351,17 @@ export async function migrate(): Promise<void> {
   await migrateCommerce();
   await migratePublicMedia();
   await migratePOS();
+  await dbExec(`
+    CREATE INDEX IF NOT EXISTS idx_ac_records_scope ON ac_records(org_id, environment, kind, created_at);
+    CREATE INDEX IF NOT EXISTS idx_ac_events_scope ON ac_events(org_id, environment, request_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_ac_allocations_doc ON ac_allocations(org_id, environment, document_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_ac_audit_org_time ON ac_audit(org_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_ac_deliveries_due ON ac_deliveries(status, next_at);
+    CREATE INDEX IF NOT EXISTS idx_ac_deliveries_org ON ac_deliveries(org_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_ac2_approvals_scope ON ac2_approvals(org_id, environment, status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_ac2_evidence_scope ON ac2_evidence(org_id, environment, resource_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_ac_erp_objects_scope_status ON ac_erp_objects(org_id, environment, kind, status, created_at);
+  `);
 
   if (isPostgres) {
     await dbExec(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS matched_invoice_id TEXT;`);

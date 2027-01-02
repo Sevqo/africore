@@ -134,18 +134,19 @@ export function createApp() {
     if (!orgId) return next();
     runWithTenantContext(orgId, env, () => next());
   });
-  app.use('/api/v1', sameOrigin, connected);
-  app.use('/api/v1', sameOrigin, agentRoutes);
-  app.use('/api/v1', sameOrigin, appRoutes);
-  app.use('/api/v1', sameOrigin, business);
-  app.use('/api/v1', sameOrigin, erp);
-  app.use('/api/v1', sameOrigin, commerce);
-  app.use('/api/v1', sameOrigin, pos);
-  app.use('/api/v1', sameOrigin, finance);
-  app.use('/api/v1', sameOrigin, platform);
-  app.use('/api/v1', sameOrigin, marketplace);
-  app.use('/api/v1', sameOrigin, operations);
-  app.use('/api/v1', sameOrigin, trust);
+  app.use('/api/v1', sameOrigin);
+  app.use('/api/v1', connected);
+  app.use('/api/v1', agentRoutes);
+  app.use('/api/v1', appRoutes);
+  app.use('/api/v1', business);
+  app.use('/api/v1', erp);
+  app.use('/api/v1', commerce);
+  app.use('/api/v1', pos);
+  app.use('/api/v1', finance);
+  app.use('/api/v1', platform);
+  app.use('/api/v1', marketplace);
+  app.use('/api/v1', operations);
+  app.use('/api/v1', trust);
   app.get('/api/openapi.json', (_req, res) =>
     res.sendFile('platform-openapi.json', { root: process.cwd() }),
   );

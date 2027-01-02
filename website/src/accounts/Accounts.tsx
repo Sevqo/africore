@@ -1,19 +1,31 @@
 import { appCatalog } from '../../../src/apps/catalog';
 import { retryAccountRead } from './account-read';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { BusinessApp } from '../BusinessApp';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from '../lib/api-client';
 import { Logo } from '../components/Logo';
 import { isDemo } from '../demo/transport';
 import { types, Alert } from './AccountUI';
-import { Workspaces } from './WorkspaceSetup';
-import { AccountSettings } from './AccountSettings';
-import { FocusedWorkspace } from './FocusedWorkspace';
 import './accounts.css';
 import { navigate, usePathname } from '../lib/navigation';
-import { ServiceAdmin } from '../marketplace/ServiceAdmin';
 import { serviceCatalog } from '../../../src/marketplace/catalog';
 import { appIntentDestination } from './app-intent';
+
+const BusinessApp = lazy(() => import('../BusinessApp').then((m) => ({ default: m.BusinessApp })));
+const Workspaces = lazy(() => import('./WorkspaceSetup').then((m) => ({ default: m.Workspaces })));
+const AccountSettings = lazy(() =>
+  import('./AccountSettings').then((m) => ({ default: m.AccountSettings })),
+);
+const FocusedWorkspace = lazy(() =>
+  import('./FocusedWorkspace').then((m) => ({ default: m.FocusedWorkspace })),
+);
+const ServiceAdmin = lazy(() =>
+  import('../marketplace/ServiceAdmin').then((m) => ({ default: m.ServiceAdmin })),
+);
+const accountFallback = (
+  <main data-platform-density className="account-entry" role="status">
+    Opening your workspace…
+  </main>
+);
 export function AccountApp() {
   const path = usePathname();
   const [account, setAccount] = useState<any>(null),
@@ -73,7 +85,12 @@ export function AccountApp() {
         true,
       );
   }, [account, path]);
-  if (isDemo()) return <BusinessApp />;
+  if (isDemo())
+    return (
+      <Suspense fallback={accountFallback}>
+        <BusinessApp />
+      </Suspense>
+    );
   if (error)
     return (
       <main data-platform-density className="account-entry">
@@ -97,9 +114,24 @@ export function AccountApp() {
   if (path === '/app' || path === '/auth/callback') {
     return <p role="status">Opening your workspace…</p>;
   }
-  if (path === '/app/account') return <AccountSettings account={account} />;
-  if (path === '/app/service-admin') return <ServiceAdmin />;
-  if (path === '/app/workspaces') return <Workspaces account={account} />;
+  if (path === '/app/account')
+    return (
+      <Suspense fallback={accountFallback}>
+        <AccountSettings account={account} />
+      </Suspense>
+    );
+  if (path === '/app/service-admin')
+    return (
+      <Suspense fallback={accountFallback}>
+        <ServiceAdmin />
+      </Suspense>
+    );
+  if (path === '/app/workspaces')
+    return (
+      <Suspense fallback={accountFallback}>
+        <Workspaces account={account} />
+      </Suspense>
+    );
   const target = path.startsWith('/app/business/')
     ? account.workspaces.find((w: any) => w.kind === 'business' && w.id === path.split('/')[3])
     : account.workspaces.find((w: any) => '/app/' + w.kind === path);
@@ -113,11 +145,13 @@ export function AccountApp() {
     );
   return (
     <ActiveWorkspace key={target.id} id={target.id} selected={account.workspace?.id === target.id}>
-      {target.kind === 'business' ? (
-        <BusinessApp initialOrg={target.id} account={account} />
-      ) : (
-        <FocusedWorkspace key={target.id} workspace={target} account={account} />
-      )}
+      <Suspense fallback={accountFallback}>
+        {target.kind === 'business' ? (
+          <BusinessApp initialOrg={target.id} account={account} />
+        ) : (
+          <FocusedWorkspace key={target.id} workspace={target} account={account} />
+        )}
+      </Suspense>
     </ActiveWorkspace>
   );
 }

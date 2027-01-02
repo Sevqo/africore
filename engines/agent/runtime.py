@@ -131,7 +131,35 @@ def dispatch(payload: dict[str, Any]) -> dict[str, Any]:
     return {"error": f"Unknown agent engine op: {op}"}
 
 
+def _serve_ndjson() -> None:
+    """Persistent line-delimited JSON worker mode (`--server`).
+    Eliminates ~200ms Python interpreter startup overhead per call."""
+    for line in sys.stdin:
+        text = line.strip()
+        if not text:
+            continue
+        req_id = None
+        try:
+            envelope = json.loads(text)
+            if isinstance(envelope, dict) and "payload" in envelope:
+                req_id = envelope.get("id")
+                payload = envelope["payload"]
+            else:
+                payload = envelope
+            result = dispatch(payload)
+            sys.stdout.write(json.dumps({"id": req_id, "ok": True, "result": result}) + "\n")
+            sys.stdout.flush()
+        except Exception as exc:  # pragma: no cover
+            sys.stdout.write(
+                json.dumps({"id": req_id, "ok": False, "error": str(exc)[:300]}) + "\n"
+            )
+            sys.stdout.flush()
+
+
 def main() -> None:
+    if "--server" in sys.argv[1:]:
+        _serve_ndjson()
+        return
     raw = sys.stdin.read()
     if not raw.strip():
         print(json.dumps({"error": "Empty agent engine input"}))

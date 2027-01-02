@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Activity,
   Bell,
@@ -45,24 +45,47 @@ import {
   renderAppIcon,
   type LauncherCategory,
 } from '../components/AppLauncherSheet';
-import {
-  AccountingMobileView,
-  CalendarMobileView,
-  DocumentsMobileView,
-  PeopleMobileView,
-  WorkMobileView,
-} from '../modules/CoreAppWorkspaces';
-import {
-  CommerceMobileView,
-  PassportMobileView,
-  ProcurementMobileView,
-  SmartExtendedAppView,
-  WebsiteMobileView,
-} from '../modules/ExtendedAppWorkspaces';
-import {
-  PlatformServiceMobileView,
-  type PlatformServiceModule,
-} from '../modules/ServicesMobileHub';
+import type { PlatformServiceModule } from '../modules/ServicesMobileHub';
+
+const AccountingMobileView = lazy(() =>
+  import('../modules/CoreAppWorkspaces').then((m) => ({ default: m.AccountingMobileView })),
+);
+const CalendarMobileView = lazy(() =>
+  import('../modules/CoreAppWorkspaces').then((m) => ({ default: m.CalendarMobileView })),
+);
+const DocumentsMobileView = lazy(() =>
+  import('../modules/CoreAppWorkspaces').then((m) => ({ default: m.DocumentsMobileView })),
+);
+const PeopleMobileView = lazy(() =>
+  import('../modules/CoreAppWorkspaces').then((m) => ({ default: m.PeopleMobileView })),
+);
+const WorkMobileView = lazy(() =>
+  import('../modules/CoreAppWorkspaces').then((m) => ({ default: m.WorkMobileView })),
+);
+const CommerceMobileView = lazy(() =>
+  import('../modules/ExtendedAppWorkspaces').then((m) => ({ default: m.CommerceMobileView })),
+);
+const PassportMobileView = lazy(() =>
+  import('../modules/ExtendedAppWorkspaces').then((m) => ({ default: m.PassportMobileView })),
+);
+const ProcurementMobileView = lazy(() =>
+  import('../modules/ExtendedAppWorkspaces').then((m) => ({ default: m.ProcurementMobileView })),
+);
+const SmartExtendedAppView = lazy(() =>
+  import('../modules/ExtendedAppWorkspaces').then((m) => ({ default: m.SmartExtendedAppView })),
+);
+const WebsiteMobileView = lazy(() =>
+  import('../modules/ExtendedAppWorkspaces').then((m) => ({ default: m.WebsiteMobileView })),
+);
+const PlatformServiceMobileView = lazy(() =>
+  import('../modules/ServicesMobileHub').then((m) => ({ default: m.PlatformServiceMobileView })),
+);
+const moduleSuspenseFallback = (
+  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div className="m-skeleton" />
+    <div className="m-skeleton" />
+  </div>
+);
 
 export type ModuleView =
   | null
@@ -342,7 +365,15 @@ export function AppsTab({
     setInstallError('');
     setInstallNotice('');
     try {
-      await api(`/apps/${app.id}/install`, 'POST', { optional_services: [] });
+      const preview = await api(`/apps/${app.id}/installation-preview`);
+      const reviewHash = String(preview?.review_hash || preview?.reviewHash || '');
+      if (!reviewHash) {
+        throw new Error('Could not obtain installation verification hash.');
+      }
+      await api(`/apps/${app.id}/install`, 'POST', {
+        optional_services: [],
+        review_hash: reviewHash,
+      });
       setInstallNotice(`${app.name.replace(/^AfriCore\s+/, '')} installed on your account.`);
       onRefreshApps();
     } catch (err) {
@@ -941,32 +972,54 @@ function ModuleSubView({
           </section>
         </div>
       ) : module === 'calendar' ? (
-        <CalendarMobileView api={api} scope={scope} />
+        <Suspense fallback={moduleSuspenseFallback}>
+          <CalendarMobileView api={api} scope={scope} />
+        </Suspense>
       ) : module === 'accounting' ? (
-        <AccountingMobileView api={api} scope={scope} currency={currency} />
+        <Suspense fallback={moduleSuspenseFallback}>
+          <AccountingMobileView api={api} scope={scope} currency={currency} />
+        </Suspense>
       ) : module === 'work' ? (
-        <WorkMobileView api={api} scope={scope} />
+        <Suspense fallback={moduleSuspenseFallback}>
+          <WorkMobileView api={api} scope={scope} />
+        </Suspense>
       ) : module === 'people' ? (
-        <PeopleMobileView api={api} scope={scope} />
+        <Suspense fallback={moduleSuspenseFallback}>
+          <PeopleMobileView api={api} scope={scope} />
+        </Suspense>
       ) : module === 'documents' ? (
-        <DocumentsMobileView api={api} scope={scope} />
+        <Suspense fallback={moduleSuspenseFallback}>
+          <DocumentsMobileView api={api} scope={scope} />
+        </Suspense>
       ) : module === 'commerce' ? (
-        <CommerceMobileView api={api} scope={scope} currency={currency} environment={environment} />
+        <Suspense fallback={moduleSuspenseFallback}>
+          <CommerceMobileView api={api} scope={scope} currency={currency} environment={environment} />
+        </Suspense>
       ) : module === 'procurement' ? (
-        <ProcurementMobileView api={api} scope={scope} currency={currency} />
+        <Suspense fallback={moduleSuspenseFallback}>
+          <ProcurementMobileView api={api} scope={scope} currency={currency} />
+        </Suspense>
       ) : module === 'website' ? (
-        <WebsiteMobileView api={api} scope={scope} />
+        <Suspense fallback={moduleSuspenseFallback}>
+          <WebsiteMobileView api={api} scope={scope} />
+        </Suspense>
       ) : module === 'business_id' ? (
-        <PassportMobileView api={api} scope={scope} />
+        <Suspense fallback={moduleSuspenseFallback}>
+          <PassportMobileView api={api} scope={scope} />
+        </Suspense>
       ) : PLATFORM_SERVICE_MODULES.has(module) ? (
-        <PlatformServiceMobileView
-          service={module as PlatformServiceModule}
-          api={api}
-          scope={scope}
-          currency={currency}
-        />
+        <Suspense fallback={moduleSuspenseFallback}>
+          <PlatformServiceMobileView
+            service={module as PlatformServiceModule}
+            api={api}
+            scope={scope}
+            currency={currency}
+          />
+        </Suspense>
       ) : isDedicated ? (
-        <SmartExtendedAppView module={module} api={api} scope={scope} currency={currency} />
+        <Suspense fallback={moduleSuspenseFallback}>
+          <SmartExtendedAppView module={module} api={api} scope={scope} currency={currency} />
+        </Suspense>
       ) : loading ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div className="m-skeleton" />

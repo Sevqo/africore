@@ -408,6 +408,27 @@ export async function runAgent(
   const promptSealedForLlm = seal(d.prompt, sealCtx(a, 'run', runId));
   let providerFallbackNote = '';
 
+  const recentTurns = sortedActorRuns
+    .filter(
+      (r) =>
+        (r.status === 'completed' || r.status === 'awaiting_approval') &&
+        String(r.conversation_id || `conv_${r.id}`) === conversationId,
+    )
+    .slice(0, 6)
+    .reverse()
+    .map((r) => ({
+      prompt: decodePrompt(a, r),
+      summary: String(r.summary || ''),
+      tool_name: String(r.tool_name || ''),
+    }));
+
+  const attachmentContextNote =
+    d.attachments && d.attachments.length > 0
+      ? `\n\n[Attached files: ${d.attachments
+          .map((att) => `${att.filename} (${att.mime_type})`)
+          .join(', ')}]`
+      : '';
+
   if (
     providerRuntime.live_llm_ready &&
     !d.tool_hint &&
@@ -415,16 +436,6 @@ export async function runAgent(
     !d.target_workspace_id
   ) {
     try {
-      const recentTurns = sortedActorRuns
-        .filter(
-          (r) =>
-            r.status === 'completed' &&
-            String(r.conversation_id || `conv_${r.id}`) === conversationId,
-        )
-        .slice(0, 6)
-        .reverse()
-        .map((r) => ({ prompt: decodePrompt(a, r), summary: String(r.summary || '') }));
-
       const llmOutcome = await runLlmAgentLoop({
         access: a,
         sourceKind: boundaryInput.source_kind,
@@ -432,7 +443,7 @@ export async function runAgent(
         memberOverride,
         memory,
         recentConversationTurns: recentTurns,
-        prompt: d.prompt,
+        prompt: `${d.prompt}${attachmentContextNote}`,
         currency: d.currency,
         stageInSandbox: d.stage_in_sandbox,
         runtime: providerRuntime,
@@ -677,6 +688,7 @@ export async function runAgent(
     params: d.params || {},
     policy,
     memory,
+    recent_turns: recentTurns,
     pending_intent: activePendingIntent,
     computer_use: d.computer_use,
     stage_in_sandbox: d.stage_in_sandbox,
@@ -913,19 +925,21 @@ export async function runAgent(
   });
 
   const billing =
-    providerRuntime.billing_mode === 'byok_zero_credits'
-      ? await recordByokZeroCreditUsage(a, {
-          runId,
-          provider: providerRuntime.provider,
-          model: providerRuntime.model,
-          reason: `Executed ${plan.tool.name}`,
-        })
-      : await consumeAgentCredits(a, {
-          credits: plan.credits_cost,
-          runId,
-          entryType: plan.credit_category as AgentCreditCategory,
-          reason: `Python Agent executed ${plan.tool.name}${plan.computer_use ? ' (Computer Use)' : ''}`,
-        });
+    Number(plan.credits_cost || 0) === 0
+      ? { credits_used: 0, estimated_minor: 0, remaining_after: null }
+      : providerRuntime.billing_mode === 'byok_zero_credits'
+        ? await recordByokZeroCreditUsage(a, {
+            runId,
+            provider: providerRuntime.provider,
+            model: providerRuntime.model,
+            reason: `Executed ${plan.tool.name}`,
+          })
+        : await consumeAgentCredits(a, {
+            credits: plan.credits_cost,
+            runId,
+            entryType: plan.credit_category as AgentCreditCategory,
+            reason: `Python Agent executed ${plan.tool.name}${plan.computer_use ? ' (Computer Use)' : ''}`,
+          });
 
   const finalSummary = [trace.llm_narrative || combinedSummary, providerFallbackNote]
     .filter(Boolean)

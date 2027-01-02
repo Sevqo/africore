@@ -3,7 +3,7 @@ import { dbAll, dbGet, dbTransaction, isPostgres } from '../db/adapter';
 import { type Access, fail } from '../platform/auth';
 import { quantityMilli } from '../inventory/quantity';
 import { calendarDay, sumMinor, exactNumber } from '../finance/money';
-import { documentBalance } from '../finance/ledger';
+import { batchDocumentBalances, documentBalance } from '../finance/ledger';
 import { decode } from '../erp/store';
 import { registerAccess, registers as visibleRegisters } from './registers';
 import { registerDayWindow } from './calendar';
@@ -41,8 +41,15 @@ export async function posDailyReport(a: Access, id: string, input: unknown = {})
         ' ORDER BY l.created_at,l.sale_id LIMIT 1000',
       filtered,
     );
+    const balanceMap = await batchDocumentBalances(
+      a,
+      rows.map((r) => String(r.invoice_id)),
+    );
     const balances: Awaited<ReturnType<typeof documentBalance>>[] = [];
-    for (const row of rows) balances.push(await documentBalance(a, row.invoice_id));
+    for (const row of rows) {
+      const bal = balanceMap.get(String(row.invoice_id));
+      balances.push(bal || (await documentBalance(a, row.invoice_id)));
+    }
     const productTotals = new Map<
       string,
       {
@@ -417,10 +424,16 @@ export async function posAnalysisReport(a: Access, input: unknown = {}) {
           return { key: category || 'Uncategorised', label: category || 'Uncategorised' };
       }
     };
+    const salesBalanceMap = await batchDocumentBalances(
+      a,
+      rows.map((r) => String(r.pos_invoice_id)),
+    );
     for (const row of rows) {
       const sale = decode(a, row),
         register = registerById.get(row.pos_register_id),
-        balance = await documentBalance(a, row.pos_invoice_id),
+        balance =
+          salesBalanceMap.get(String(row.pos_invoice_id)) ||
+          (await documentBalance(a, row.pos_invoice_id)),
         tender = sale.data.tender || {},
         quote = sale.data.confirmed_quote,
         originalTotal = balance.total_minor,

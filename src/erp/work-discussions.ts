@@ -244,13 +244,16 @@ async function buildProjectChannels(a: Access, countsByChannel: Map<string, numb
 export async function listWorkChannels(a: Access) {
   await ensureChatAccess(a, false);
   const policy = await getAgentPolicy(a);
-  const [channels, allMessages, readRows, orgRow, members, eventsRes] = await Promise.all([
+  const [channels, allMessages, readRows, orgRow, members, eventsCountRow] = await Promise.all([
     ensureDefaultChannels(a),
     all(a, 'work_channel_message'),
     all(a, 'work_channel_read'),
     dbGet('SELECT id, name FROM ac_organizations WHERE id=?', [a.org]),
     loadWorkspaceMembersWithAvatars(a.org, policy.agent_handle),
-    calendarEvents(a).catch(() => ({ data: [] })),
+    dbGet(
+      "SELECT COUNT(*) AS n FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='calendar_event' AND status='active'",
+      [a.org, a.environment],
+    ).catch(() => ({ n: 0 })),
   ]);
 
   const readCursorByChannel = new Map<string, string>();
@@ -330,7 +333,7 @@ export async function listWorkChannels(a: Access) {
     workspace: {
       id: a.org,
       name: String(orgRow?.name || 'Workspace'),
-      events_count: (eventsRes.data || []).length,
+      events_count: Number(eventsCountRow?.n || 0),
       members_count: members.length,
     },
     agent: {
@@ -824,13 +827,13 @@ export async function postWorkChannelMessage(a: Access, channelId: string, input
           : Promise.resolve([]),
         canSeeSalesOrInv
           ? dbAll(
-              "SELECT id FROM ac_records WHERE org_id=? AND environment=? AND kind='products'",
+              'SELECT id FROM ac_products WHERE org_id=? AND environment=?',
               [a.org, a.environment],
             ).catch(() => [])
           : Promise.resolve([]),
         canSeeSalesOrInv
           ? dbAll(
-              "SELECT id FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='sales_quotation'",
+              'SELECT id FROM ac_sales_quotes WHERE org_id=? AND environment=?',
               [a.org, a.environment],
             ).catch(() => [])
           : Promise.resolve([]),

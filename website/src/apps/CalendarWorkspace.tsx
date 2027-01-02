@@ -241,126 +241,127 @@ export function CalendarWorkspace({
   useEffect(() => {
     void load();
   }, [scope, date, view]);
+  const [installedApps, setInstalledApps] = useState<Set<string> | null>(null);
   useEffect(() => {
     let current = true;
-    setWorkTasks([]);
-    setWorkState('loading');
+    setInstalledApps(null);
     api('/apps')
-      .then(async (result) => {
-        const installed = (result.apps || []).some(
-          (app: any) => app.id === 'work' && app.installation?.status === 'installed',
-        );
+      .then((result) => {
         if (!current) return;
-        setWorkState(installed ? 'installed' : 'missing');
-        if (!installed) return;
-        const tasks = await api('/work/my-work?status=all');
-        if (current) setWorkTasks(tasks.data || []);
+        const set = new Set<string>(
+          (result.apps || [])
+            .filter((app: any) => app.installation?.status === 'installed')
+            .map((app: any) => String(app.id)),
+        );
+        setInstalledApps(set);
       })
       .catch(() => {
-        if (current) setWorkState('error');
+        if (current) setInstalledApps(new Set());
       });
     return () => {
       current = false;
     };
   }, [api, scope]);
   useEffect(() => {
+    if (!installedApps) {
+      setWorkState('loading');
+      setSalesState('loading');
+      setDocumentsState('loading');
+      setCrmState('loading');
+      return;
+    }
     let current = true;
-    setSalesQuotes([]);
-    setSalesState('loading');
-    api('/apps')
-      .then(async (result) => {
-        const installed = (result.apps || []).some(
-          (app: any) => app.id === 'sales' && app.installation?.status === 'installed',
-        );
-        if (!current) return;
-        setSalesState(installed ? 'installed' : 'missing');
-        if (!installed) return;
-        const quotes = await api('/sales/quotations');
-        if (current) setSalesQuotes(quotes.data || []);
-      })
-      .catch(() => {
-        if (current) setSalesState('error');
-      });
-    return () => { current = false; };
-  }, [api, scope]);
+    const loadLinked = async () => {
+      if (!installedApps.has('work')) {
+        setWorkTasks([]);
+        setWorkState('missing');
+      } else {
+        setWorkState('installed');
+        api('/work/my-work?status=all')
+          .then((tasks) => {
+            if (current) setWorkTasks(tasks.data || []);
+          })
+          .catch(() => {
+            if (current) setWorkState('error');
+          });
+      }
+      if (!installedApps.has('sales')) {
+        setSalesQuotes([]);
+        setSalesState('missing');
+      } else {
+        setSalesState('installed');
+        api('/sales/quotations')
+          .then((quotes) => {
+            if (current) setSalesQuotes(quotes.data || []);
+          })
+          .catch(() => {
+            if (current) setSalesState('error');
+          });
+      }
+      if (!installedApps.has('documents')) {
+        setDocumentsList([]);
+        setDocumentsState('missing');
+      } else {
+        setDocumentsState('installed');
+        api('/documents?view=recent&kind=file&hide_personnel=true&offset=0')
+          .then((files) => {
+            if (current) setDocumentsList(files.data || []);
+          })
+          .catch(() => {
+            if (current) setDocumentsState('error');
+          });
+      }
+      if (!installedApps.has('crm')) {
+        setCrmEntries([]);
+        setCrmState('missing');
+      } else {
+        setCrmState('installed');
+        api('/crm/entries?limit=100&offset=0')
+          .then((entries) => {
+            if (current)
+              setCrmEntries(
+                (entries.data || []).filter((entry: any) =>
+                  ['lead', 'opportunity'].includes(entry.kind),
+                ),
+              );
+          })
+          .catch(() => {
+            if (current) setCrmState('error');
+          });
+      }
+    };
+    void loadLinked();
+    return () => {
+      current = false;
+    };
+  }, [api, scope, installedApps]);
   useEffect(() => {
-    let current = true;
-    setDocumentsList([]);
-    setDocumentsState('loading');
-    api('/apps')
-      .then(async (result) => {
-        const installed = (result.apps || []).some(
-          (app: any) => app.id === 'documents' && app.installation?.status === 'installed',
-        );
-        if (!current) return;
-        setDocumentsState(installed ? 'installed' : 'missing');
-        if (!installed) return;
-        const files = await api('/documents?view=recent&kind=file&hide_personnel=true&offset=0');
-        if (current) setDocumentsList(files.data || []);
-      })
-      .catch(() => {
-        if (current) setDocumentsState('error');
-      });
-    return () => { current = false; };
-  }, [api, scope]);
-  useEffect(() => {
+    if (!installedApps) {
+      setPeopleLeaveState('loading');
+      return;
+    }
     let current = true;
     setPeopleLeave([]);
-    setPeopleLeaveState('loading');
-    api('/apps')
-      .then(async (result) => {
-        const installed = (result.apps || []).some(
-          (app: any) => app.id === 'people' && app.installation?.status === 'installed',
-        );
-        if (!current) return;
-        if (!installed) {
-          setPeopleLeaveState('missing');
-          return;
-        }
-        setPeopleLeaveState('installed');
-        const first = new Date(date.getFullYear(), date.getMonth(), date.getDate() - (view === 'month' ? 35 : 0));
-        const last = new Date(date.getFullYear(), date.getMonth(), date.getDate() + (view === 'month' ? 41 : view === 'week' ? 6 : 0));
-        const from = dayKey(first);
-        const to = dayKey(last);
-        try {
-          const result = await api(`/people/leave-calendar?${new URLSearchParams({ from, to, status: 'approved' })}`);
-          if (current) setPeopleLeave(approvedLeaveCalendarEvents(result.data || []));
-        } catch {
-          if (current) setPeopleLeaveState('unavailable');
-        }
+    if (!installedApps.has('people')) {
+      setPeopleLeaveState('missing');
+      return;
+    }
+    setPeopleLeaveState('installed');
+    const first = new Date(date.getFullYear(), date.getMonth(), date.getDate() - (view === 'month' ? 35 : 0));
+    const last = new Date(date.getFullYear(), date.getMonth(), date.getDate() + (view === 'month' ? 41 : view === 'week' ? 6 : 0));
+    const from = dayKey(first);
+    const to = dayKey(last);
+    api(`/people/leave-calendar?${new URLSearchParams({ from, to, status: 'approved' })}`)
+      .then((result) => {
+        if (current) setPeopleLeave(approvedLeaveCalendarEvents(result.data || []));
       })
       .catch(() => {
         if (current) setPeopleLeaveState('unavailable');
       });
-    return () => { current = false; };
-  }, [api, scope, date, view]);
-  useEffect(() => {
-    let current = true;
-    setCrmEntries([]);
-    setCrmState('loading');
-    api('/apps')
-      .then(async (result) => {
-        const installed = (result.apps || []).some(
-          (app: any) => app.id === 'crm' && app.installation?.status === 'installed',
-        );
-        if (!current) return;
-        setCrmState(installed ? 'installed' : 'missing');
-        if (!installed) return;
-        const entries = await api('/crm/entries?limit=100&offset=0');
-        if (current)
-          setCrmEntries(
-            (entries.data || []).filter((entry: any) =>
-              ['lead', 'opportunity'].includes(entry.kind),
-            ),
-          );
-      })
-      .catch(() => {
-        if (current) setCrmState('error');
-      });
     return () => {
       current = false;
     };
-  }, [api, scope]);
+  }, [api, scope, date, view, installedApps]);
   useEffect(() => {
     if (
       view === 'month' ||

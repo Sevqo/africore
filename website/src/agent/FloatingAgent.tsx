@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { SandboxCloneStage } from './SandboxCloneStage';
+import { AgentMarkdown } from './AgentMarkdown';
 import { useMultimodalInput } from './useMultimodalInput';
 import {
   dispatchAgentWorkspaceCommitted,
@@ -17,7 +18,7 @@ const FLOAT_PROMPTS: Record<'business' | 'personal' | 'developer', { label: stri
       label: 'Growth & sales diagnosis',
       prompt: 'How is our business faring and how can we improve sales and win more customers?',
     },
-    { label: 'Fetch a document', prompt: 'Fetch my latest documents' },
+    { label: 'Upcoming schedule', prompt: 'What meetings and tasks do I have scheduled?' },
     { label: 'Web research', prompt: 'Search the web for East Africa SME invoicing trends' },
     { label: 'Schedule meeting', prompt: 'Schedule a meeting tomorrow' },
     { label: 'Log CRM lead', prompt: 'Create a CRM lead for Savannah Retail KES 65000' },
@@ -36,22 +37,40 @@ const FLOAT_PROMPTS: Record<'business' | 'personal' | 'developer', { label: stri
   ],
 };
 
-function renderCompactAgentMarkdown(text: string) {
-  return text.split('\n').map((line, idx) => {
-    if (!line.trim()) return <div key={idx} style={{ height: 4 }} />;
-    const parts = line.split(/(\*\*[^*]+\*\*)/g);
-    return (
-      <div key={idx}>
-        {parts.map((p, pIdx) =>
-          p.startsWith('**') && p.endsWith('**') ? (
-            <strong key={pIdx}>{p.slice(2, -2)}</strong>
-          ) : (
-            <span key={pIdx}>{p}</span>
-          ),
-        )}
-      </div>
-    );
-  });
+const ACTION_OR_RESEARCH_TOOLS = new Set([
+  'web_research',
+  'read_public_url',
+  'analyze_app',
+  'schedule_meeting',
+  'update_or_cancel_meeting',
+  'create_project',
+  'create_task',
+  'complete_work_task',
+  'create_crm_lead',
+  'update_crm_lead_stage',
+  'create_draft_invoice',
+  'create_customer',
+  'record_expense',
+  'record_personal_income',
+  'create_obligation',
+  'manage_personal_budget',
+  'create_sales_quotation',
+  'create_inventory_product',
+  'create_support_ticket',
+  'create_marketing_campaign',
+  'create_suite_record',
+  'create_document',
+  'post_channel_message',
+  'send_workspace_reply',
+  'create_developer_application',
+]);
+
+function looksLikeActionOrResearch(text: string): boolean {
+  const p = text.toLowerCase();
+  if (/^(?:hi|hello|hey|thanks|thank\s+you|ok|okay|what\s+can\s+you\s+do|who\s+are\s+you)\b/.test(p.trim())) {
+    return false;
+  }
+  return /\b(schedule|book|create|add|new|draft|record|log|register|cancel|reschedule|complete|move|update|post|publish|search\s+(?:the\s+)?(?:web|internet|online)|web\s+research|https?:\/\/)\b/.test(p);
 }
 
 export function FloatingAgent({
@@ -95,6 +114,7 @@ export function FloatingAgent({
   const [usedVoice, setUsedVoice] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const initializedConv = useRef(false);
 
   const multimodal = useMultimodalInput(
@@ -148,6 +168,44 @@ export function FloatingAgent({
     el.style.height = `${Math.min(116, Math.max(38, el.scrollHeight))}px`;
   }, [prompt, open]);
 
+  useEffect(() => {
+    if (open) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [open, activeConvId, overview?.runs?.length, busy]);
+
+  function openRunInComputerUse(run: any) {
+    const fallbackClone: SandboxCloneBlueprint = {
+      clone_kind:
+        run?.tool_name === 'web_research' || run?.tool_name === 'read_public_url'
+          ? 'research'
+          : 'intelligence',
+      page_title: `AfriCore ${run?.result?.destination?.tab || 'Intelligence'}`,
+      section_label: run?.tool_name || 'Workspace Inspection',
+      primary_cta: 'Open in Workspace',
+      tool_id: run?.tool_name || 'analyze_business',
+      target_tab: run?.result?.destination?.tab || 'Overview',
+      target_app: run?.result?.destination?.app,
+      currency,
+      staged_params: { prompt: run?.prompt || '', summary: run?.summary || '' },
+      editable_fields: [],
+    };
+    const clone: SandboxCloneBlueprint = run?.result?.sandbox_clone || fallbackClone;
+    setEditedParams({});
+    setOpen(false);
+    setMinimizedForSandbox(true);
+    setSandboxRun({
+      runId: run.id,
+      approvalId: run.status === 'awaiting_approval' ? run.result?.approval_id || null : null,
+      actionSummary: run.summary || run.prompt || '',
+      status: run.status || 'completed',
+      blueprint: clone,
+      steps: run.steps || [],
+      destination: run.result?.destination,
+      isWorking: false,
+    });
+  }
+
   async function submitPrompt(text?: string) {
     const clean = (text ?? prompt).trim();
     const hasImages = multimodal.attachments.length > 0;
@@ -157,28 +215,32 @@ export function FloatingAgent({
     setPendingPrompt(effectivePrompt);
     setPrompt('');
     setError('');
-    // Immediately open Desktop split-screen Computer Use in active "working" state!
-    const bootingBlueprint: SandboxCloneBlueprint = {
-      clone_kind: 'intelligence',
-      page_title: 'AfriCore Virtual Screen',
-      section_label: 'Operating workspace tools…',
-      primary_cta: 'Open in Workspace',
-      tool_id: 'working',
-      target_tab: 'Workspace',
-      currency,
-      staged_params: { prompt: effectivePrompt },
-      editable_fields: [],
-    };
-    setSandboxRun({
-      runId: 'working',
-      approvalId: null,
-      actionSummary: effectivePrompt,
-      status: 'running',
-      blueprint: bootingBlueprint,
-      steps: [],
-      isWorking: true,
-      workingPrompt: effectivePrompt,
-    });
+    // A1: Auto-open split-screen Computer Use during working state only for actions/writes & deep research;
+    // keep quick Q&A and greetings seamlessly in chat!
+    const shouldPreOpenStage = hasImages || looksLikeActionOrResearch(effectivePrompt);
+    if (shouldPreOpenStage) {
+      const bootingBlueprint: SandboxCloneBlueprint = {
+        clone_kind: 'intelligence',
+        page_title: 'AfriCore Virtual Screen',
+        section_label: 'Operating workspace tools…',
+        primary_cta: 'Open in Workspace',
+        tool_id: 'working',
+        target_tab: 'Workspace',
+        currency,
+        staged_params: { prompt: effectivePrompt },
+        editable_fields: [],
+      };
+      setSandboxRun({
+        runId: 'working',
+        approvalId: null,
+        actionSummary: effectivePrompt,
+        status: 'running',
+        blueprint: bootingBlueprint,
+        steps: [],
+        isWorking: true,
+        workingPrompt: effectivePrompt,
+      });
+    }
     try {
       const modality =
         hasImages && usedVoice
@@ -208,51 +270,16 @@ export function FloatingAgent({
       multimodal.clearAttachments();
       await refresh();
 
-      const fallbackClone: SandboxCloneBlueprint = {
-        clone_kind: run?.tool_name === 'web_research' || run?.tool_name === 'read_public_url' ? 'research' : 'intelligence',
-        page_title: `AfriCore ${run?.result?.destination?.tab || 'Intelligence'}`,
-        section_label: run?.tool_name || 'Workspace Inspection',
-        primary_cta: 'Open in Workspace',
-        tool_id: run?.tool_name || 'analyze_business',
-        target_tab: run?.result?.destination?.tab || 'Overview',
-        target_app: run?.result?.destination?.app,
-        currency,
-        staged_params: { prompt: effectivePrompt, summary: run?.summary || '' },
-        editable_fields: [],
-      };
-      const clone: SandboxCloneBlueprint = run?.result?.sandbox_clone || fallbackClone;
-      if (run?.status === 'needs_input') {
+      const shouldAutoShowStage =
+        run?.status === 'awaiting_approval' ||
+        (run?.status === 'completed' && ACTION_OR_RESEARCH_TOOLS.has(String(run?.tool_name || '')));
+
+      if (run?.status === 'needs_input' || !shouldAutoShowStage) {
         closeAllSandbox();
         setOpen(true);
         window.setTimeout(() => textareaRef.current?.focus(), 40);
-      } else if (run?.status === 'awaiting_approval') {
-        setEditedParams({});
-        setOpen(false);
-        setMinimizedForSandbox(true);
-        setSandboxRun({
-          runId: run.id,
-          approvalId: run.result?.approval_id || null,
-          actionSummary: run.summary || clean,
-          status: run.status,
-          blueprint: clone,
-          steps: run.steps || [],
-          destination: run.result?.destination,
-          isWorking: false,
-        });
       } else {
-        setEditedParams({});
-        setOpen(false);
-        setMinimizedForSandbox(true);
-        setSandboxRun({
-          runId: run.id,
-          approvalId: null,
-          actionSummary: run.summary || clean,
-          status: run.status || 'completed',
-          blueprint: clone,
-          steps: run.steps || [],
-          destination: run.result?.destination,
-          isWorking: false,
-        });
+        openRunInComputerUse(run);
       }
     } catch (e) {
       closeAllSandbox();
@@ -311,7 +338,10 @@ export function FloatingAgent({
     (item: any) => item.status === 'pending',
   );
   const runs: any[] = overview?.runs || [];
-  const activeClarificationRun = runs.find((r) => r.status === 'needs_input');
+  const activeConvRuns = runs
+    .filter((r: any) => String(r.conversation_id || `conv_${r.id}`) === activeConvId)
+    .sort((a: any, b: any) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  const activeClarificationRun = activeConvRuns.find((r) => r.status === 'needs_input');
   const creditsRemaining = overview?.billing?.credits_remaining;
   const agentHandle = overview?.policy?.agent_handle;
   const isolationLabel =
@@ -522,19 +552,21 @@ export function FloatingAgent({
                   </button>
                 </div>
 
-                <div className="agent-quick-chips" aria-label="Quick agent actions">
-                  {(FLOAT_PROMPTS[workspaceKind] || FLOAT_PROMPTS.business).map((item) => (
-                    <button
-                      key={item.label}
-                      type="button"
-                      className="agent-quick-chip"
-                      disabled={busy}
-                      onClick={() => void submitPrompt(item.prompt)}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
+                {activeConvRuns.length === 0 && (
+                  <div className="agent-quick-chips" aria-label="Quick agent actions">
+                    {(FLOAT_PROMPTS[workspaceKind] || FLOAT_PROMPTS.business).map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        className="agent-quick-chip"
+                        disabled={busy}
+                        onClick={() => void submitPrompt(item.prompt)}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
             {pendingApprovals.map((item: any) => {
               const fields: any[] = item.payload?.sandbox_clone?.editable_fields || [];
@@ -656,12 +688,16 @@ export function FloatingAgent({
               );
             })}
 
-            {runs
-              .filter((r: any) => String(r.conversation_id || `conv_${r.id}`) === activeConvId)
-              .sort((a: any, b: any) =>
-                String(a.created_at || '').localeCompare(String(b.created_at || '')),
-              )
-              .map((run: any) => (
+            {activeConvRuns.map((run: any) => {
+              const creditLabel =
+                run.status === 'needs_input'
+                  ? ' · Clarifying'
+                  : run.result?.billing_mode === 'byok_zero_credits'
+                    ? ' · BYOK (0 cr)'
+                    : run.credits_used > 0
+                      ? ` · ${run.credits_used} cr`
+                      : ' · 0 cr';
+              return (
               <article
                 key={run.id}
                 className={
@@ -673,7 +709,7 @@ export function FloatingAgent({
                 <div className="agent-run-top">
                   <span>
                     <code>{run.tool_name}</code>
-                    {run.credits_used > 0 ? ` · ${run.credits_used} cr` : ' · Clarifying'}
+                    {creditLabel}
                   </span>
                   <span className={`agent-status-chip agent-status-${run.status}`}>
                     {run.status === 'needs_input'
@@ -682,7 +718,34 @@ export function FloatingAgent({
                   </span>
                 </div>
                 <p className="agent-run-prompt">{run.prompt}</p>
-                <div className="agent-run-summary">{renderCompactAgentMarkdown(run.summary || '')}</div>
+                <div className="agent-run-summary">
+                  <AgentMarkdown text={run.summary || ''} />
+                </div>
+                {run.status !== 'needs_input' && run.tool_name !== 'workspace_help' && (
+                  <div className="agent-approval-actions" style={{ marginTop: 6 }}>
+                    <button
+                      type="button"
+                      className="quiet-button"
+                      style={{ fontSize: 11.5, minHeight: 26, padding: '2px 8px' }}
+                      onClick={() => openRunInComputerUse(run)}
+                    >
+                      Watch Computer Use
+                    </button>
+                    {run.result?.destination && (
+                      <button
+                        type="button"
+                        className="quiet-button"
+                        style={{ fontSize: 11.5, minHeight: 26, padding: '2px 8px' }}
+                        onClick={() => {
+                          setOpen(false);
+                          onNavigateDestination(run.result.destination);
+                        }}
+                      >
+                        Open {run.result.destination.tab}
+                      </button>
+                    )}
+                  </div>
+                )}
                 {Array.isArray(run.result?.data?.recommended_actions) &&
                   run.result.data.recommended_actions.length > 0 && (
                     <div className="agent-followup-chips">
@@ -701,7 +764,8 @@ export function FloatingAgent({
                     </div>
                   )}
               </article>
-            ))}
+              );
+            })}
 
             {busy && pendingPrompt && (
               <article className="agent-working-card" aria-live="polite">
@@ -717,6 +781,7 @@ export function FloatingAgent({
                 <div className="agent-working-shimmer" aria-hidden="true" />
               </article>
             )}
+            <div ref={messagesEndRef} />
               </>
             )}
           </div>

@@ -120,23 +120,48 @@ export async function create(
   kind: Kind,
   data: Record<string, unknown>,
   id: string = randomUUID(),
-) {
+): Promise<DomainObject> {
   const stamp = now();
+  const payload = JSON.stringify(data);
   await dbRun(
     'INSERT INTO ac2_objects(id,org_id,environment,kind,data,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
-    [id, a.org, a.environment, kind, JSON.stringify(data), stamp, stamp],
+    [id, a.org, a.environment, kind, payload, stamp, stamp],
   );
   await audit(a.org, a.actor, kind + '.created', id);
-  return get(a, id, kind);
+  return {
+    ...JSON.parse(payload),
+    id,
+    org_id: a.org,
+    environment: a.environment,
+    kind,
+    version: 1,
+    created_at: stamp,
+    updated_at: stamp,
+  };
 }
-export async function change(a: Access, object: DomainObject, data: Record<string, unknown>) {
-  const { id, org_id, environment, kind, version, created_at, updated_at, ...rest } = object;
+export async function change(
+  a: Access,
+  object: DomainObject,
+  data: Record<string, unknown>,
+): Promise<DomainObject> {
+  const { id, org_id, environment, kind, version, created_at, updated_at: _prev, ...rest } = object;
+  const stamp = now();
+  const payload = JSON.stringify({ ...rest, ...data });
   const result = await dbRun(
     'UPDATE ac2_objects SET data=?,version=version+1,updated_at=? WHERE id=? AND org_id=? AND environment=? AND version=?',
-    [JSON.stringify({ ...rest, ...data }), now(), id, a.org, a.environment, version],
+    [payload, stamp, id, a.org, a.environment, version],
   );
   if (!result.changes) fail(409, 'Resource changed; reload before retry');
-  return get(a, id, kind);
+  return {
+    ...JSON.parse(payload),
+    id,
+    org_id,
+    environment,
+    kind,
+    version: Number(version) + 1,
+    created_at,
+    updated_at: stamp,
+  };
 }
 export async function legacy(a: Access, kind: string) {
   return (

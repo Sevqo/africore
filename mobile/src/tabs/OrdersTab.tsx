@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   CheckCircle2,
   Copy,
@@ -24,7 +24,10 @@ import {
 } from '../lib/format';
 import { BottomSheet } from '../components/BottomSheet';
 import { StatusPill } from '../components/StatusPill';
-import { PayMobileView } from '../modules/PayMobileView';
+
+const PayMobileView = lazy(() =>
+  import('../modules/PayMobileView').then((m) => ({ default: m.PayMobileView })),
+);
 
 export type OrdersSegment = 'orders' | 'invoices' | 'quotations' | 'payments' | 'pos';
 
@@ -47,6 +50,7 @@ export function OrdersTab({
 }) {
   const [segment, setSegment] = useState<OrdersSegment>(initialSegment);
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
   const [rows, setRows] = useState<any[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
@@ -58,6 +62,11 @@ export function OrdersTab({
   const [selected, setSelected] = useState<any>(null);
   const [checkoutLink, setCheckoutLink] = useState('');
   const [createOpen, setCreateOpen] = useState<'order' | 'invoice' | 'quote' | null>(null);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedQuery(query), 250);
+    return () => window.clearTimeout(t);
+  }, [query]);
 
   useEffect(() => {
     setSegment(initialSegment);
@@ -81,11 +90,12 @@ export function OrdersTab({
     setLoading(true);
     setError('');
 
+    const q = debouncedQuery.trim();
     const path =
       segment === 'orders'
-        ? `/records/orders?limit=60${query ? '&q=' + encodeURIComponent(query) : ''}`
+        ? `/records/orders?limit=60${q ? '&q=' + encodeURIComponent(q) : ''}`
         : segment === 'invoices'
-          ? `/records/invoices?limit=60${query ? '&q=' + encodeURIComponent(query) : ''}`
+          ? `/records/invoices?limit=60${q ? '&q=' + encodeURIComponent(q) : ''}`
           : `/sales/quotations?limit=60`;
 
     Promise.allSettled([api(path), api('/records/customers?limit=100')]).then(([main, cust]) => {
@@ -106,7 +116,7 @@ export function OrdersTab({
     return () => {
       alive = false;
     };
-  }, [scope, segment, query, revision]);
+  }, [scope, segment, debouncedQuery, revision]);
 
   const customerMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -285,7 +295,9 @@ export function OrdersTab({
       {segment === 'pos' ? (
         <MobilePOSCounter api={api} scope={scope} currency={currency} />
       ) : segment === 'payments' ? (
-        <PayMobileView api={api} scope={scope} currency={currency} />
+        <Suspense fallback={<div className="m-skeleton" />}>
+          <PayMobileView api={api} scope={scope} currency={currency} />
+        </Suspense>
       ) : (
         <>
           <div className="m-search-row">

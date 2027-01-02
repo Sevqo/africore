@@ -1,9 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  Check,
   ChevronRight,
   ExternalLink,
   Globe,
   Plus,
+  Search,
   Shield,
   Store,
 } from 'lucide-react';
@@ -831,6 +833,9 @@ export function SmartExtendedAppView({
     }
   }
 
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+
   const isAnalyticsSummary = module === 'analytics' && currentTab.id === 'summary' && payload && !Array.isArray(payload);
   const isFunnelSummary = module === 'marketing' && currentTab.id === 'funnel' && payload && !Array.isArray(payload);
 
@@ -845,6 +850,41 @@ export function SmartExtendedAppView({
       payload?.reports ||
       [];
 
+  const availableStatuses = useMemo(() => {
+    const s = new Set<string>();
+    for (const row of rows) {
+      const d = unwrap(row);
+      const st = String(row?.status || d?.status || '').toLowerCase();
+      if (st) s.add(st);
+    }
+    return [...s].slice(0, 6);
+  }, [rows]);
+
+  const filteredRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return rows.filter((row) => {
+      const d = unwrap(row);
+      const st = String(row?.status || d?.status || '').toLowerCase();
+      if (statusFilter !== 'all' && st !== statusFilter) return false;
+      if (!q) return true;
+      return `${rowTitle(row, '')} ${rowSubtitle(row)} ${st}`.toLowerCase().includes(q);
+    });
+  }, [rows, query, statusFilter]);
+
+  async function runQuickTransition(path: string, method: 'POST' | 'PATCH' | 'PUT', body: Record<string, unknown>) {
+    setBusy(true);
+    setError('');
+    try {
+      await api(path, method, body);
+      setSelected(null);
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -855,7 +895,11 @@ export function SmartExtendedAppView({
                 key={t.id}
                 type="button"
                 className={`m-action-pill${activeTab === t.id ? ' is-primary' : ''}`}
-                onClick={() => setActiveTab(t.id)}
+                onClick={() => {
+                  setActiveTab(t.id);
+                  setStatusFilter('all');
+                  setQuery('');
+                }}
               >
                 {t.label}
               </button>
@@ -874,6 +918,44 @@ export function SmartExtendedAppView({
           </button>
         )}
       </div>
+
+      {!isAnalyticsSummary && !isFunnelSummary && rows.length > 0 && (
+        <>
+          <div className="m-search-row" style={{ marginTop: 8 }}>
+            <div className="m-search-box" style={{ flex: 1 }}>
+              <Search size={15} color="var(--fg-muted)" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={`Filter ${currentTab.label.toLowerCase()}…`}
+                aria-label={`Filter ${currentTab.label}`}
+              />
+            </div>
+          </div>
+          {availableStatuses.length > 1 && (
+            <div className="m-chips" style={{ padding: '4px 0 6px' }}>
+              <button
+                type="button"
+                className={`m-chip${statusFilter === 'all' ? ' is-active' : ''}`}
+                onClick={() => setStatusFilter('all')}
+              >
+                All ({rows.length})
+              </button>
+              {availableStatuses.map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={`m-chip${statusFilter === st ? ' is-active' : ''}`}
+                  onClick={() => setStatusFilter(st)}
+                >
+                  {st.replaceAll('_', ' ')}
+                </button>
+              ))}
+            </div>
+          )}
+        </>
+      )}
 
       {error && <div className="m-alert is-error">{error}</div>}
 
@@ -958,14 +1040,22 @@ export function SmartExtendedAppView({
               </div>
             ))}
         </div>
-      ) : rows.length === 0 ? (
+      ) : filteredRows.length === 0 ? (
         <div className="m-empty">
-          <p className="m-empty-title">No {currentTab.label.toLowerCase()} yet</p>
-          <span>Entries created on mobile or desktop sync here automatically.</span>
+          <p className="m-empty-title">
+            {rows.length > 0
+              ? `No matching ${currentTab.label.toLowerCase()}`
+              : `No ${currentTab.label.toLowerCase()} yet`}
+          </p>
+          <span>
+            {rows.length > 0
+              ? 'Try clearing your search or status filter.'
+              : 'Entries created on mobile or desktop sync here automatically.'}
+          </span>
         </div>
       ) : (
         <div className="m-flat-list">
-          {rows.slice(0, 50).map((row, idx) => {
+          {filteredRows.slice(0, 50).map((row, idx) => {
             const d = unwrap(row);
             const moneyVal = d.total_minor ?? d.amount_minor ?? d.price_minor ?? d.mrr_minor;
             return (
@@ -1001,27 +1091,78 @@ export function SmartExtendedAppView({
         onClose={() => setSelected(null)}
       >
         {selected && (
-          <div className="m-kv-list">
-            {Object.entries(unwrap(selected))
-              .filter(
-                ([k, v]) =>
-                  !['id', 'org_id', 'environment', 'data', '_data', 'version'].includes(k) &&
-                  v !== null &&
-                  v !== undefined &&
-                  typeof v !== 'object' &&
-                  String(v).length > 0,
-              )
-              .slice(0, 12)
-              .map(([k, v]) => (
-                <div key={k} className="m-kv-row">
-                  <span className="m-kv-label">{k.replaceAll('_', ' ')}</span>
-                  <span className="m-kv-value">
-                    {k.endsWith('_minor') && typeof v === 'number'
-                      ? formatMoney(v, currency)
-                      : String(v)}
-                  </span>
-                </div>
-              ))}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="m-kv-list">
+              {Object.entries(unwrap(selected))
+                .filter(
+                  ([k, v]) =>
+                    !['id', 'org_id', 'environment', 'data', '_data', 'version'].includes(k) &&
+                    v !== null &&
+                    v !== undefined &&
+                    typeof v !== 'object' &&
+                    String(v).length > 0,
+                )
+                .slice(0, 12)
+                .map(([k, v]) => (
+                  <div key={k} className="m-kv-row">
+                    <span className="m-kv-label">{k.replaceAll('_', ' ')}</span>
+                    <span className="m-kv-value">
+                      {k.endsWith('_minor') && typeof v === 'number'
+                        ? formatMoney(v, currency)
+                        : String(v)}
+                    </span>
+                  </div>
+                ))}
+            </div>
+            {module === 'support' && currentTab.id === 'tickets' && selected.id && (
+              <div style={{ display: 'flex', gap: 8 }}>
+                {String(selected.status || '').toLowerCase() !== 'resolved' && (
+                  <button
+                    type="button"
+                    className="m-btn m-btn-primary m-btn-sm"
+                    style={{ flex: 1 }}
+                    disabled={busy}
+                    onClick={() =>
+                      void runQuickTransition(`/support/tickets/${selected.id}/status`, 'PATCH', {
+                        status: 'resolved',
+                      })
+                    }
+                  >
+                    <Check size={14} /> Resolve ticket
+                  </button>
+                )}
+                {String(selected.status || '').toLowerCase() !== 'closed' && (
+                  <button
+                    type="button"
+                    className="m-btn m-btn-secondary m-btn-sm"
+                    style={{ flex: 1 }}
+                    disabled={busy}
+                    onClick={() =>
+                      void runQuickTransition(`/support/tickets/${selected.id}/status`, 'PATCH', {
+                        status: 'closed',
+                      })
+                    }
+                  >
+                    Close
+                  </button>
+                )}
+              </div>
+            )}
+            {module === 'marketing' &&
+              currentTab.id === 'campaigns' &&
+              selected.id &&
+              String(selected.status || '').toLowerCase() === 'draft' && (
+                <button
+                  type="button"
+                  className="m-btn m-btn-primary m-btn-block"
+                  disabled={busy}
+                  onClick={() =>
+                    void runQuickTransition(`/marketing/campaigns/${selected.id}/launch`, 'POST', {})
+                  }
+                >
+                  <Check size={14} /> Launch campaign
+                </button>
+              )}
           </div>
         )}
       </BottomSheet>

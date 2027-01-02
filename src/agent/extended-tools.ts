@@ -5,8 +5,9 @@ import { getMemberAccessOverride, memberCanUseApp } from '../platform/member-acc
 import { all as allOpObjects, atomic as atomicOp, change as changeOp, create as createOpObject } from '../operations/store';
 import { financialSnapshot } from '../operations/intelligence';
 import { crmOverview, editCrmEntry } from '../operations/crm';
-import { calendarEvents } from '../apps/phase3';
-import { workProjects } from '../erp/work';
+import { calendarEvents, cancelCalendarEvent, editCalendarEvent } from '../apps/phase3';
+import { moveTask, workProjects } from '../erp/work';
+import { decode as decodeErp, visible as visibleErp } from '../erp/store';
 import { createDocument, documents, documentContent } from '../erp/documents';
 import { inventoryOverview } from '../inventory/service';
 import { listWorkChannels, postWorkChannelMessage } from '../erp/work-discussions';
@@ -37,6 +38,14 @@ function parseJsonSafe(raw: unknown): any {
     return JSON.parse(raw);
   } catch {
     return {};
+  }
+}
+
+function safeDecodeErpData(a: Access, row: any): any {
+  try {
+    return decodeErp(a, row).data || {};
+  } catch {
+    return parseJsonSafe(row?.data);
   }
 }
 
@@ -92,7 +101,7 @@ export const EXTENDED_AGENT_TOOL_CATALOG: AgentToolDefinition[] = [
     default_permission: 'autonomous',
     credit_category: 'analysis_read',
     target_tab: 'Finance',
-    target_app: 'invoicing',
+    target_app: 'finance',
   },
   {
     id: 'list_orders_and_sales',
@@ -274,6 +283,47 @@ export const EXTENDED_AGENT_TOOL_CATALOG: AgentToolDefinition[] = [
     credit_category: 'tool_action',
     target_tab: 'Expenses',
   },
+  {
+    id: 'workspace_help',
+    name: 'Workspace assistant greeting & help',
+    description:
+      'Respond conversationally to greetings, thank-yous, or capability questions with tailored quick actions for the active workspace.',
+    category: 'communication',
+    access_kind: 'read',
+    workspace_kinds: ['business', 'personal', 'developer'],
+    required_capability: 'read',
+    default_permission: 'autonomous',
+    credit_category: 'analysis_read',
+    target_tab: 'Overview',
+  },
+  {
+    id: 'update_or_cancel_meeting',
+    name: 'Reschedule or cancel calendar meeting',
+    description:
+      'Reschedule an existing calendar meeting to a new date/time or cancel it cleanly with approval.',
+    category: 'scheduling',
+    access_kind: 'write',
+    workspace_kinds: ['business', 'personal'],
+    required_capability: 'operations',
+    default_permission: 'approval_required',
+    credit_category: 'tool_action',
+    target_tab: 'Apps',
+    target_app: 'calendar',
+  },
+  {
+    id: 'complete_work_task',
+    name: 'Complete or update Work task stage',
+    description:
+      'Mark an existing AfriCore Work task as completed or move it to another project board stage.',
+    category: 'operations',
+    access_kind: 'write',
+    workspace_kinds: ['business'],
+    required_capability: 'operations',
+    default_permission: 'approval_required',
+    credit_category: 'tool_action',
+    target_tab: 'Apps',
+    target_app: 'work',
+  },
 ];
 
 export const EXTENDED_TOOL_IDS = new Set(EXTENDED_AGENT_TOOL_CATALOG.map((t) => t.id));
@@ -312,18 +362,30 @@ export async function executeExtendedAgentTool(
     const limit = Math.min(20, Math.max(3, Number(params.limit || 10)));
     const matches: { kind: string; id: string; title: string; detail: string }[] = [];
 
-    const [records, erpRows, opRows] = await Promise.all([
+    const [records, erpRows, opRows, productRows, crmRows, quoteRows] = await Promise.all([
       dbAll(
         'SELECT id, kind, data, created_at FROM ac_records WHERE org_id=? AND environment=? ORDER BY created_at DESC LIMIT 120',
         [a.org, a.environment],
       ).catch(() => []),
       dbAll(
-        'SELECT id, kind, status, data, created_at FROM ac_erp_objects WHERE org_id=? AND environment=? ORDER BY created_at DESC LIMIT 120',
+        'SELECT * FROM ac_erp_objects WHERE org_id=? AND environment=? ORDER BY created_at DESC LIMIT 120',
         [a.org, a.environment],
       ).catch(() => []),
       dbAll(
         'SELECT id, kind, data, created_at FROM ac2_objects WHERE org_id=? AND environment=? AND kind IN (?,?,?,?,?) ORDER BY created_at DESC LIMIT 120',
         [a.org, a.environment, 'expenses', 'obligations', 'work_channel_message', 'personal_budgets', 'work_channel'],
+      ).catch(() => []),
+      dbAll(
+        'SELECT id, sku, name, status, data FROM ac_products WHERE org_id=? AND environment=? ORDER BY updated_at DESC LIMIT 60',
+        [a.org, a.environment],
+      ).catch(() => []),
+      dbAll(
+        "SELECT id, kind, status, data FROM ac_crm_entries WHERE org_id=? AND environment=? AND status<>'archived' ORDER BY updated_at DESC LIMIT 60",
+        [a.org, a.environment],
+      ).catch(() => []),
+      dbAll(
+        'SELECT id, status, currency, data FROM ac_sales_quotes WHERE org_id=? AND environment=? ORDER BY updated_at DESC LIMIT 40',
+        [a.org, a.environment],
       ).catch(() => []),
     ]);
 
@@ -333,15 +395,42 @@ export async function executeExtendedAgentTool(
       if (matches.length >= limit) break;
       const d = parseJsonSafe(r.data);
       const title = String(d.name || d.title || d.reference || d.invoice_number || d.sku || r.id.slice(0, 8));
-      const detail = `${r.kind} · status=${d.status || 'active'}${d.amount_minor ? ` · ${moneyFmt(d.amount_minor, d.currency || currency)}` : ''}`;
+      const detail = `${r.kind} · status=${d.status || 'active'}${d.amount_minor || d.total_minor ? ` · ${moneyFmt(Number(d.amount_minor || d.total_minor || 0), d.currency || currency)}` : ''}`;
       if (matchText(`${r.kind} ${title} ${JSON.stringify(d).slice(0, 400)}`)) {
         matches.push({ kind: String(r.kind), id: String(r.id), title, detail });
       }
     }
-    for (const r of erpRows) {
+    for (const r of productRows) {
       if (matches.length >= limit) break;
       const d = parseJsonSafe(r.data);
-      const title = String(d.name || d.title || d.subject || d.filename || r.id.slice(0, 8));
+      const title = String(r.name || d.name || r.sku || r.id.slice(0, 8));
+      const detail = `product · SKU=${r.sku || '—'} · status=${r.status || 'active'}`;
+      if (matchText(`product ${title} ${r.sku || ''} ${JSON.stringify(d).slice(0, 300)}`)) {
+        matches.push({ kind: 'product', id: String(r.id), title, detail });
+      }
+    }
+    for (const r of crmRows) {
+      if (matches.length >= limit) break;
+      const d = parseJsonSafe(r.data);
+      const title = String(d.title || d.name || r.id.slice(0, 8));
+      const detail = `crm_${r.kind || 'lead'} · stage=${d.stage || r.status || 'new'}`;
+      if (matchText(`crm ${title} ${d.stage || ''} ${JSON.stringify(d).slice(0, 300)}`)) {
+        matches.push({ kind: `crm_${r.kind || 'lead'}`, id: String(r.id), title, detail });
+      }
+    }
+    for (const r of quoteRows) {
+      if (matches.length >= limit) break;
+      const d = parseJsonSafe(r.data);
+      const title = String(d.title || d.reference || r.id.slice(0, 8));
+      const detail = `sales_quote · status=${r.status || 'draft'}`;
+      if (matchText(`sales_quote ${title} ${JSON.stringify(d).slice(0, 300)}`)) {
+        matches.push({ kind: 'sales_quote', id: String(r.id), title, detail });
+      }
+    }
+    for (const r of erpRows) {
+      if (matches.length >= limit) break;
+      const d = safeDecodeErpData(a, r);
+      const title = String(d.name || d.title || d.subject || d.filename || d.full_name || r.id.slice(0, 8));
       const detail = `${r.kind} · status=${r.status || d.status || 'active'}`;
       if (matchText(`${r.kind} ${title} ${JSON.stringify(d).slice(0, 400)}`)) {
         matches.push({ kind: String(r.kind), id: String(r.id), title, detail });
@@ -378,7 +467,7 @@ export async function executeExtendedAgentTool(
     const kind = String(params.kind || 'auto').toLowerCase();
 
     // Channel recap summary if channel name requested
-    if (kind === 'channel' || /^#?[a-z0-9-]+$/i.test(topic)) {
+    if (kind === 'channel' || (topic && /^#?[a-z0-9-]+$/i.test(topic))) {
       try {
         const dir = await listWorkChannels(a);
         const cleanSlug = topic.replace(/^#/, '').toLowerCase();
@@ -443,9 +532,10 @@ export async function executeExtendedAgentTool(
       workProjects(a).catch(() => ({ data: [] })),
       calendarEvents(a).catch(() => ({ data: [] })),
     ]);
-    const confirmedIn = Number((snap as any)?.summary?.confirmed_inflow_minor || 0);
-    const outflows = Number((snap as any)?.summary?.recorded_outflow_minor || 0);
-    const unpaid = Number((snap as any)?.summary?.unpaid_receivables_minor || 0);
+    const totals = (snap as any)?.totals || {};
+    const confirmedIn = Number(totals.confirmed_inflows_minor || 0);
+    const outflows = Number(totals.recorded_outflows_minor || 0);
+    const unpaid = Number(totals.outstanding_minor || 0);
     const projects = (projectsRes as any)?.data || [];
     const events = (calRes as any)?.data || [];
 
@@ -486,7 +576,7 @@ export async function executeExtendedAgentTool(
           reference: String(d.invoice_number || d.reference || r.id.slice(0, 8)),
           customer_name: String(d.customer_name || d.customer_id || 'Customer'),
           status: overdue ? 'overdue' : status,
-          amount_minor: Number(d.amount_minor || 0),
+          amount_minor: Number(d.total_minor ?? d.amount_minor ?? 0),
           currency: String(d.currency || currency),
           due_date: due || null,
         };
@@ -518,11 +608,11 @@ export async function executeExtendedAgentTool(
       dbAll(
         "SELECT id, data, created_at FROM ac_records WHERE org_id=? AND environment=? AND kind='orders' ORDER BY created_at DESC LIMIT 30",
         [a.org, a.environment],
-      ),
+      ).catch(() => []),
       dbAll(
-        "SELECT id, status, data, created_at FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='sales_quotation' ORDER BY created_at DESC LIMIT 30",
+        'SELECT id, status, currency, data, created_at FROM ac_sales_quotes WHERE org_id=? AND environment=? ORDER BY created_at DESC LIMIT 30',
         [a.org, a.environment],
-      ),
+      ).catch(() => []),
     ]);
     const orderItems = orders.map((r) => {
       const d = parseJsonSafe(r.data);
@@ -531,7 +621,7 @@ export async function executeExtendedAgentTool(
         reference: String(d.reference || d.order_number || r.id.slice(0, 8)),
         customer: String(d.customer_name || d.customer_id || 'Customer'),
         status: String(d.status || 'pending'),
-        amount_minor: Number(d.amount_minor || 0),
+        amount_minor: Number(d.total_minor ?? d.amount_minor ?? 0),
         currency: String(d.currency || currency),
       };
     });
@@ -539,10 +629,10 @@ export async function executeExtendedAgentTool(
       const d = parseJsonSafe(r.data);
       return {
         id: r.id,
-        title: String(d.title || d.reference || r.id.slice(0, 8)),
+        title: String(d.title || d.reference || d.customer_name || r.id.slice(0, 8)),
         status: String(r.status || 'draft'),
-        total_minor: Number(d.total_minor || d.amount_minor || 0),
-        currency: String(d.currency || currency),
+        total_minor: Number(d.total_minor ?? d.amount_minor ?? 0),
+        currency: String(r.currency || d.currency || currency),
       };
     });
     const lines = [
@@ -566,25 +656,37 @@ export async function executeExtendedAgentTool(
   }
 
   if (tool.id === 'inspect_inventory_stock') {
-    const overview = await inventoryOverview(a).catch(() => null);
-    const products = await dbAll(
-      "SELECT id, data FROM ac_records WHERE org_id=? AND environment=? AND kind='products' ORDER BY created_at DESC LIMIT 40",
-      [a.org, a.environment],
-    ).catch(() => []);
+    const [overview, products, stockAgg] = await Promise.all([
+      inventoryOverview(a).catch(() => null),
+      dbAll(
+        'SELECT id, sku, name, status, data FROM ac_products WHERE org_id=? AND environment=? ORDER BY updated_at DESC LIMIT 60',
+        [a.org, a.environment],
+      ).catch(() => []),
+      dbAll(
+        'SELECT product_id, SUM(quantity_milli) AS on_hand_milli FROM ac_stock_movements WHERE org_id=? AND environment=? GROUP BY product_id',
+        [a.org, a.environment],
+      ).catch(() => []),
+    ]);
+    const qtyByProduct = new Map<string, number>();
+    for (const row of stockAgg) {
+      qtyByProduct.set(String(row.product_id), Math.round(Number(row.on_hand_milli || 0) / 1000));
+    }
     const lowStockOnly = Boolean(params.low_stock_only);
     const items = products
       .map((r) => {
         const d = parseJsonSafe(r.data);
-        const qty = Number(d.stock_quantity ?? d.quantity_on_hand ?? 0);
-        const reorder = Number(d.reorder_point ?? 5);
+        const qty = qtyByProduct.has(String(r.id))
+          ? qtyByProduct.get(String(r.id))!
+          : Number(d.stock_quantity ?? d.quantity_on_hand ?? 0);
+        const reorder = Number(d.reorder_point ?? d.low_stock_threshold ?? 5);
         return {
           id: r.id,
-          name: String(d.name || 'Product'),
-          sku: String(d.sku || ''),
+          name: String(r.name || d.name || 'Product'),
+          sku: String(r.sku || d.sku || ''),
           quantity: qty,
           reorder_point: reorder,
           low_stock: qty <= reorder,
-          sale_price_minor: Number(d.sale_price_minor || 0),
+          sale_price_minor: Number(d.unit_price_minor ?? d.sale_price_minor ?? d.price_minor ?? 0),
           currency: String(d.currency || currency),
         };
       })
@@ -613,15 +715,16 @@ export async function executeExtendedAgentTool(
     const [snap, entries, expenses] = await Promise.all([
       financialSnapshot(a, { currency }).catch(() => null),
       dbAll(
-        "SELECT id, status, data, created_at FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='accounting_entry' ORDER BY created_at DESC LIMIT 30",
+        'SELECT id, reference, status, currency, entry_on, source_type FROM ac_accounting_entries WHERE org_id=? AND environment=? ORDER BY entry_on DESC, created_at DESC LIMIT 30',
         [a.org, a.environment],
       ).catch(() => []),
       allOpObjects(a, 'expenses').catch(() => []),
     ]);
-    const confirmedIn = Number((snap as any)?.summary?.confirmed_inflow_minor || 0);
-    const outflows = Number((snap as any)?.summary?.recorded_outflow_minor || 0);
-    const net = confirmedIn - outflows;
-    const unpaid = Number((snap as any)?.summary?.unpaid_receivables_minor || 0);
+    const totals = (snap as any)?.totals || {};
+    const confirmedIn = Number(totals.confirmed_inflows_minor || 0);
+    const outflows = Number(totals.recorded_outflows_minor || 0);
+    const net = Number(totals.net_movement_minor ?? confirmedIn - outflows);
+    const unpaid = Number(totals.outstanding_minor || 0);
     return {
       summary: [
         `**Accounting & Financial Summary (${currency})**`,
@@ -646,20 +749,35 @@ export async function executeExtendedAgentTool(
 
   if (tool.id === 'list_crm_pipeline') {
     const stageFilter = String(params.stage || '').toLowerCase();
-    const overview = await crmOverview(a).catch(() => null);
-    const rows = await dbAll(
-      'SELECT id, title, stage, value_minor, currency, customer_id, updated_at FROM ac_crm_entries WHERE org_id=? AND environment=? ORDER BY updated_at DESC LIMIT 40',
-      [a.org, a.environment],
-    ).catch(() => []);
-    const deals = rows.filter((r: any) => !stageFilter || String(r.stage || '').toLowerCase() === stageFilter);
-    const totalMinor = deals.reduce((s: number, r: any) => s + Number(r.value_minor || 0), 0);
+    const [overview, rows] = await Promise.all([
+      crmOverview(a).catch(() => null),
+      dbAll(
+        "SELECT id, kind, status, customer_id, data, updated_at FROM ac_crm_entries WHERE org_id=? AND environment=? AND status<>'archived' ORDER BY updated_at DESC LIMIT 40",
+        [a.org, a.environment],
+      ).catch(() => []),
+    ]);
+    const parsedDeals = rows.map((r: any) => {
+      const d = parseJsonSafe(r.data);
+      return {
+        id: String(r.id),
+        title: String(d.title || d.name || 'CRM Deal'),
+        stage: String(d.stage || r.status || 'new'),
+        value_minor: Number(d.value_minor ?? d.amount_minor ?? d.expected_revenue_minor ?? 0),
+        currency: String(d.currency || currency),
+        customer_id: r.customer_id || null,
+      };
+    });
+    const deals = parsedDeals.filter(
+      (d) => !stageFilter || d.stage.toLowerCase() === stageFilter,
+    );
+    const totalMinor = deals.reduce((s, r) => s + r.value_minor, 0);
     const lines = [
       `**CRM Pipeline** (${deals.length} deals · total value ${moneyFmt(totalMinor, currency)})`,
       ...deals
         .slice(0, 12)
         .map(
-          (d: any, idx: number) =>
-            `${idx + 1}. **${d.title}** — Stage: **${d.stage || 'new'}** · ${moneyFmt(Number(d.value_minor || 0), String(d.currency || currency))} (ID: \`${d.id}\`)`,
+          (d, idx) =>
+            `${idx + 1}. **${d.title}** — Stage: **${d.stage}** · ${moneyFmt(d.value_minor, d.currency)} (ID: \`${d.id.slice(0, 8)}\`)`,
         ),
     ];
     if (deals.length === 0) lines.push('• No matching CRM deals in this pipeline yet.');
@@ -680,24 +798,32 @@ export async function executeExtendedAgentTool(
     const leadTitle = String(params.title || params.lead_name || '').trim().toLowerCase();
 
     const rows = await dbAll(
-      'SELECT id, title, stage, value_minor, currency FROM ac_crm_entries WHERE org_id=? AND environment=? ORDER BY updated_at DESC LIMIT 50',
+      "SELECT id, kind, status, data FROM ac_crm_entries WHERE org_id=? AND environment=? AND status<>'archived' ORDER BY updated_at DESC LIMIT 50",
       [a.org, a.environment],
     );
+    const parsed = rows.map((r: any) => {
+      const d = parseJsonSafe(r.data);
+      return {
+        id: String(r.id),
+        title: String(d.title || d.name || 'CRM Deal'),
+        stage: String(d.stage || r.status || 'new'),
+      };
+    });
     const match =
-      (leadId && rows.find((r: any) => r.id === leadId)) ||
-      (leadTitle && rows.find((r: any) => String(r.title || '').toLowerCase().includes(leadTitle))) ||
-      rows[0];
+      (leadId && parsed.find((r) => r.id === leadId || r.id.startsWith(leadId))) ||
+      (leadTitle && parsed.find((r) => r.title.toLowerCase().includes(leadTitle))) ||
+      parsed[0];
     if (!match) fail(404, 'No matching CRM lead found to update.');
 
     await editCrmEntry(
       a,
-      String(match.id),
+      match.id,
       { stage: targetStage, ...(note ? { notes: note } : {}) },
       'agent-crm-stage-' + idempotencySeed,
     );
     return {
       summary: `Moved CRM lead **${match.title}** from \`${match.stage}\` → **${targetStage}**.`,
-      record_id: String(match.id),
+      record_id: match.id,
       destination: { tab: 'Apps', app: 'crm' },
       data: { lead_id: match.id, title: match.title, previous_stage: match.stage, stage: targetStage },
       steps: [],
@@ -709,21 +835,17 @@ export async function executeExtendedAgentTool(
       fail(403, 'Your role does not have access to People & HR records.');
     }
     const [employees, leaveRows] = await Promise.all([
-      dbAll(
-        "SELECT id, status, data FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='people_employee' ORDER BY created_at DESC LIMIT 40",
-        [a.org, a.environment],
-      ).catch(() => []),
-      dbAll(
-        "SELECT id, status, data FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='people_leave' ORDER BY created_at DESC LIMIT 30",
-        [a.org, a.environment],
-      ).catch(() => []),
+      visibleErp(a, 'employee').catch(() => []),
+      visibleErp(a, 'leave_request').catch(() => []),
     ]);
-    const pendingLeave = leaveRows.filter((l: any) => String(l.status || '').toLowerCase() === 'pending');
+    const pendingLeave = leaveRows.filter((l: any) =>
+      ['pending', 'submitted', 'requested'].includes(String(l.status || l.data?.status || '').toLowerCase()),
+    );
     const lines = [
       `**People & HR Overview** (${employees.length} employees · ${pendingLeave.length} pending leave requests)`,
       ...employees.slice(0, 10).map((e: any) => {
-        const d = parseJsonSafe(e.data);
-        return `• **${d.full_name || d.name || 'Employee'}** — ${d.job_title || d.department || 'Staff'} (${e.status || 'active'})`;
+        const d = e.data || {};
+        return `• **${d.full_name || d.name || 'Employee'}** — ${d.job_title || d.title || d.department || 'Staff'} (${e.status || 'active'})`;
       }),
     ];
     if (employees.length === 0) lines.push('• No employee records created yet.');
@@ -737,27 +859,22 @@ export async function executeExtendedAgentTool(
 
   if (tool.id === 'inspect_procurement') {
     const [suppliers, pos, bills] = await Promise.all([
-      dbAll(
-        "SELECT id, status, data FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='supplier' ORDER BY created_at DESC LIMIT 30",
-        [a.org, a.environment],
-      ).catch(() => []),
-      dbAll(
-        "SELECT id, status, data FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='purchase_order' ORDER BY created_at DESC LIMIT 30",
-        [a.org, a.environment],
-      ).catch(() => []),
-      dbAll(
-        "SELECT id, status, data FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='supplier_bill' ORDER BY created_at DESC LIMIT 30",
-        [a.org, a.environment],
-      ).catch(() => []),
+      visibleErp(a, 'supplier_profile').catch(() => []),
+      visibleErp(a, 'purchase_order').catch(() => []),
+      visibleErp(a, 'supplier_bill').catch(() => []),
     ]);
     const lines = [
       `**Procurement Overview** (${suppliers.length} suppliers · ${pos.length} purchase orders · ${bills.length} vendor bills)`,
       ...pos.slice(0, 8).map((po: any) => {
-        const d = parseJsonSafe(po.data);
-        return `• PO **${d.reference || po.id.slice(0, 8)}** · ${d.supplier_name || 'Supplier'} · ${moneyFmt(Number(d.total_minor || 0), String(d.currency || currency))} (${po.status})`;
+        const d = po.data || {};
+        return `• PO **${d.reference || d.number || po.id.slice(0, 8)}** · ${d.supplier_name || 'Supplier'} · ${moneyFmt(Number(d.total_minor || d.amount_minor || 0), String(d.currency || currency))} (${po.status})`;
+      }),
+      ...suppliers.slice(0, 4).map((s: any) => {
+        const d = s.data || {};
+        return `• Supplier **${d.name || s.id.slice(0, 8)}** (${s.status || 'active'})`;
       }),
     ];
-    if (pos.length === 0) lines.push('• No purchase orders logged yet.');
+    if (pos.length === 0 && suppliers.length === 0) lines.push('• No suppliers or purchase orders logged yet.');
     return {
       summary: lines.join('\n'),
       destination: { tab: 'Apps', app: 'procurement' },
@@ -768,24 +885,18 @@ export async function executeExtendedAgentTool(
 
   if (tool.id === 'inspect_support_and_marketing') {
     const [tickets, campaigns] = await Promise.all([
-      dbAll(
-        "SELECT id, status, data FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='support_ticket' ORDER BY created_at DESC LIMIT 30",
-        [a.org, a.environment],
-      ).catch(() => []),
-      dbAll(
-        "SELECT id, status, data FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='marketing_campaign' ORDER BY created_at DESC LIMIT 20",
-        [a.org, a.environment],
-      ).catch(() => []),
+      visibleErp(a, 'support_ticket').catch(() => []),
+      visibleErp(a, 'marketing_campaign').catch(() => []),
     ]);
     const lines = [
       `**Support & Marketing Snapshot** (${tickets.length} support tickets · ${campaigns.length} marketing campaigns)`,
       ...tickets.slice(0, 8).map((t: any) => {
-        const d = parseJsonSafe(t.data);
-        return `• Ticket **${d.subject || t.id.slice(0, 8)}** · priority: ${d.priority || 'normal'} (${t.status || 'open'})`;
+        const d = t.data || {};
+        return `• Ticket **${d.subject || d.title || t.id.slice(0, 8)}** · priority: ${d.priority || 'normal'} (${t.status || 'open'})`;
       }),
       ...campaigns.slice(0, 5).map((c: any) => {
-        const d = parseJsonSafe(c.data);
-        return `• Campaign **${d.name || c.id.slice(0, 8)}** · ${String(d.channel || 'email').toUpperCase()} (${c.status || 'draft'})`;
+        const d = c.data || {};
+        return `• Campaign **${d.name || d.title || c.id.slice(0, 8)}** · ${String(d.channel || 'email').toUpperCase()} (${c.status || 'draft'})`;
       }),
     ];
     if (tickets.length === 0 && campaigns.length === 0) {
@@ -802,23 +913,21 @@ export async function executeExtendedAgentTool(
   if (tool.id === 'list_work_and_calendar') {
     const [projectsRes, tasks, calRes] = await Promise.all([
       workProjects(a).catch(() => ({ data: [] })),
-      dbAll(
-        "SELECT id, status, data FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='work_task' ORDER BY created_at DESC LIMIT 30",
-        [a.org, a.environment],
-      ).catch(() => []),
+      visibleErp(a, 'work_task').catch(() => []),
       calendarEvents(a).catch(() => ({ data: [] })),
     ]);
     const projects = (projectsRes as any)?.data || [];
     const events = (calRes as any)?.data || [];
     const lines = [
       `**Work & Calendar Schedule** (${projects.length} projects · ${tasks.length} tasks · ${events.length} calendar events)`,
-      ...events.slice(0, 6).map((e: any) => {
+      ...events.slice(0, 8).map((e: any) => {
         const d = e.data || e;
-        return `• Meeting **${d.title || 'Event'}** — ${String(d.starts_at || '').slice(0, 16).replace('T', ' ')}`;
+        const when = String(d.start || d.starts_at || '').slice(0, 16).replace('T', ' ');
+        return `• Meeting **${d.title || 'Event'}** — ${when || 'Scheduled'}${d.location ? ` (${d.location})` : ''}`;
       }),
       ...tasks.slice(0, 8).map((t: any) => {
-        const d = parseJsonSafe(t.data);
-        return `• Task **${d.title || t.id.slice(0, 8)}** (${t.status || d.status || 'open'})`;
+        const d = t.data || {};
+        return `• Task **${d.title || t.id.slice(0, 8)}** (${t.stage || t.status || d.status || 'open'})`;
       }),
     ];
     if (events.length === 0 && tasks.length === 0 && projects.length === 0) {
@@ -898,7 +1007,7 @@ export async function executeExtendedAgentTool(
       allOpObjects(a, 'expenses').catch(() => []),
       allOpObjects(a, 'obligations').catch(() => []),
       dbAll(
-        'SELECT amount_minor, currency, source, occurred_at FROM ac_personal_income WHERE org_id=? AND environment=? ORDER BY occurred_at DESC LIMIT 40',
+        'SELECT amount_minor, currency, description, occurred_on FROM ac_personal_income WHERE workspace_id=? AND environment=? ORDER BY occurred_on DESC LIMIT 40',
         [a.org, a.environment],
       ).catch(() => []),
       calendarEvents(a).catch(() => ({ data: [] })),
@@ -942,7 +1051,10 @@ export async function executeExtendedAgentTool(
 
   if (tool.id === 'manage_personal_budget') {
     const category = String(params.category || 'General').trim().slice(0, 60);
-    const monthlyLimitMinor = Math.max(100, Math.round(Number(params.monthly_limit_minor || params.amount_minor || 150000)));
+    const monthlyLimitMinor = Math.max(
+      100,
+      Math.round(Number(params.monthly_limit_minor || params.limit_minor || params.amount_minor || 150000)),
+    );
     const saved = await atomicOp(a, async () => {
       const existing = (await allOpObjects(a, 'personal_budgets')).find(
         (b) => String(b.category || '').toLowerCase() === category.toLowerCase() && String(b.currency || currency) === currency,
@@ -962,6 +1074,153 @@ export async function executeExtendedAgentTool(
       record_id: saved?.id || null,
       destination: { tab: 'Expenses' },
       data: { budget_id: saved?.id || null, category, monthly_limit_minor: monthlyLimitMinor, currency },
+      steps: [],
+    };
+  }
+
+  if (tool.id === 'workspace_help') {
+    const intent = String(params.intent || 'greeting').toLowerCase();
+    const isThanks = intent === 'thanks';
+    const workspaceHint = String(params.workspace_kind || 'business');
+    const quickActions =
+      workspaceHint === 'personal'
+        ? [
+            { title: 'Check personal budgets & cashflow', action_prompt: 'Inspect my personal budgets, income, and expenses' },
+            { title: 'Check upcoming calendar', action_prompt: 'What meetings do I have coming up?' },
+            { title: 'Log a personal expense', action_prompt: 'Record a groceries expense of KES 3,500' },
+          ]
+        : workspaceHint === 'developer'
+          ? [
+              { title: 'Run API & webhook diagnostics', action_prompt: 'Inspect developer API diagnostics' },
+              { title: 'Register a sandbox app', action_prompt: 'Create a developer sandbox application' },
+            ]
+          : [
+              { title: 'Business health brief', action_prompt: 'How is our business performing this month?' },
+              { title: 'Check overdue invoices', action_prompt: 'List overdue invoices and receivables' },
+              { title: 'Check upcoming meetings & tasks', action_prompt: 'What meetings and tasks do I have scheduled?' },
+              { title: 'Schedule a meeting', action_prompt: 'Schedule a team sync tomorrow at 10am' },
+            ];
+    const summary = isThanks
+      ? "You're welcome! Let me know whenever you need to check records, run a forecast, schedule a meeting, or stage an update in your workspace."
+      : `Hi! I'm your **AfriCore Workspace Agent**. I can inspect live data across your apps, summarize Team Chat or Documents, search the web, and stage actions like meetings, tasks, invoices, expenses, and CRM updates with your approval.\n\nWhat would you like to work on?`;
+    return {
+      summary,
+      destination: { tab: 'Overview' },
+      data: { intent, recommended_actions: quickActions },
+      steps: [],
+    };
+  }
+
+  if (tool.id === 'update_or_cancel_meeting') {
+    const action = String(params.action || 'cancel').toLowerCase();
+    const query = String(params.title || params.event_title || params.query || '').trim().toLowerCase();
+    const eventId = String(params.event_id || '').trim();
+    const events = await visibleErp(a, 'calendar_event').catch(() => []);
+    const activeEvents = events.filter((e: any) => e.status === 'active');
+    const match =
+      (eventId && activeEvents.find((e: any) => e.id === eventId || e.id.startsWith(eventId))) ||
+      (query &&
+        activeEvents.find((e: any) =>
+          String(e.data?.title || '').toLowerCase().includes(query),
+        )) ||
+      activeEvents[0];
+    if (!match) fail(404, 'No matching active calendar meeting found.');
+
+    if (action === 'cancel' || action === 'delete') {
+      await cancelCalendarEvent(a, match.id, match.version, 'agent-cal-cancel-' + idempotencySeed);
+      return {
+        summary: `Cancelled calendar meeting **"${match.data?.title || 'Event'}"**.`,
+        record_id: match.id,
+        destination: { tab: 'Apps', app: 'calendar' },
+        data: { event_id: match.id, title: match.data?.title, action: 'cancelled' },
+        steps: [],
+      };
+    }
+
+    // Reschedule existing meeting
+    const hoursFromNow = Number(params.hours_from_now || 24);
+    const startDt = new Date(Date.now() + hoursFromNow * 3600_000);
+    if (params.preferred_hour !== undefined && params.preferred_hour !== null) {
+      startDt.setUTCHours(Number(params.preferred_hour), Number(params.preferred_minute || 0), 0, 0);
+    }
+    const durationMin = Math.max(15, Math.min(480, Number(params.duration_minutes || 45)));
+    const newStart = String(params.starts_at || startDt.toISOString());
+    const newEnd = new Date(Date.parse(newStart) + durationMin * 60_000).toISOString();
+    const oldData = match.data || {};
+    await editCalendarEvent(
+      a,
+      match.id,
+      {
+        title: String(params.new_title || oldData.title || 'Meeting'),
+        description: String(oldData.description || ''),
+        start: newStart,
+        end: newEnd,
+        timezone: String(oldData.timezone || 'Africa/Nairobi'),
+        location: String(params.location || oldData.location || ''),
+        meeting_url: String(oldData.meeting_url || ''),
+        visibility: oldData.visibility || 'workspace',
+        recurrence: oldData.recurrence || 'none',
+        attendees: Array.isArray(oldData.attendees)
+          ? oldData.attendees.map((p: any) => p.user_id || p).filter(Boolean)
+          : [],
+        expected_version: match.version,
+      },
+      'agent-cal-edit-' + idempotencySeed,
+    );
+    return {
+      summary: `Rescheduled meeting **"${oldData.title || 'Event'}"** to **${newStart.slice(0, 16).replace('T', ' ')}** (${durationMin} min).`,
+      record_id: match.id,
+      destination: { tab: 'Apps', app: 'calendar' },
+      data: { event_id: match.id, title: oldData.title, start: newStart, end: newEnd, action: 'rescheduled' },
+      steps: [],
+    };
+  }
+
+  if (tool.id === 'complete_work_task') {
+    const query = String(params.title || params.task_title || params.query || '').trim().toLowerCase();
+    const taskId = String(params.task_id || '').trim();
+    const targetStageHint = String(params.stage || 'Complete').trim();
+    const projectsRes = await workProjects(a).catch(() => ({ data: [] }));
+    const projects = (projectsRes as any)?.data || [];
+    const tasks = await visibleErp(a, 'work_task').catch(() => []);
+    const openTasks = tasks.filter((t: any) => t.status !== 'completed');
+    const match =
+      (taskId && tasks.find((t: any) => t.id === taskId || t.id.startsWith(taskId))) ||
+      (query &&
+        openTasks.find((t: any) =>
+          String(t.data?.title || '').toLowerCase().includes(query),
+        )) ||
+      openTasks[0];
+    if (!match) fail(404, 'No matching open Work task found to update.');
+
+    const project = projects.find((p: any) => p.id === match.root_id);
+    if (!project) fail(404, 'Parent Work project not found for task.');
+    const stages: string[] = Array.isArray(project.data?.stages)
+      ? project.data.stages
+      : ['Planned', 'In progress', 'Review', 'Complete'];
+    const destStage =
+      stages.find((s) => s.toLowerCase() === targetStageHint.toLowerCase()) ||
+      stages[stages.length - 1] ||
+      'Complete';
+    const isComplete = /complete|done|closed/i.test(destStage);
+
+    await moveTask(
+      a,
+      project.id,
+      {
+        task_id: match.id,
+        stage: destStage,
+        task_status: isComplete ? 'completed' : 'in_progress',
+        expected_project_version: Number(project.version || 1),
+        expected_task_version: Number(match.version || 1),
+      },
+      'agent-task-done-' + idempotencySeed,
+    );
+    return {
+      summary: `Moved Work task **"${match.data?.title || 'Task'}"** to **${destStage}**${isComplete ? ' (marked complete)' : ''}.`,
+      record_id: match.id,
+      destination: { tab: 'Apps', app: 'work' },
+      data: { task_id: match.id, project_id: project.id, title: match.data?.title, stage: destStage },
       steps: [],
     };
   }
@@ -1222,6 +1481,29 @@ const TOOL_PARAM_SCHEMAS: Record<string, Record<string, unknown>> = {
       name: { type: 'string', description: 'Sandbox application name' },
     },
     required: ['name'],
+  },
+  workspace_help: {
+    type: 'object',
+    properties: {
+      intent: { type: 'string', enum: ['greeting', 'thanks', 'help'] },
+    },
+  },
+  update_or_cancel_meeting: {
+    type: 'object',
+    properties: {
+      action: { type: 'string', enum: ['cancel', 'reschedule'], description: 'Whether to cancel or reschedule the meeting' },
+      title: { type: 'string', description: 'Title or keyword matching the meeting' },
+      starts_at: { type: 'string', description: 'New ISO 8601 start time when rescheduling' },
+      duration_minutes: { type: 'integer', description: 'New duration in minutes' },
+    },
+    required: ['action'],
+  },
+  complete_work_task: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', description: 'Title or keyword matching the Work task' },
+      stage: { type: 'string', description: 'Target board stage (default Complete)' },
+    },
   },
 };
 

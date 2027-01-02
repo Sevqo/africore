@@ -630,11 +630,11 @@ export async function executeAgentTool(
         [targetAccess.org, targetAccess.environment],
       ).catch(() => []),
       dbAll(
-        "SELECT id FROM ac_records WHERE org_id=? AND environment=? AND kind='products'",
+        'SELECT id FROM ac_products WHERE org_id=? AND environment=?',
         [targetAccess.org, targetAccess.environment],
       ).catch(() => []),
       dbAll(
-        "SELECT id FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='sales_quotation'",
+        'SELECT id FROM ac_sales_quotes WHERE org_id=? AND environment=?',
         [targetAccess.org, targetAccess.environment],
       ).catch(() => []),
       dbAll(

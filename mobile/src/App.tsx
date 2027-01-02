@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   Bot,
@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { appCatalog } from '../../src/apps/catalog';
 import { isDemo, startDemo } from '../../website/src/demo/transport';
-import { api, createOrgApi, retryAccountBootstrap } from './lib/api';
+import { api, clearMobileQueryCache, createOrgApi, retryAccountBootstrap } from './lib/api';
 import { managedSignOut } from './lib/auth';
 import { navigateMobile, useMobileRoute } from './lib/router';
 import { useTheme } from './lib/theme';
@@ -37,12 +37,25 @@ import {
   type SidebarDestination,
 } from './components/DesktopSidebarDrawer';
 import { HomeTab, type QuickActionTarget } from './tabs/HomeTab';
-import { ChatTab } from './tabs/ChatTab';
-import { OrdersTab, type OrdersSegment } from './tabs/OrdersTab';
-import { CatalogTab, type CatalogSegment } from './tabs/CatalogTab';
-import { AgentTab } from './tabs/AgentTab';
-import { AppsTab, type ModuleView } from './tabs/AppsTab';
-import { FocusedMobileWorkspace } from './tabs/FocusedMobileWorkspace';
+import type { OrdersSegment } from './tabs/OrdersTab';
+import type { CatalogSegment } from './tabs/CatalogTab';
+import type { ModuleView } from './tabs/AppsTab';
+
+const ChatTab = lazy(() => import('./tabs/ChatTab').then((m) => ({ default: m.ChatTab })));
+const OrdersTab = lazy(() => import('./tabs/OrdersTab').then((m) => ({ default: m.OrdersTab })));
+const CatalogTab = lazy(() => import('./tabs/CatalogTab').then((m) => ({ default: m.CatalogTab })));
+const AgentTab = lazy(() => import('./tabs/AgentTab').then((m) => ({ default: m.AgentTab })));
+const AppsTab = lazy(() => import('./tabs/AppsTab').then((m) => ({ default: m.AppsTab })));
+const FocusedMobileWorkspace = lazy(() =>
+  import('./tabs/FocusedMobileWorkspace').then((m) => ({ default: m.FocusedMobileWorkspace })),
+);
+
+const mobileTabFallback = (
+  <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className="m-skeleton" />
+    <div className="m-skeleton" />
+  </div>
+);
 
 type BusinessTab = 'home' | 'chat' | 'orders' | 'catalog' | 'agent' | 'apps';
 
@@ -309,7 +322,11 @@ function AuthenticatedMobileApp({
   useEffect(() => {
     if (!orgApi) return;
     refreshUnread();
-    const id = window.setInterval(refreshUnread, 45_000);
+    const id = window.setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        refreshUnread();
+      }
+    }, 45_000);
     return () => {
       window.clearInterval(id);
     };
@@ -565,6 +582,7 @@ function AuthenticatedMobileApp({
   }, [workspaceApps]);
 
   async function handleSignOut() {
+    clearMobileQueryCache();
     await managedSignOut();
     window.location.replace('/login');
   }
@@ -836,22 +854,24 @@ function AuthenticatedMobileApp({
       </header>
 
       {workspace.kind !== 'business' && orgApi ? (
-        <FocusedMobileWorkspace
-          workspace={workspace}
-          api={orgApi}
-          scope={scope}
-          currency={currency}
-          environment={environment}
-          onEnvironmentChange={setEnvironment}
-          themeMode={theme.mode}
-          onThemeChange={theme.setMode}
-          fontSize={fontSize.size}
-          onFontSizeChange={fontSize.setSize}
-          onSignOut={handleSignOut}
-          onOpenWorkspaces={() => navigateMobile('/app/workspaces')}
-          userEmail={userEmail}
-          openNotificationsTick={focusedNotifTick}
-        />
+        <Suspense fallback={mobileTabFallback}>
+          <FocusedMobileWorkspace
+            workspace={workspace}
+            api={orgApi}
+            scope={scope}
+            currency={currency}
+            environment={environment}
+            onEnvironmentChange={setEnvironment}
+            themeMode={theme.mode}
+            onThemeChange={theme.setMode}
+            fontSize={fontSize.size}
+            onFontSizeChange={fontSize.setSize}
+            onSignOut={handleSignOut}
+            onOpenWorkspaces={() => navigateMobile('/app/workspaces')}
+            userEmail={userEmail}
+            openNotificationsTick={focusedNotifTick}
+          />
+        </Suspense>
       ) : (
         orgApi && (
           <>
@@ -871,79 +891,81 @@ function AuthenticatedMobileApp({
                 />
               )}
 
-              {tab === 'chat' && (
-                <ChatTab
-                  api={orgApi}
-                  scope={scope}
-                  currency={currency}
-                  onChannelModeChange={setInChatChannel}
-                  onNotificationsChanged={refreshUnread}
-                />
-              )}
+              <Suspense fallback={mobileTabFallback}>
+                {tab === 'chat' && (
+                  <ChatTab
+                    api={orgApi}
+                    scope={scope}
+                    currency={currency}
+                    onChannelModeChange={setInChatChannel}
+                    onNotificationsChanged={refreshUnread}
+                  />
+                )}
 
-              {tab === 'orders' && (
-                <OrdersTab
-                  api={orgApi}
-                  scope={scope}
-                  currency={currency}
-                  initialSegment={ordersSegment}
-                  initialStatusFilter={ordersStatusFilter}
-                  autoOpenCreate={autoCreateOrder}
-                  onClearAutoCreate={() => setAutoCreateOrder(null)}
-                />
-              )}
+                {tab === 'orders' && (
+                  <OrdersTab
+                    api={orgApi}
+                    scope={scope}
+                    currency={currency}
+                    initialSegment={ordersSegment}
+                    initialStatusFilter={ordersStatusFilter}
+                    autoOpenCreate={autoCreateOrder}
+                    onClearAutoCreate={() => setAutoCreateOrder(null)}
+                  />
+                )}
 
-              {tab === 'catalog' && (
-                <CatalogTab
-                  api={orgApi}
-                  scope={scope}
-                  currency={currency}
-                  initialSegment={catalogSegment}
-                  autoOpenCustomer={autoCreateCustomer}
-                  onClearAutoCustomer={() => setAutoCreateCustomer(false)}
-                />
-              )}
+                {tab === 'catalog' && (
+                  <CatalogTab
+                    api={orgApi}
+                    scope={scope}
+                    currency={currency}
+                    initialSegment={catalogSegment}
+                    autoOpenCustomer={autoCreateCustomer}
+                    onClearAutoCustomer={() => setAutoCreateCustomer(false)}
+                  />
+                )}
 
-              {tab === 'agent' && (
-                <AgentTab
-                  api={orgApi}
-                  scope={scope}
-                  currency={currency}
-                  workspaceKind="business"
-                  workspaceName={wsName}
-                  onBack={() => openTab(prevTab)}
-                  onOpenChat={() => openTab('chat')}
-                />
-              )}
+                {tab === 'agent' && (
+                  <AgentTab
+                    api={orgApi}
+                    scope={scope}
+                    currency={currency}
+                    workspaceKind="business"
+                    workspaceName={wsName}
+                    onBack={() => openTab(prevTab)}
+                    onOpenChat={() => openTab('chat')}
+                  />
+                )}
 
-              {tab === 'apps' && (
-                <AppsTab
-                  api={orgApi}
-                  scope={scope}
-                  currency={currency}
-                  environment={environment}
-                  onEnvironmentChange={setEnvironment}
-                  themeMode={theme.mode}
-                  onThemeChange={theme.setMode}
-                  fontSize={fontSize.size}
-                  onFontSizeChange={fontSize.setSize}
-                  workspaceApps={workspaceApps}
-                  appsError={appsError}
-                  onRefreshApps={refreshApps}
-                  activeModule={activeModule}
-                  onSelectModule={selectModule}
-                  onOpenCoreTab={(targetTab, sub) => {
-                    setActiveModule(null);
-                    openTab(targetTab);
-                    if (targetTab === 'orders' && sub) setOrdersSegment(sub as OrdersSegment);
-                    if (targetTab === 'catalog' && sub) setCatalogSegment(sub as CatalogSegment);
-                  }}
-                  onSignOut={handleSignOut}
-                  onOpenWorkspaces={() => navigateMobile('/app/workspaces')}
-                  workspaceName={wsName}
-                  userEmail={userEmail}
-                />
-              )}
+                {tab === 'apps' && (
+                  <AppsTab
+                    api={orgApi}
+                    scope={scope}
+                    currency={currency}
+                    environment={environment}
+                    onEnvironmentChange={setEnvironment}
+                    themeMode={theme.mode}
+                    onThemeChange={theme.setMode}
+                    fontSize={fontSize.size}
+                    onFontSizeChange={fontSize.setSize}
+                    workspaceApps={workspaceApps}
+                    appsError={appsError}
+                    onRefreshApps={refreshApps}
+                    activeModule={activeModule}
+                    onSelectModule={selectModule}
+                    onOpenCoreTab={(targetTab, sub) => {
+                      setActiveModule(null);
+                      openTab(targetTab);
+                      if (targetTab === 'orders' && sub) setOrdersSegment(sub as OrdersSegment);
+                      if (targetTab === 'catalog' && sub) setCatalogSegment(sub as CatalogSegment);
+                    }}
+                    onSignOut={handleSignOut}
+                    onOpenWorkspaces={() => navigateMobile('/app/workspaces')}
+                    workspaceName={wsName}
+                    userEmail={userEmail}
+                  />
+                )}
+              </Suspense>
             </main>
 
             {/* Flush White Desktop-Styled Bottom Tab Bar */}

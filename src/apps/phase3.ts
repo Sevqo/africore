@@ -6,6 +6,7 @@ import { hash, now, seal, unseal } from '../platform/crypto';
 import {
   authorize,
   currentMember,
+  decode,
   history as erpHistory,
   insert,
   operation,
@@ -297,13 +298,13 @@ export async function calendarEvents(a: Access, from?: string, to?: string) {
   const role = await currentMember(a);
   if (!['owner', 'admin'].includes(role)) {
     const allActive = await dbAll(
-      "SELECT id FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='calendar_event' AND status='active' ORDER BY created_at DESC LIMIT 500",
+      "SELECT * FROM ac_erp_objects WHERE org_id=? AND environment=? AND kind='calendar_event' AND status='active' ORDER BY created_at DESC LIMIT 500",
       [a.org, a.environment],
     );
     const byId = new Map(events.map((event) => [event.id, event]));
     for (const row of allActive) {
       if (byId.has(row.id)) continue;
-      const ev = await read(a, row.id, 'calendar_event');
+      const ev = decode(a, row);
       if (ev.owner_id === a.actor || ev.data.visibility !== 'private') {
         byId.set(row.id, ev);
       }

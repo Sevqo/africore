@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Calendar,
   Check,
   ChevronRight,
   Clock,
   Copy,
+  Download,
   FileText,
   Folder,
   FolderKanban,
@@ -15,7 +16,9 @@ import {
   MapPin,
   Phone,
   Plus,
+  Search,
   Star,
+  Upload,
   Users,
 } from 'lucide-react';
 import type { OrgApi } from '../lib/api';
@@ -1358,12 +1361,25 @@ export function DocumentsMobileView({
 }) {
   const [view, setView] = useState<'mine' | 'company' | 'shared' | 'starred' | 'recent'>('mine');
   const [folderStack, setFolderStack] = useState<{ id: string; name: string }[]>([]);
+  const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [docs, setDocs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [createFolderOpen, setCreateFolderOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [previewDoc, setPreviewDoc] = useState<{
+    id: string;
+    title: string;
+    contentType: string;
+    filename: string;
+    base64: string;
+    textPreview?: string;
+  } | null>(null);
+  const [loadingPreviewId, setLoadingPreviewId] = useState('');
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
   const currentFolder = folderStack[folderStack.length - 1] || null;
   const viewLabels: Record<typeof view, string> = {
@@ -1375,14 +1391,22 @@ export function DocumentsMobileView({
   };
 
   useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedQuery(query), 250);
+    return () => window.clearTimeout(t);
+  }, [query]);
+
+  useEffect(() => {
     let alive = true;
     setLoading(true);
     setError('');
-    const folderParam = currentFolder
-      ? `&folder_id=${encodeURIComponent(currentFolder.id)}`
-      : view === 'mine' || view === 'company'
-        ? '&folder_id=root'
-        : '';
+    const q = debouncedQuery.trim();
+    const folderParam = q
+      ? `&q=${encodeURIComponent(q)}`
+      : currentFolder
+        ? `&folder_id=${encodeURIComponent(currentFolder.id)}`
+        : view === 'mine' || view === 'company'
+          ? '&folder_id=root'
+          : '';
     api(`/documents?view=${view}&offset=0${folderParam}`)
       .then((res) => {
         if (!alive) return;
@@ -1397,7 +1421,7 @@ export function DocumentsMobileView({
     return () => {
       alive = false;
     };
-  }, [scope, view, currentFolder?.id, revision]);
+  }, [scope, view, currentFolder?.id, debouncedQuery, revision]);
 
   async function toggleStar(doc: any) {
     try {
@@ -1405,6 +1429,103 @@ export function DocumentsMobileView({
       setRevision((n) => n + 1);
     } catch (err) {
       setError((err as Error).message);
+    }
+  }
+
+  async function openFilePreview(doc: any, title: string) {
+    setLoadingPreviewId(doc.id);
+    setError('');
+    try {
+      const content = await api(`/documents/${doc.id}/content`);
+      const contentType = String(content?.content_type || 'application/octet-stream');
+      const base64 = String(content?.content_base64 || '');
+      const filename = String(content?.filename || title || 'document');
+      let textPreview: string | undefined;
+      if (base64 && /^text\/|json|xml|csv|markdown/.test(contentType)) {
+        try {
+          textPreview = decodeURIComponent(escape(window.atob(base64))).slice(0, 8000);
+        } catch {
+          try {
+            textPreview = window.atob(base64).slice(0, 8000);
+          } catch {
+            textPreview = undefined;
+          }
+        }
+      }
+      setPreviewDoc({ id: doc.id, title, contentType, filename, base64, textPreview });
+    } catch (err) {
+      setError((err as Error).message || 'Could not open file.');
+    } finally {
+      setLoadingPreviewId('');
+    }
+  }
+
+  function downloadPreview() {
+    if (!previewDoc?.base64) return;
+    try {
+      const bin = window.atob(previewDoc.base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: previewDoc.contentType || 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = previewDoc.filename || 'document';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch {
+      setError('Could not download file on this device.');
+    }
+  }
+
+  async function handleFileUpload(file: File | null) {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Please choose a file smaller than 5 MB.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const raw = String(reader.result || '');
+          const idx = raw.indexOf(',');
+          resolve(idx >= 0 ? raw.slice(idx + 1) : raw);
+        };
+        reader.onerror = () => reject(new Error('Failed to read selected file.'));
+        reader.readAsDataURL(file);
+      });
+      await api('/documents', 'POST', {
+        kind: 'file',
+        metadata: {
+          name: file.name,
+          description: 'Uploaded from AfriCore Mobile',
+          tags: [],
+        },
+        policy: {
+          visibility: view === 'company' ? 'company' : 'private',
+          grants: [],
+          folder_id: currentFolder?.id || null,
+          inherit_folder: false,
+          employee_id: null,
+        },
+        file: {
+          filename: file.name,
+          content_type: file.type || 'application/octet-stream',
+          content_base64: base64,
+        },
+      });
+      setNotice(`Uploaded ${file.name}.`);
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message || 'File upload failed.');
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1442,33 +1563,63 @@ export function DocumentsMobileView({
 
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <div className="m-pill-row" style={{ margin: 0, padding: 0, flex: 1, minWidth: 0 }}>
-          {(['mine', 'company', 'shared', 'starred', 'recent'] as const).map((v) => (
-            <button
-              key={v}
-              type="button"
-              className={`m-action-pill${view === v ? ' is-primary' : ''}`}
-              onClick={() => {
-                setView(v);
-                setFolderStack([]);
-              }}
-            >
-              {viewLabels[v]}
-            </button>
-          ))}
+      <input
+        ref={uploadInputRef}
+        type="file"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0] || null;
+          e.target.value = '';
+          void handleFileUpload(f);
+        }}
+      />
+
+      <div className="m-search-row" style={{ marginBottom: 8 }}>
+        <div className="m-search-box" style={{ flex: 1 }}>
+          <Search size={15} color="var(--fg-muted)" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search files & folders…"
+            aria-label="Search documents"
+          />
         </div>
         <button
           type="button"
+          className="m-btn m-btn-secondary m-btn-sm"
+          disabled={busy}
+          onClick={() => uploadInputRef.current?.click()}
+        >
+          <Upload size={14} /> Upload
+        </button>
+        <button
+          type="button"
           className="m-btn m-btn-primary m-btn-sm"
-          style={{ flexShrink: 0 }}
+          disabled={busy}
           onClick={() => setCreateFolderOpen(true)}
         >
           <Plus size={14} /> Folder
         </button>
       </div>
 
-      {folderStack.length > 0 && (
+      <div className="m-pill-row" style={{ margin: '0 0 8px', padding: 0 }}>
+        {(['mine', 'company', 'shared', 'starred', 'recent'] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            className={`m-action-pill${view === v ? ' is-primary' : ''}`}
+            onClick={() => {
+              setView(v);
+              setFolderStack([]);
+            }}
+          >
+            {viewLabels[v]}
+          </button>
+        ))}
+      </div>
+
+      {folderStack.length > 0 && !debouncedQuery.trim() && (
         <div className="m-pill-row">
           <button
             type="button"
@@ -1491,6 +1642,7 @@ export function DocumentsMobileView({
       )}
 
       {error && <div className="m-alert is-error">{error}</div>}
+      {notice && <div className="m-alert is-success">{notice}</div>}
 
       {loading ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -1501,7 +1653,9 @@ export function DocumentsMobileView({
         <div className="m-empty">
           <FileText size={20} />
           <p className="m-empty-title">
-            No files in {currentFolder ? currentFolder.name : viewLabels[view].toLowerCase()}
+            {debouncedQuery.trim()
+              ? `No files matching "${debouncedQuery.trim()}"`
+              : `No files in ${currentFolder ? currentFolder.name : viewLabels[view].toLowerCase()}`}
           </p>
         </div>
       ) : (
@@ -1511,10 +1665,12 @@ export function DocumentsMobileView({
             const kind = doc.doc_kind || doc.kind || d.kind;
             const isFolder = kind === 'folder';
             const title = d.name || d.filename || d.file_name || doc.name || 'Document';
+            const opening = loadingPreviewId === doc.id;
             return (
               <div key={doc.id} className="m-flat-row">
                 <button
                   type="button"
+                  disabled={opening}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -1524,7 +1680,11 @@ export function DocumentsMobileView({
                     textAlign: 'left',
                   }}
                   onClick={() => {
-                    if (isFolder) setFolderStack((prev) => [...prev, { id: doc.id, name: title }]);
+                    if (isFolder) {
+                      setFolderStack((prev) => [...prev, { id: doc.id, name: title }]);
+                    } else {
+                      void openFilePreview(doc, title);
+                    }
                   }}
                 >
                   <span className={`m-row-icon ${isFolder ? 'tone-amber' : 'tone-blue'}`}>
@@ -1533,12 +1693,11 @@ export function DocumentsMobileView({
                   <div className="m-row-main">
                     <div className="m-row-title">{title}</div>
                     <div className="m-row-sub">
-                      {isFolder
-                        ? 'Folder · tap to open'
-                        : formatFileSize(d.size_bytes || d.current_version?.size_bytes) ||
-                          d.content_type ||
-                          d.mime_type ||
-                          'File'}{' '}
+                      {opening
+                        ? 'Opening file…'
+                        : isFolder
+                          ? 'Folder · tap to open'
+                          : `${formatFileSize(d.size_bytes || d.current_version?.size_bytes) || d.content_type || d.mime_type || 'File'} · tap to preview`}{' '}
                       · {formatShortDate(doc.updated_at || doc.created_at)}
                     </div>
                   </div>
@@ -1561,6 +1720,55 @@ export function DocumentsMobileView({
           })}
         </div>
       )}
+
+      <BottomSheet
+        open={!!previewDoc}
+        title={previewDoc?.title || 'Document preview'}
+        onClose={() => setPreviewDoc(null)}
+      >
+        {previewDoc && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ fontSize: 12, color: 'var(--fg-secondary)' }}>
+              {previewDoc.filename} · {previewDoc.contentType}
+            </div>
+            {previewDoc.contentType.startsWith('image/') && previewDoc.base64 ? (
+              <img
+                src={`data:${previewDoc.contentType};base64,${previewDoc.base64}`}
+                alt={previewDoc.title}
+                style={{ maxWidth: '100%', borderRadius: 8, border: '1px solid var(--border)' }}
+              />
+            ) : previewDoc.textPreview !== undefined ? (
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 12,
+                  borderRadius: 8,
+                  background: 'var(--surface-2)',
+                  border: '1px solid var(--border)',
+                  fontSize: 12.5,
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
+                  maxHeight: 320,
+                  overflowY: 'auto',
+                }}
+              >
+                {previewDoc.textPreview || '(Empty file)'}
+              </pre>
+            ) : (
+              <div className="m-alert">
+                Preview not available for this binary file type. Tap Download below to save it.
+              </div>
+            )}
+            <button
+              type="button"
+              className="m-btn m-btn-primary m-btn-block"
+              onClick={downloadPreview}
+            >
+              <Download size={15} /> Download {previewDoc.filename}
+            </button>
+          </div>
+        )}
+      </BottomSheet>
 
       <BottomSheet
         open={createFolderOpen}

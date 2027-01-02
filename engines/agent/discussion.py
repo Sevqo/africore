@@ -84,28 +84,12 @@ def handle_discussion_mention(payload: dict[str, Any]) -> dict[str, Any]:
             "suggested_followups": [],
         }
 
-    # 2. Strategic Business Advisory / Growth / Sales / Customer Acquisition / Health Questions
-    #    (Checked BEFORE narrow keyword buckets so "how can we improve sales and get more customers?"
-    #     gets a rich Hermes-caliber strategic diagnosis instead of a 1-line CRM count!)
-    if re.search(
-        r"\b(think\s+of\s+the\s+business|fairing|faring|how\s+is\s+(?:it|the\s+business)|how\s+are\s+we|improve|make\s+it\s+(?:much\s+)?better|more\s+customers|get\s+customers|win\s+customers|grow|growth|strategy|sales|revenue|cash|profit|margin|invoice|invoices|overdue|receivable|expense|business|health|perform|status|brief|diagnos\w*|advice)\b",
+    # 2. Channel conversation summary / catch-up (MUST run before strategic advisory so
+    #    "@agent summarize sales chat" recaps the channel instead of running a generic KPI report!)
+    if re.search(r"\b(summariz\w*|summary|recap|catch\s+me\s+up|what\s+did\s+(?:we|they)\s+discuss|tl;?dr)\b", lowered) and not re.search(
+        r"\b(business\s+summary|financial\s+summary|executive\s+summary|company\s+summary)\b",
         lowered,
     ):
-        diag = analyze_workspace_operations({
-            "workspace_kind": "business",
-            "currency": currency,
-            "prompt": clean,
-            **context,
-        })
-        narrative = optional_llm_narrative(clean, diag["summary"], context, consent)
-        return {
-            "mode": "direct_reply",
-            "clean_prompt": clean,
-            "reply_body": narrative or diag["summary"],
-        }
-
-    # 3. Channel conversation summary / catch-up
-    if re.search(r"\b(summariz\w*|summary|recap|catch\s+me\s+up|what\s+did\s+(?:we|they)\s+discuss|tl;?dr)\b", lowered):
         human_msgs = [m for m in recent_messages if not m.get("is_agent") and str(m.get("body") or "").strip()]
         if not human_msgs:
             reply = f"No prior team messages found in `#{channel_name}` yet. Ask a question or mention `@{handle}` with a task anytime."
@@ -125,6 +109,24 @@ def handle_discussion_mention(payload: dict[str, Any]) -> dict[str, Any]:
                 ]
             )
         return {"mode": "direct_reply", "clean_prompt": clean, "reply_body": reply}
+
+    # 3. Strategic Business Advisory / Growth / Sales / Customer Acquisition / Health Questions
+    if re.search(
+        r"\b(think\s+of\s+the\s+business|fairing|faring|how\s+is\s+(?:it|the\s+business)|how\s+are\s+we|improve|make\s+it\s+(?:much\s+)?better|more\s+customers|get\s+customers|win\s+customers|grow|growth|strategy|sales|revenue|cash|profit|margin|invoice|invoices|overdue|receivable|expense|business|health|perform|status|brief|diagnos\w*|advice)\b",
+        lowered,
+    ):
+        diag = analyze_workspace_operations({
+            "workspace_kind": "business",
+            "currency": currency,
+            "prompt": clean,
+            **context,
+        })
+        narrative = optional_llm_narrative(clean, diag["summary"], context, consent)
+        return {
+            "mode": "direct_reply",
+            "clean_prompt": clean,
+            "reply_body": narrative or diag["summary"],
+        }
 
     # 4. Calendar / upcoming meetings query
     if re.search(r"\b(meeting|meetings|calendar|calender|schedule|call|calls|agenda|upcoming\s+event)\b", lowered):

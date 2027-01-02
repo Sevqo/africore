@@ -7,11 +7,14 @@ import {
   ChevronLeft,
   Clock,
   Cpu,
+  Image,
   KeyRound,
   Lock,
   MessageSquare,
   MessageSquarePlus,
   MessagesSquare,
+  Mic,
+  MicOff,
   Pause,
   Pencil,
   Play,
@@ -135,23 +138,33 @@ export function AgentTab({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [revision, setRevision] = useState(0);
+  const [attachments, setAttachments] = useState<{ filename: string; mime_type: string; data_url: string }[]>([]);
+  const [listening, setListening] = useState(false);
+  const [newMemoryText, setNewMemoryText] = useState('');
+  const [savingMemory, setSavingMemory] = useState(false);
 
   const endRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const speechRef = useRef<any>(null);
   const initializedConv = useRef(false);
+  const hasLoadedScopeRef = useRef('');
 
   useEffect(() => {
     initializedConv.current = false;
+    hasLoadedScopeRef.current = '';
     setActiveConvId(createConversationId());
   }, [scope]);
 
   useEffect(() => {
     let alive = true;
-    setLoading(true);
+    const isInitialLoad = hasLoadedScopeRef.current !== scope;
+    if (isInitialLoad) setLoading(true);
     setError('');
 
     api('/agent/overview')
       .then((ov) => {
         if (!alive) return;
+        hasLoadedScopeRef.current = scope;
         setOverview(ov);
         const list = Array.isArray(ov?.runs) ? ov.runs : [];
         setRuns(list);
@@ -263,8 +276,100 @@ export function AgentTab({
     setConvSheetOpen(false);
   }
 
+  function handleAttachImages(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    Array.from(files)
+      .slice(0, 3)
+      .forEach((file) => {
+        if (!file.type.startsWith('image/') || file.size > 4 * 1024 * 1024) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || '');
+          if (dataUrl.startsWith('data:image/')) {
+            setAttachments((prev) => [
+              ...prev.slice(0, 2),
+              { filename: file.name, mime_type: file.type, data_url: dataUrl },
+            ]);
+          }
+        };
+        reader.readAsDataURL(file);
+      });
+  }
+
+  function toggleVoiceDictation() {
+    if (listening && speechRef.current) {
+      try {
+        speechRef.current.stop();
+      } catch {
+        // ignore
+      }
+      setListening(false);
+      return;
+    }
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      setError('Voice dictation is not supported on this browser.');
+      return;
+    }
+    try {
+      const rec = new SR();
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = (ev: any) => {
+        const transcript = String(ev?.results?.[0]?.[0]?.transcript || '').trim();
+        if (transcript) {
+          setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+        }
+      };
+      rec.onerror = () => setListening(false);
+      rec.onend = () => setListening(false);
+      speechRef.current = rec;
+      setListening(true);
+      rec.start();
+    } catch {
+      setListening(false);
+    }
+  }
+
+  async function addMemoryFact(e: FormEvent) {
+    e.preventDefault();
+    const content = newMemoryText.trim();
+    if (!content || savingMemory) return;
+    setSavingMemory(true);
+    setError('');
+    try {
+      await api('/agent/memory', 'POST', {
+        category: 'business_context',
+        scope: 'workspace_memory',
+        content,
+      });
+      setNewMemoryText('');
+      setNotice('Saved fact to Agent Memory.');
+      setRevision((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message || 'Could not save memory fact.');
+    } finally {
+      setSavingMemory(false);
+    }
+  }
+
+  async function deleteMemoryFact(id: string) {
+    setError('');
+    try {
+      await api(`/agent/memory/${id}`, 'DELETE');
+      setMemories((prev) => prev.filter((m) => m.id !== id));
+      setNotice('Memory fact removed.');
+    } catch (err) {
+      setError((err as Error).message || 'Could not delete memory fact.');
+    }
+  }
+
   async function sendPrompt(textOverride?: string) {
-    const message = (textOverride ?? prompt).trim();
+    const rawMsg = (textOverride ?? prompt).trim();
+    const hasImages = attachments.length > 0;
+    const message =
+      rawMsg || (hasImages ? 'Analyze this attached image and suggest the best workspace action' : '');
     if (!message || sending) return;
     setSending(true);
     setPendingPrompt(message);
@@ -272,6 +377,8 @@ export function AgentTab({
     setNotice('');
     setPrompt('');
     setShowStarters(false);
+    const stagedAttachments = attachments;
+    setAttachments([]);
 
     const convId = activeConvId;
     const convTitle =
@@ -284,7 +391,8 @@ export function AgentTab({
         currency,
         computer_use: true,
         stage_in_sandbox: false,
-        input_modality: 'text',
+        input_modality: hasImages ? 'image' : 'text',
+        ...(stagedAttachments.length > 0 ? { attachments: stagedAttachments } : {}),
         conversation_id: convId,
         conversation_title: convTitle,
       });
@@ -850,6 +958,28 @@ export function AgentTab({
                           ))}
                         </div>
                       )}
+
+                      {run.status !== 'needs_input' &&
+                        Array.isArray(run.result?.data?.recommended_actions) &&
+                        run.result.data.recommended_actions.length > 0 && (
+                          <div
+                            className="m-chips"
+                            style={{ margin: 0, padding: 0, flexWrap: 'wrap' }}
+                          >
+                            {run.result.data.recommended_actions.slice(0, 4).map((act: any, i: number) => (
+                              <button
+                                key={i}
+                                type="button"
+                                className="m-chip"
+                                disabled={sending}
+                                onClick={() => void sendPrompt(String(act.action_prompt || act.title || ''))}
+                              >
+                                <Zap size={11} style={{ marginRight: 3 }} />
+                                {act.title}
+                              </button>
+                            ))}
+                          </div>
+                        )}
 
                       {run.status === 'awaiting_approval' && approvalId && (
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1635,14 +1765,37 @@ export function AgentTab({
             </>
           )}
 
-          {memories.length > 0 && (
-            <section className="m-section">
-              <h3 className="m-section-title">
-                <Brain size={12} style={{ verticalAlign: -1, marginRight: 4 }} />
-                Learned memory · {memories.length}
-              </h3>
+          <section className="m-section">
+            <h3 className="m-section-title">
+              <Brain size={12} style={{ verticalAlign: -1, marginRight: 4 }} />
+              Learned memory · {memories.length}
+            </h3>
+            <form
+              onSubmit={addMemoryFact}
+              style={{ display: 'flex', gap: 6, marginBottom: 8 }}
+            >
+              <input
+                className="m-input"
+                style={{ flex: 1, fontSize: 16 }}
+                value={newMemoryText}
+                onChange={(e) => setNewMemoryText(e.target.value)}
+                placeholder="Teach the agent a workspace rule or preference…"
+              />
+              <button
+                type="submit"
+                className="m-btn m-btn-primary m-btn-sm"
+                disabled={savingMemory || !newMemoryText.trim()}
+              >
+                <Plus size={14} /> Save
+              </button>
+            </form>
+            {memories.length === 0 ? (
+              <div className="m-row-sub">
+                No saved workspace facts yet. Add a preference above or chat with the agent.
+              </div>
+            ) : (
               <div className="m-flat-list">
-                {memories.slice(0, 8).map((m) => (
+                {memories.slice(0, 12).map((m) => (
                   <div key={m.id} className="m-flat-row">
                     <div className="m-row-main">
                       <div className="m-row-title">{m.category || 'Memory'}</div>
@@ -1650,17 +1803,73 @@ export function AgentTab({
                         {m.content}
                       </div>
                     </div>
+                    <button
+                      type="button"
+                      className="m-icon-btn"
+                      aria-label="Remove memory"
+                      style={{ width: 34, height: 34, border: 0, background: 'transparent' }}
+                      onClick={() => void deleteMemoryFact(m.id)}
+                    >
+                      <Trash2 size={14} color="var(--fg-muted)" />
+                    </button>
                   </div>
                 ))}
               </div>
-            </section>
-          )}
+            )}
+          </section>
         </div>
       )}
 
-      {/* Clean Sticky Composer Bar matching Team Chat */}
+      {/* Clean Sticky Composer Bar matching Team Chat + Photo & Voice */}
       {section === 'chat' && canUseDirect && (
         <div className="m-composer-dock">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            multiple
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              handleAttachImages(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          {attachments.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '0 4px 6px' }}>
+              {attachments.map((att, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '3px 7px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border)',
+                    background: 'var(--surface-2)',
+                    fontSize: 11.5,
+                  }}
+                >
+                  <img
+                    src={att.data_url}
+                    alt={att.filename}
+                    style={{ width: 20, height: 20, objectFit: 'cover', borderRadius: 4 }}
+                  />
+                  <span style={{ maxWidth: 100, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {att.filename}
+                  </span>
+                  <button
+                    type="button"
+                    style={{ border: 0, background: 'transparent', padding: '0 2px', color: 'var(--fg-muted)' }}
+                    aria-label={`Remove ${att.filename}`}
+                    onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <form className="m-composer-pill" onSubmit={handleSubmit}>
             <button
               type="button"
@@ -1669,6 +1878,24 @@ export function AgentTab({
               onClick={() => setShowStarters((v) => !v)}
             >
               <Plus size={16} />
+            </button>
+            <button
+              type="button"
+              className="m-composer-tool"
+              aria-label="Attach photo or receipt"
+              disabled={sending}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Image size={15} />
+            </button>
+            <button
+              type="button"
+              className={`m-composer-tool${listening ? ' is-active' : ''}`}
+              aria-label={listening ? 'Stop voice dictation' : 'Voice dictation'}
+              disabled={sending}
+              onClick={toggleVoiceDictation}
+            >
+              {listening ? <MicOff size={15} color="var(--danger)" /> : <Mic size={15} />}
             </button>
             <textarea
               rows={1}
@@ -1682,13 +1909,13 @@ export function AgentTab({
                   void sendPrompt();
                 }
               }}
-              placeholder={`Message ${agentDisplayName}…`}
+              placeholder={listening ? 'Listening…' : 'Ask AfriCore Agent…'}
               aria-label="Message AfriCore Agent"
             />
             <button
               type="submit"
               className="m-composer-send"
-              disabled={sending || !prompt.trim()}
+              disabled={sending || (!prompt.trim() && attachments.length === 0)}
               aria-label="Send message"
             >
               <ArrowUp size={17} />

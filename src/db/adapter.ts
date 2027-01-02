@@ -90,9 +90,33 @@ if (isPostgres) {
  *  (PRAGMA table_info has no portable equivalent worth abstracting). */
 export const rawSqliteDb = sqliteDb;
 
+const MAX_SQL_CACHE = 512;
+const pgSqlCache = new Map<string, string>();
+const sqliteStmtCache = new Map<string, Database.Statement>();
+
 function positionalToDollar(sql: string): string {
+  const cached = pgSqlCache.get(sql);
+  if (cached !== undefined) return cached;
   let i = 0;
-  return sql.replace(/\?/g, () => `$${++i}`);
+  const converted = sql.replace(/\?/g, () => `$${++i}`);
+  if (pgSqlCache.size >= MAX_SQL_CACHE) {
+    const oldest = pgSqlCache.keys().next().value;
+    if (oldest !== undefined) pgSqlCache.delete(oldest);
+  }
+  pgSqlCache.set(sql, converted);
+  return converted;
+}
+
+function getSqliteStatement(sql: string): Database.Statement {
+  const cached = sqliteStmtCache.get(sql);
+  if (cached) return cached;
+  const stmt = sqliteDb!.prepare(sql);
+  if (sqliteStmtCache.size >= MAX_SQL_CACHE) {
+    const oldest = sqliteStmtCache.keys().next().value;
+    if (oldest !== undefined) sqliteStmtCache.delete(oldest);
+  }
+  sqliteStmtCache.set(sql, stmt);
+  return stmt;
 }
 
 function namedToDollar(sql: string, params: Record<string, any>): { sql: string; values: any[] } {
@@ -294,7 +318,7 @@ export async function dbTransaction<T>(fn: () => Promise<T>): Promise<T> {
 export async function dbGet<T = any>(sql: string, params: Params = []): Promise<T | undefined> {
   if (!isPostgres) {
     return runSqlite(() => {
-      const stmt = sqliteDb!.prepare(sql);
+      const stmt = getSqliteStatement(sql);
       return (Array.isArray(params) ? stmt.get(...params) : stmt.get(params)) as T | undefined;
     });
   }
@@ -310,7 +334,7 @@ export async function dbGet<T = any>(sql: string, params: Params = []): Promise<
 export async function dbAll<T = any>(sql: string, params: Params = []): Promise<T[]> {
   if (!isPostgres) {
     return runSqlite(() => {
-      const stmt = sqliteDb!.prepare(sql);
+      const stmt = getSqliteStatement(sql);
       return (Array.isArray(params) ? stmt.all(...params) : stmt.all(params)) as T[];
     });
   }
@@ -326,7 +350,7 @@ export async function dbAll<T = any>(sql: string, params: Params = []): Promise<
 export async function dbRun(sql: string, params: Params = []): Promise<{ changes: number }> {
   if (!isPostgres) {
     return runSqlite(() => {
-      const stmt = sqliteDb!.prepare(sql);
+      const stmt = getSqliteStatement(sql);
       const info = Array.isArray(params) ? stmt.run(...params) : stmt.run(params);
       return { changes: info.changes };
     });
@@ -343,7 +367,10 @@ export async function dbRun(sql: string, params: Params = []): Promise<{ changes
 /** Raw DDL execution, no parameters — used for schema migration only. */
 export async function dbExec(sql: string): Promise<void> {
   if (!isPostgres) {
-    await runSqlite(() => sqliteDb!.exec(sql));
+    await runSqlite(() => {
+      sqliteStmtCache.clear();
+      sqliteDb!.exec(sql);
+    });
     return;
   }
   await pgQuery(sql, []);

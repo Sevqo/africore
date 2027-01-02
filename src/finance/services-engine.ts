@@ -9,14 +9,24 @@ import { now } from '../platform/crypto';
 import { currencySchema } from '../platform/domain';
 import { requireServices } from '../marketplace/engine';
 import { all } from '../operations/store';
-import { documentBalance } from './ledger';
+import { batchDocumentBalances, documentBalance } from './ledger';
 import { allocatePayment } from './service';
 
 const execFileAsync = promisify(execFile);
 const SERVICES_ENGINE_SCRIPT = path.resolve(__dirname, '../../engines/domain/services_engine.py');
+let cachedSvcPyBin: string | null = null;
+const servicesEngineCache = new Map<string, unknown>();
 
 export async function runServicesEngine<T>(payload: Record<string, unknown>): Promise<T> {
-  const bins = process.platform === 'win32' ? ['python', 'python3', 'py'] : ['python3', 'python'];
+  const key = JSON.stringify(payload);
+  const hit = servicesEngineCache.get(key);
+  if (hit !== undefined) return structuredClone(hit) as T;
+
+  const bins = cachedSvcPyBin
+    ? [cachedSvcPyBin]
+    : process.platform === 'win32'
+      ? ['python', 'python3', 'py']
+      : ['python3', 'python'];
   let lastErr: unknown = null;
   for (const bin of bins) {
     try {
@@ -25,9 +35,16 @@ export async function runServicesEngine<T>(payload: Record<string, unknown>): Pr
         maxBuffer: 4 * 1024 * 1024,
         env: { ...process.env, PYTHONPATH: path.resolve(__dirname, '../../engines') },
       });
-      child.child.stdin?.end(JSON.stringify(payload));
+      child.child.stdin?.end(key);
       const { stdout } = await child;
-      return JSON.parse(stdout || '{}') as T;
+      cachedSvcPyBin = bin;
+      const parsed = JSON.parse(stdout || '{}') as T;
+      if (servicesEngineCache.size >= 300) {
+        const first = servicesEngineCache.keys().next().value;
+        if (first !== undefined) servicesEngineCache.delete(first);
+      }
+      servicesEngineCache.set(key, parsed);
+      return structuredClone(parsed);
     } catch (err) {
       lastErr = err;
     }
@@ -93,9 +110,13 @@ export async function runSmartReconcile(a: Access, input: unknown, idempotencyKe
     "SELECT id, data, created_at FROM ac_records WHERE org_id=? AND environment=? AND kind='invoices' ORDER BY created_at DESC LIMIT 150",
     [a.org, a.environment],
   );
+  const balMap = await batchDocumentBalances(
+    a,
+    invoiceRows.map((r) => String(r.id)),
+  );
   const openInvoices: Array<Record<string, unknown>> = [];
   for (const row of invoiceRows) {
-    const bal = await documentBalance(a, row.id);
+    const bal = balMap.get(String(row.id)) || (await documentBalance(a, row.id));
     if (bal.currency !== d.currency || bal.outstanding_minor <= 0) continue;
     if (!['issued', 'partially_paid'].includes(bal.status)) continue;
     const raw = JSON.parse(row.data || '{}');
@@ -329,9 +350,13 @@ export async function getDeepIntelligence(a: Access, currency = 'KES', windowDay
     ).catch(() => []),
   ]);
 
+  const deepBalMap = await batchDocumentBalances(
+    a,
+    invRows.map((r) => String(r.id)),
+  );
   const invoices = [];
   for (const row of invRows) {
-    const bal = await documentBalance(a, row.id);
+    const bal = deepBalMap.get(String(row.id)) || (await documentBalance(a, row.id));
     if (bal.currency !== cur || ['draft', 'voided'].includes(bal.status)) continue;
     const raw = JSON.parse(row.data || '{}');
     const due = String(raw.due_date || '');
@@ -428,9 +453,13 @@ export async function runForecastCompare(a: Access, input: unknown) {
     ).catch(() => []),
   ]);
 
+  const fcBalMap = await batchDocumentBalances(
+    a,
+    invRows.map((r) => String(r.id)),
+  );
   const openInvoices = [];
   for (const row of invRows) {
-    const bal = await documentBalance(a, row.id);
+    const bal = fcBalMap.get(String(row.id)) || (await documentBalance(a, row.id));
     if (bal.currency !== cur || bal.outstanding_minor <= 0) continue;
     if (!['issued', 'partially_paid'].includes(bal.status)) continue;
     const raw = JSON.parse(row.data || '{}');

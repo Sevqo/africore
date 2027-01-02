@@ -160,6 +160,9 @@ export async function runLlmAgentLoop(input: LlmLoopInput): Promise<LlmLoopOutco
   };
 
   const maxTurns = Math.min(8, Math.max(1, runtime.max_turns || 5));
+  const verifiedTarget = await assertAgentTargetAllowed(a, a.org, {
+    crossDevBridgeEnabled: policy.cross_dev_bridge_enabled,
+  });
 
   for (let turnIdx = 0; turnIdx < maxTurns; turnIdx++) {
     const turn = await callProviderWithTools(runtime, messages, toolDeclarations);
@@ -249,12 +252,9 @@ export async function runLlmAgentLoop(input: LlmLoopInput): Promise<LlmLoopOutco
       // Execute authorized read tool (or explicitly autonomous write tool)
       const startedAt = Date.now();
       try {
-        const verified = await assertAgentTargetAllowed(a, a.org, {
-          crossDevBridgeEnabled: policy.cross_dev_bridge_enabled,
-        });
         const exec = await executeAgentTool(
-          verified.access,
-          verified.targetKind,
+          verifiedTarget.access,
+          verifiedTarget.targetKind,
           toolDef,
           tc.arguments || {},
           currency,

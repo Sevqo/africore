@@ -14,9 +14,19 @@ import { documentBalance, refreshDocument } from './ledger';
 
 const execFileAsync = promisify(execFile);
 const PAY_ENGINE_SCRIPT = path.resolve(__dirname, '../../engines/domain/pay_engine.py');
+let cachedPayPyBin: string | null = null;
+const payEngineCache = new Map<string, unknown>();
 
 async function runPayEngine<T>(payload: Record<string, unknown>): Promise<T> {
-  const bins = process.platform === 'win32' ? ['python', 'python3', 'py'] : ['python3', 'python'];
+  const key = JSON.stringify(payload);
+  const hit = payEngineCache.get(key);
+  if (hit !== undefined) return structuredClone(hit) as T;
+
+  const bins = cachedPayPyBin
+    ? [cachedPayPyBin]
+    : process.platform === 'win32'
+      ? ['python', 'python3', 'py']
+      : ['python3', 'python'];
   let lastErr: unknown = null;
   for (const bin of bins) {
     try {
@@ -25,9 +35,16 @@ async function runPayEngine<T>(payload: Record<string, unknown>): Promise<T> {
         maxBuffer: 2 * 1024 * 1024,
         env: { ...process.env, PYTHONPATH: path.resolve(__dirname, '../../engines') },
       });
-      child.child.stdin?.end(JSON.stringify(payload));
+      child.child.stdin?.end(key);
       const { stdout } = await child;
-      return JSON.parse(stdout || '{}') as T;
+      cachedPayPyBin = bin;
+      const parsed = JSON.parse(stdout || '{}') as T;
+      if (payEngineCache.size >= 300) {
+        const first = payEngineCache.keys().next().value;
+        if (first !== undefined) payEngineCache.delete(first);
+      }
+      payEngineCache.set(key, parsed);
+      return structuredClone(parsed);
     } catch (err) {
       lastErr = err;
     }

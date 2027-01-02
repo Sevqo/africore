@@ -266,6 +266,40 @@ export async function api(
   return data;
 }
 
+const MOBILE_CACHE_TTL_MS = 20_000;
+const MOBILE_CACHE_MAX = 120;
+const mobileGetCache = new Map<string, { value: any; expiresAt: number }>();
+const mobileInflight = new Map<string, Promise<any>>();
+
+function isMobileCacheablePath(path: string): boolean {
+  if (path.includes('format=csv')) return false;
+  if (!/^\/api\/v1\/organizations\/[a-zA-Z0-9-]+\//.test(path)) return false;
+  // Security & live-recheck exclusions (never cache credentials, approvals, documents, personnel, entries)
+  if (
+    /^\/api\/v1\/organizations\/[a-zA-Z0-9-]+\/(?:credentials|approvals|business\/approvals|documents|document-requests|document-attachments|people\/employees|accounting\/entries|work\/projects\/[^/?]+)(?:\/|\?|$)/.test(
+      path,
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function clearMobileQueryCache() {
+  mobileGetCache.clear();
+  mobileInflight.clear();
+}
+
+function invalidateOrgCache(orgPrefix: string) {
+  for (const key of mobileGetCache.keys()) {
+    if (key.includes(orgPrefix)) mobileGetCache.delete(key);
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('africore:access-changed', clearMobileQueryCache);
+}
+
 export type OrgApi = (
   suffix: string,
   method?: string,
@@ -275,6 +309,39 @@ export type OrgApi = (
 
 export function createOrgApi(orgId: string, environment: string): OrgApi {
   const prefix = `/api/v1/organizations/${encodeURIComponent(orgId)}`;
-  return (suffix, method = 'GET', body, headers) =>
-    api(prefix + (suffix.startsWith('/') ? suffix : '/' + suffix), method, body, environment, headers);
+  return (suffix, method = 'GET', body, headers) => {
+    const fullPath = prefix + (suffix.startsWith('/') ? suffix : '/' + suffix);
+    const upper = method.toUpperCase();
+    if (upper !== 'GET') {
+      return api(fullPath, method, body, environment, headers).then((res) => {
+        invalidateOrgCache(prefix);
+        return res;
+      });
+    }
+    const cacheable = !headers?.Authorization && !headers?.authorization && isMobileCacheablePath(fullPath);
+    if (!cacheable) {
+      return api(fullPath, method, body, environment, headers);
+    }
+    const cacheKey = `${isDemo() ? 'demo' : 'auth'}\0${environment}\0${fullPath}`;
+    const hit = mobileGetCache.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now()) {
+      return Promise.resolve(structuredClone(hit.value));
+    }
+    const inflight = mobileInflight.get(cacheKey);
+    if (inflight) return inflight.then((v) => structuredClone(v));
+    const promise = api(fullPath, method, body, environment, headers)
+      .then((res) => {
+        if (mobileGetCache.size >= MOBILE_CACHE_MAX) {
+          const oldest = mobileGetCache.keys().next().value;
+          if (oldest !== undefined) mobileGetCache.delete(oldest);
+        }
+        mobileGetCache.set(cacheKey, { value: res, expiresAt: Date.now() + MOBILE_CACHE_TTL_MS });
+        return res;
+      })
+      .finally(() => {
+        mobileInflight.delete(cacheKey);
+      });
+    mobileInflight.set(cacheKey, promise);
+    return promise.then((v) => structuredClone(v));
+  };
 }

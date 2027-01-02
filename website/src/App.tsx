@@ -44,7 +44,9 @@ const PublicMarketplace = lazy(() =>
 );
 const PublicWebsite = lazy(() => import('./apps/PublicWebsite').then((m)=>({default:m.PublicWebsite})));
 const PublicAppointment = lazy(() => import('./apps/PublicAppointment').then((m) => ({ default: m.PublicAppointment })));
-const Checkout = lazy(() => import('./BusinessApp').then((m) => ({ default: m.Checkout })));
+const Checkout = lazy(() =>
+  import('./commerce/CheckoutPage').then((m) => ({ default: m.Checkout })),
+);
 const PublicPayLink = lazy(() =>
   import('./finance/PublicPayLink').then((m) => ({ default: m.PublicPayLink })),
 );

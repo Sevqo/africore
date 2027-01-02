@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { DataTable } from '../components/DataTable';
 import { SandboxCloneStage } from './SandboxCloneStage';
+import { AgentMarkdown } from './AgentMarkdown';
 import { useMultimodalInput } from './useMultimodalInput';
 import {
   formatAgentMoney,
@@ -314,7 +315,7 @@ export function AgentWorkspace({
           prompt: effectivePrompt,
           currency,
           ...(toolHint ? { tool_hint: toolHint } : {}),
-          computer_use: true,
+          computer_use: driveLive,
           stage_in_sandbox: true,
           input_modality: modality,
           attachments: multimodal.attachments,
@@ -475,7 +476,11 @@ export function AgentWorkspace({
   const pendingApprovals: any[] = (overview?.approvals || []).filter(
     (item: any) => item.status === 'pending',
   );
-  const selectedRun = runs.find((r) => r.id === selectedRunId) || runs[0] || null;
+  const activeConvRunsList = runs.filter(
+    (r: any) => String(r.conversation_id || `conv_${r.id}`) === activeConvId,
+  );
+  const selectedRun =
+    activeConvRunsList.find((r) => r.id === selectedRunId) || activeConvRunsList[0] || null;
   const quickPrompts = QUICK_PROMPTS[resolvedKind] || QUICK_PROMPTS.business;
   const routinePresets = ROUTINE_PRESETS[resolvedKind] || ROUTINE_PRESETS.business;
 
@@ -893,7 +898,26 @@ export function AgentWorkspace({
                           </span>
                         </div>
                         <p className="agent-run-prompt">{run.prompt}</p>
-                        <p className="agent-run-summary">{run.summary}</p>
+                        <div className="agent-run-summary">
+                          <AgentMarkdown text={run.summary || ''} />
+                        </div>
+                        {Array.isArray(run.result?.data?.recommended_actions) &&
+                          run.result.data.recommended_actions.length > 0 && (
+                            <div className="agent-followup-chips" style={{ marginTop: 6 }}>
+                              {run.result.data.recommended_actions.map((act: any, idx: number) => (
+                                <button
+                                  key={idx}
+                                  type="button"
+                                  className="agent-followup-btn"
+                                  disabled={busy}
+                                  onClick={() => void runInstruction(act.action_prompt)}
+                                >
+                                  <Icon name="bolt" width={12} height={12} />
+                                  <span>{act.title}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         <div className="agent-approval-actions">
                           <button
                             type="button"

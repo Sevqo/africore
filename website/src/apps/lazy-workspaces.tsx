@@ -39,9 +39,6 @@ function workspace<P extends object>(load: () => Promise<{ default: ComponentTyp
     );
   };
 }
-export const CommerceWorkspace = workspace<
-  Parameters<(typeof import('../commerce/CommerceWorkspace'))['CommerceWorkspace']>[0]
->(() => import('../commerce/CommerceWorkspace').then((m) => ({ default: m.CommerceWorkspace })));
 export const CommerceMerchantWorkspace = workspace<
   Parameters<
     (typeof import('../commerce/CommerceMerchantWorkspace'))['CommerceMerchantWorkspace']
@@ -51,15 +48,9 @@ export const CommerceMerchantWorkspace = workspace<
     default: m.CommerceMerchantWorkspace,
   })),
 );
-export const POSWorkspace = workspace<
-  Parameters<(typeof import('../pos/POSWorkspace'))['POSWorkspace']>[0]
->(() => import('../pos/POSWorkspace').then((m) => ({ default: m.POSWorkspace })));
 export const POSAppWorkspace = workspace<
   Parameters<(typeof import('../pos/POSAppWorkspace'))['POSAppWorkspace']>[0]
 >(() => import('../pos/POSAppWorkspace').then((m) => ({ default: m.POSAppWorkspace })));
-export const ProcurementWorkspace = workspace<
-  Parameters<(typeof import('./ProcurementWorkspace'))['ProcurementWorkspace']>[0]
->(() => import('./ProcurementWorkspace').then((m) => ({ default: m.ProcurementWorkspace })));
 export const ProcurementAppWorkspace = workspace<
   Parameters<(typeof import('./ProcurementAppWorkspace'))['ProcurementAppWorkspace']>[0]
 >(() => import('./ProcurementAppWorkspace').then((m) => ({ default: m.ProcurementAppWorkspace })));
@@ -72,9 +63,9 @@ export const PeopleWorkspace = workspace<
 export const WorkWorkspace = workspace<
   Parameters<(typeof import('./WorkWorkspace'))['WorkWorkspace']>[0]
 >(() => import('./WorkWorkspace').then((m) => ({ default: m.WorkWorkspace })));
-export const AccountingWorkspace = workspace<
-  Parameters<(typeof import('./AccountingWorkspace'))['AccountingWorkspace']>[0]
->(() => import('./AccountingWorkspace').then((m) => ({ default: m.AccountingWorkspace })));
+export const WorkDiscussions = workspace<
+  Parameters<(typeof import('./WorkDiscussions'))['WorkDiscussions']>[0]
+>(() => import('./WorkDiscussions').then((m) => ({ default: m.WorkDiscussions })));
 export const AccountingAppWorkspace = workspace<
   Parameters<(typeof import('./AccountingAppWorkspace'))['AccountingAppWorkspace']>[0]
 >(() => import('./AccountingAppWorkspace').then((m) => ({ default: m.AccountingAppWorkspace })));
@@ -90,9 +81,6 @@ export const CalendarWorkspace = workspace<
 export const WebsiteWorkspace = workspace<
   Parameters<(typeof import('./WebsiteWorkspace'))['WebsiteWorkspace']>[0]
 >(() => import('./WebsiteWorkspace').then((m) => ({ default: m.WebsiteWorkspace })));
-export const SalesWorkspace = workspace<
-  Parameters<(typeof import('./SalesWorkspace'))['SalesWorkspace']>[0]
->(() => import('./SalesWorkspace').then((m) => ({ default: m.SalesWorkspace })));
 export const SalesAppWorkspace = workspace<
   Parameters<(typeof import('./SalesAppWorkspace'))['SalesAppWorkspace']>[0]
 >(() => import('./SalesAppWorkspace').then((m) => ({ default: m.SalesAppWorkspace })));
@@ -102,9 +90,6 @@ export const AnalyticsWorkspace = workspace<
 export const CrmWorkspace = workspace<
   Parameters<(typeof import('./CrmWorkspace'))['CrmWorkspace']>[0]
 >(() => import('./CrmWorkspace').then((m) => ({ default: m.CrmWorkspace })));
-export const InventoryWorkspace = workspace<
-  Parameters<(typeof import('./InventoryWorkspace'))['InventoryWorkspace']>[0]
->(() => import('./InventoryWorkspace').then((m) => ({ default: m.InventoryWorkspace })));
 export const InventoryAppWorkspace = workspace<
   Parameters<(typeof import('./InventoryAppWorkspace'))['InventoryAppWorkspace']>[0]
 >(() => import('./InventoryAppWorkspace').then((m) => ({ default: m.InventoryAppWorkspace })));
@@ -114,13 +99,6 @@ export const FinanceDashboard = workspace<
 export const FinanceAppWorkspace = workspace<
   Parameters<(typeof import('./FinanceAppWorkspace'))['FinanceAppWorkspace']>[0]
 >(() => import('./FinanceAppWorkspace').then((m) => ({ default: m.FinanceAppWorkspace })));
-export const OdooSuiteExpansionWorkspace = workspace<
-  Parameters<(typeof import('./OdooSuiteExpansionWorkspace'))['OdooSuiteExpansionWorkspace']>[0]
->(() =>
-  import('./OdooSuiteExpansionWorkspace').then((m) => ({
-    default: m.OdooSuiteExpansionWorkspace,
-  })),
-);
 export const ExtendedAppWorkspace = workspace<
   Parameters<(typeof import('./ExtendedAppWorkspace'))['ExtendedAppWorkspace']>[0]
 >(() =>
@@ -128,3 +106,31 @@ export const ExtendedAppWorkspace = workspace<
     default: m.ExtendedAppWorkspace,
   })),
 );
+export const PassportWorkspace = workspace<
+  Parameters<(typeof import('../trust/PassportWorkspace'))['PassportWorkspace']>[0]
+>(() => import('../trust/PassportWorkspace').then((m) => ({ default: m.PassportWorkspace })));
+export const DatabaseManagerPanel = workspace<
+  Parameters<(typeof import('../accounts/DatabaseManagerPanel'))['DatabaseManagerPanel']>[0]
+>(() =>
+  import('../accounts/DatabaseManagerPanel').then((m) => ({ default: m.DatabaseManagerPanel })),
+);
+export const WebhooksConsole = workspace<
+  Parameters<(typeof import('../marketplace/WebhooksConsole'))['WebhooksConsole']>[0]
+>(() => import('../marketplace/WebhooksConsole').then((m) => ({ default: m.WebhooksConsole })));
+export const VerificationConsole = workspace<
+  Parameters<(typeof import('../marketplace/VerificationConsole'))['VerificationConsole']>[0]
+>(() =>
+  import('../marketplace/VerificationConsole').then((m) => ({ default: m.VerificationConsole })),
+);
+const FloatingAgentScreen = lazy(() =>
+  import('../agent/FloatingAgent').then((m) => ({ default: m.FloatingAgent })),
+);
+export function FloatingAgent(
+  props: Parameters<(typeof import('../agent/FloatingAgent'))['FloatingAgent']>[0],
+) {
+  return (
+    <Suspense fallback={null}>
+      <FloatingAgentScreen {...props} />
+    </Suspense>
+  );
+}

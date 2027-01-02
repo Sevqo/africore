@@ -21,11 +21,7 @@ import { CardGridSkeleton } from '../components/Skeleton';
 import { peekQuery } from '../lib/query-cache';
 import { isDemo } from '../demo/transport';
 import { money, type API } from '../operations/UI';
-import {
-  ExtendedAppWorkspace,
-  FinanceAppWorkspace,
-  OdooSuiteExpansionWorkspace,
-} from './lazy-workspaces';
+import { ExtendedAppWorkspace, FinanceAppWorkspace } from './lazy-workspaces';
 import { CalendarWorkspace, WebsiteWorkspace } from './lazy-workspaces';
 import { PersonalSubscriptions } from '../accounts/PersonalSubscriptions';
 import { appIcons as icons } from './appIcons';
@@ -387,21 +383,6 @@ export function AppsWorkspace({
               </article>
             ))}
           </div>
-          {workspaceKind === 'business' &&
-            ['owner', 'admin', 'operations'].includes(effectiveRole) && (
-              <details className="panel">
-                <summary>
-                  Extended Operations Suite (POS · CRM · Work · Payroll · Subscriptions · Support ·
-                  Marketing · MRP · Fleet · Logistics)
-                </summary>
-                <OdooSuiteExpansionWorkspace
-                  api={api}
-                  scope={scope}
-                  writable={writable}
-                  financeWritable={financeWritable}
-                />
-              </details>
-            )}
         </>
       )}
       {app && (

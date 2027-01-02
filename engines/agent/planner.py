@@ -388,7 +388,7 @@ TOOL_CATALOG: list[dict[str, Any]] = [
         "default_permission": "autonomous",
         "credit_category": "analysis_read",
         "target_tab": "Finance",
-        "target_app": "invoicing",
+        "target_app": "finance",
     },
     {
         "id": "list_orders_and_sales",
@@ -556,6 +556,44 @@ TOOL_CATALOG: list[dict[str, Any]] = [
         "default_permission": "approval_required",
         "credit_category": "tool_action",
         "target_tab": "Expenses",
+    },
+    {
+        "id": "workspace_help",
+        "name": "Workspace assistant greeting & help",
+        "description": "Respond conversationally to greetings, thank-yous, or capability questions with tailored quick actions.",
+        "category": "communication",
+        "access_kind": "read",
+        "workspace_kinds": ["business", "personal", "developer"],
+        "required_capability": "read",
+        "default_permission": "autonomous",
+        "credit_category": "analysis_read",
+        "target_tab": "Overview",
+    },
+    {
+        "id": "update_or_cancel_meeting",
+        "name": "Reschedule or cancel calendar meeting",
+        "description": "Reschedule an existing calendar meeting to a new date/time or cancel it cleanly with approval.",
+        "category": "scheduling",
+        "access_kind": "write",
+        "workspace_kinds": ["business", "personal"],
+        "required_capability": "operations",
+        "default_permission": "approval_required",
+        "credit_category": "tool_action",
+        "target_tab": "Apps",
+        "target_app": "calendar",
+    },
+    {
+        "id": "complete_work_task",
+        "name": "Complete or update Work task stage",
+        "description": "Mark an existing AfriCore Work task as completed or move it to another project board stage.",
+        "category": "operations",
+        "access_kind": "write",
+        "workspace_kinds": ["business"],
+        "required_capability": "operations",
+        "default_permission": "approval_required",
+        "credit_category": "tool_action",
+        "target_tab": "Apps",
+        "target_app": "work",
     },
 ]
 
@@ -1064,12 +1102,37 @@ def _select_tool(kind: str, available: list[dict[str, Any]], prompt: str, tool_h
     if tool_hint and tool_hint in by_id:
         return by_id[tool_hint]
 
-    p = prompt.lower()
+    p = prompt.strip().lower()
+
+    # 0. Conversational greetings / thanks / capability help -> fast friendly reply (no KPI dump!)
+    if "workspace_help" in by_id and (
+        re.match(r"^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|yo|howdy|greetings)[\s!.,?]*$", p)
+        or re.match(r"^(?:thanks|thank\s+you|thx|cheers|appreciate\s+it|ok|okay|got\s+it|cool|great|awesome)[\s!.,?]*$", p)
+        or re.search(r"\b(what\s+can\s+you\s+do|who\s+are\s+you|help\s+me\s+get\s+started|list\s+your\s+(?:tools|capabilities)|how\s+do\s+you\s+work)\b", p)
+    ):
+        return by_id["workspace_help"]
+
+    # 1. Explicit public URL reading (SSRF-hardened)
+    if "read_public_url" in by_id and re.search(r"https?://[^\s]+", prompt, re.I):
+        return by_id["read_public_url"]
+
     # Guard: strategic questions like "how can we improve sales and get more customers?" are ADVISORY/ANALYSIS,
     # NOT write commands unless an explicit imperative verb is present!
+    has_write_verb = bool(
+        re.search(
+            r"\b(schedule|book|set\s+up|create|add|new|draft|record|log|register|onboard|launch|start|post|publish|save|write|move|update|mark|complete|finish|cancel|reschedule|delete|assign|send|broadcast)\b",
+            p,
+        )
+    )
+    has_read_verb = bool(
+        re.search(
+            r"\b(what|which|show|list|view|get|check|inspect|see|find|search|look\s+up|tell\s+me|do\s+i\s+have|are\s+there|upcoming|open|pending|overdue|low\s+stock|how\s+many)\b",
+            p,
+        )
+    )
     is_advisory_question = bool(
         re.search(
-            r"\b(what\s+do\s+you\s+think|how\s+is\s+(?:it|the\s+business)|how\s+are\s+we|how\s+can\s+we|how\s+to\s+improve|what\s+should\s+we|why\s+is|diagnos\w*|analyz\w*|advise|advice)\b",
+            r"\b(what\s+do\s+you\s+think|how\s+is\s+(?:it|the\s+business)|how\s+are\s+we|how\s+can\s+we|how\s+to\s+improve|what\s+should\s+we|why\s+is|diagnos\w*|advise|advice)\b",
             p,
         )
         and not re.search(r"\b(schedule|book|set\s+up\s+a|create\s+a|draft\s+an?|record\s+an?)\b", p)
@@ -1082,14 +1145,98 @@ def _select_tool(kind: str, available: list[dict[str, Any]], prompt: str, tool_h
     ):
         return by_id["web_research"]
 
+    # Universal workspace search
+    if "workspace_search" in by_id and re.search(
+        r"\b(search\s+(?:my\s+|our\s+|the\s+)?workspace|workspace\s+search|find\s+across|search\s+all\s+records|look\s+up\s+in\s+workspace)\b",
+        p,
+    ):
+        return by_id["workspace_search"]
+
+    # Summarize channel / document / workspace item
+    if "summarize_workspace_item" in by_id and re.search(
+        r"\b(summariz\w*|recap|tl;?dr)\b", p
+    ) and re.search(r"(?:#[a-z0-9_-]+|\b(?:channel|chat|discussion|announcements|general|workspace\s+activity|recent\s+activity)\b)", p):
+        return by_id["summarize_workspace_item"]
+
     # Fetch / find a specific document in Documents vault
     if "fetch_document" in by_id and re.search(
         r"\b(fetch|find|get|read|open|show|pull|retrieve|locate)\b", p
-    ) and re.search(r"\b(document|doc|file|pdf|contract|report\s+file|folder|attachment|policy\s+doc)\b", p):
+    ) and re.search(r"\b(document|doc|file|pdf|contract|report\s+file|folder|attachment|policy\s+doc)\b", p) and not re.search(r"\b(create|save|write|new)\b", p):
         return by_id["fetch_document"]
 
+    # Cancel or reschedule an existing calendar meeting (Business & Personal)
+    if "update_or_cancel_meeting" in by_id and re.search(
+        r"\b(cancel|reschedule|postpone|push\s+back|move)\b", p
+    ) and re.search(r"\b(meet|meeting|calendar|calender|appointment|call|sync|event)\b", p):
+        return by_id["update_or_cancel_meeting"]
+
+    # Create / save a workspace document (Business & Personal)
+    if "create_document" in by_id and re.search(
+        r"\b(create|save|write|draft|new)\b", p
+    ) and re.search(r"\b(document|doc|sop|memo|brief\s+doc|meeting\s+notes?|policy\s+doc|workspace\s+note)\b", p):
+        return by_id["create_document"]
+
     if kind == "business":
-        # Specific app deep-dive analysis (e.g. "analyze inventory", "inspect project Alpha", "check support tickets")
+        # Complete or move a Work task
+        if "complete_work_task" in by_id and re.search(
+            r"\b(complete|finish|close|mark\s+.*\b(?:done|complete|finished)|move\s+task)\b", p
+        ) and re.search(r"\b(task|todo|to-do|action\s+item|card)\b", p):
+            return by_id["complete_work_task"]
+
+        # Update CRM lead stage (before read CRM)
+        if "update_crm_lead_stage" in by_id and re.search(
+            r"\b(move|update|change|mark|promote|set)\b", p
+        ) and re.search(r"\b(lead|deal|opportunity|prospect|pipeline)\b", p) and re.search(
+            r"\b(new|qualified|proposal|negotiation|won|lost|stage)\b", p
+        ):
+            return by_id["update_crm_lead_stage"]
+
+        # Post message to a Team Chat #channel
+        if "post_channel_message" in by_id and re.search(
+            r"\b(post|announce|share|send|write)\b", p
+        ) and re.search(r"(?:#[a-z0-9_-]+|\b(?:channel|team\s+chat|announcements|general\s+chat)\b)", p):
+            return by_id["post_channel_message"]
+
+        # Dedicated read-only inspection tools (prioritized for read questions!)
+        if has_read_verb and not re.search(r"\b(create|add|new|draft|schedule|book|record|log|register|cancel|reschedule|complete|move|post)\b", p):
+            if "list_work_and_calendar" in by_id and re.search(
+                r"\b(meetings?|calendar|calender|appointments?|schedule|agenda|tasks?|to-?dos?|projects?)\b", p
+            ):
+                return by_id["list_work_and_calendar"]
+            if "list_invoices_and_receivables" in by_id and re.search(
+                r"\b(invoices?|receivables?|unpaid\s+bills?|overdue\s+invoices?)\b", p
+            ):
+                return by_id["list_invoices_and_receivables"]
+            if "list_orders_and_sales" in by_id and re.search(
+                r"\b(orders?|quotations?|quotes?|sales\s+orders?)\b", p
+            ):
+                return by_id["list_orders_and_sales"]
+            if "inspect_inventory_stock" in by_id and re.search(
+                r"\b(inventory|stock|low[\s-]stock|products?|skus?|warehouse)\b", p
+            ):
+                return by_id["inspect_inventory_stock"]
+            if "inspect_accounting_reports" in by_id and re.search(
+                r"\b(accounting|journal\s+entr\w*|trial\s+balance|balance\s+sheet|ledger|p&l|profit\s+and\s+loss)\b", p
+            ):
+                return by_id["inspect_accounting_reports"]
+            if "list_crm_pipeline" in by_id and re.search(
+                r"\b(crm|pipeline|leads?|deals?|opportunit\w*|prospects?)\b", p
+            ):
+                return by_id["list_crm_pipeline"]
+            if "inspect_people_hr" in by_id and re.search(
+                r"\b(people|hr|employees?|staff|team\s+members?|leave\s+requests?|attendance|payroll)\b", p
+            ):
+                return by_id["inspect_people_hr"]
+            if "inspect_procurement" in by_id and re.search(
+                r"\b(procurement|suppliers?|vendors?|purchase\s+orders?|pos?\b|vendor\s+bills?|rfqs?)\b", p
+            ):
+                return by_id["inspect_procurement"]
+            if "inspect_support_and_marketing" in by_id and re.search(
+                r"\b(support|tickets?|helpdesk|marketing|campaigns?)\b", p
+            ):
+                return by_id["inspect_support_and_marketing"]
+
+        # Specific app deep-dive analysis (e.g. "analyze inventory", "audit project Alpha", "inspect passport")
         if "analyze_app" in by_id and re.search(
             r"\b(analyz\w*|inspect|check|audit|review|summariz\w*|status\s+of|how\s+is)\b", p
         ) and re.search(
@@ -1114,8 +1261,12 @@ def _select_tool(kind: str, available: list[dict[str, Any]], prompt: str, tool_h
         if re.search(r"\b(project|roadmap|initiative|workspace board)\b", p) and re.search(r"\b(set up|create|start|launch|new)\b", p):
             return by_id["create_project"]
         if re.search(r"\b(meet|meeting|calendar|calender|calendars|calenders|call|sync|appointment|book|schedule)\b", p):
+            if has_read_verb and not re.search(r"\b(schedule|book|set\s+up|create|add|plan|arrange|new)\b", p) and "list_work_and_calendar" in by_id:
+                return by_id["list_work_and_calendar"]
             return by_id["schedule_meeting"]
         if re.search(r"\b(project|roadmap|initiative|workspace board)\b", p):
+            if has_read_verb and not has_write_verb and "list_work_and_calendar" in by_id:
+                return by_id["list_work_and_calendar"]
             return by_id["create_project"]
         if re.search(r"\b(lead|crm|deal|opportunity|pipeline|prospect)\b", p) and re.search(r"\b(add|create|new|log|seed)\b", p):
             return by_id["create_crm_lead"]
@@ -1138,7 +1289,13 @@ def _select_tool(kind: str, available: list[dict[str, Any]], prompt: str, tool_h
             if re.search(r"\b(create|new|add|register)\b", p):
                 return by_id["create_developer_application"]
             return by_id["inspect_linked_developer_workspace"]
+        if "manage_personal_budget" in by_id and re.search(r"\bbudget\b", p) and re.search(r"\b(set|create|add|update|change|limit|\d)\b", p):
+            return by_id["manage_personal_budget"]
+        if "inspect_personal_activity" in by_id and re.search(r"\b(budgets?|personal\s+activity|spending\s+limits?|obligations?)\b", p) and not re.search(r"\b(set|create|add|update)\b", p):
+            return by_id["inspect_personal_activity"]
         if re.search(r"\b(meet|meeting|calendar|calender|appointment|schedule)\b", p):
+            if has_read_verb and not re.search(r"\b(schedule|book|set\s+up|create|add|plan|arrange|new)\b", p) and "list_work_and_calendar" in by_id:
+                return by_id["list_work_and_calendar"]
             return by_id["schedule_meeting"]
         if re.search(r"\b(income|salary|earned|freelance|received)\b", p) and re.search(r"\b(record|log|add|kes|ksh|usd|\d)\b", p):
             return by_id["record_personal_income"]
@@ -1171,9 +1328,9 @@ def _check_missing_slots(
     explicit_params: dict[str, Any],
     derived_params: dict[str, Any],
 ) -> dict[str, Any] | None:
-    """Checks if essential domain details (like meeting topic/title or project name) were omitted.
+    """Checks if essential domain details (like meeting topic/title, project name, or financial amount) were omitted.
     When missing, returns a Hermes-style clarification prompt + quick-reply chips instead of
-    hallucinating or copying raw filler text!"""
+    hallucinating or fabricating amounts!"""
     if tool_id == "schedule_meeting":
         if explicit_params.get("title"):
             return None
@@ -1226,6 +1383,32 @@ def _check_missing_slots(
                 "suggestions": [
                     "Follow up with prospective enterprise clients",
                     "Audit pending draft invoices before Friday",
+                ],
+            }
+
+    if tool_id == "create_draft_invoice":
+        if explicit_params.get("amount_minor"):
+            return None
+        if not re.search(r"\d", prompt):
+            return {
+                "missing_fields": ["customer_and_amount"],
+                "question": "Who is this draft invoice for, and what amount should I put on it? (e.g. *\"Invoice Acme Trading for KES 25,000 for consulting\"*)",
+                "suggestions": [
+                    "Draft invoice for Acme Ltd KES 25,000",
+                    "Draft invoice for Safari Mart KES 12,500",
+                ],
+            }
+
+    if tool_id == "record_expense":
+        if explicit_params.get("amount_minor"):
+            return None
+        if not re.search(r"\d", prompt):
+            return {
+                "missing_fields": ["expense_amount"],
+                "question": "What amount and category should I record for this expense? (e.g. *\"KES 4,500 for office internet\"*)",
+                "suggestions": [
+                    "Record KES 5,000 for office utilities",
+                    "Record KES 2,500 for transport",
                 ],
             }
 
@@ -1510,6 +1693,105 @@ def _derive_params(
             derived["scenario"] = "optimistic"
         else:
             derived["scenario"] = "expected"
+
+    elif tool_id == "workspace_help":
+        p_low = prompt.strip().lower()
+        derived["intent"] = (
+            "thanks"
+            if re.match(r"^(?:thanks|thank\s+you|thx|cheers|appreciate\s+it|ok|okay|got\s+it|cool|great|awesome)", p_low)
+            else ("help" if re.search(r"\b(what\s+can\s+you|help|capabilities|tools|how\s+do\s+you)\b", p_low) else "greeting")
+        )
+
+    elif tool_id == "read_public_url":
+        url_m = re.search(r"https?://[^\s<>\"']+", prompt, re.I)
+        if url_m:
+            derived["url"] = url_m.group(0).rstrip(".,);!")
+
+    elif tool_id == "workspace_search":
+        q = re.sub(
+            r"^(?:please\s+)?(?:search\s+(?:my\s+|our\s+|the\s+)?workspace|workspace\s+search|find\s+across|search\s+all\s+records|look\s+up\s+in\s+workspace)\s*(?:for)?\s*",
+            "",
+            prompt.strip(),
+            flags=re.I,
+        ).strip(" ?.")
+        derived["query"] = q[:120]
+
+    elif tool_id == "summarize_workspace_item":
+        ch_m = re.search(r"(?:#|channel\s+)([a-z0-9_-]{2,40})", prompt, re.I)
+        if ch_m:
+            derived["kind"] = "channel"
+            derived["topic"] = ch_m.group(1).lower()
+        else:
+            derived["kind"] = "auto"
+            q = re.sub(r"^(?:please\s+)?(?:summarize|recap|tl;?dr)\s+(?:the\s+|my\s+|our\s+)?", "", prompt.strip(), flags=re.I).strip(" ?.")
+            derived["topic"] = q[:120]
+
+    elif tool_id == "list_invoices_and_receivables":
+        p_low = prompt.lower()
+        for st in ("overdue", "paid", "draft", "open"):
+            if re.search(rf"\b{st}\b", p_low):
+                derived["status"] = st
+                break
+
+    elif tool_id == "inspect_inventory_stock":
+        if re.search(r"\blow[\s-]stock|reorder|running\s+low|out\s+of\s+stock\b", prompt, re.I):
+            derived["low_stock_only"] = True
+
+    elif tool_id == "list_crm_pipeline":
+        p_low = prompt.lower()
+        for st in ("new", "qualified", "proposal", "negotiation", "won", "lost"):
+            if re.search(rf"\b{st}\b", p_low):
+                derived["stage"] = st
+                break
+
+    elif tool_id == "update_crm_lead_stage":
+        p_low = prompt.lower()
+        stage = "qualified"
+        for st in ("won", "lost", "negotiation", "proposal", "qualified", "new"):
+            if re.search(rf"\b{st}\b", p_low):
+                stage = st
+                break
+        derived["stage"] = stage
+        cleaned = re.sub(
+            r"\b(?:please|move|update|change|mark|promote|set|crm|lead|deal|opportunity|stage|to|as|new|qualified|proposal|negotiation|won|lost)\b",
+            " ",
+            prompt,
+            flags=re.I,
+        )
+        cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.:;-")
+        if cleaned:
+            derived["title"] = cleaned[:100]
+
+    elif tool_id == "update_or_cancel_meeting":
+        p_low = prompt.lower()
+        is_cancel = bool(re.search(r"\b(cancel|delete|remove|call\s+off)\b", p_low))
+        derived["action"] = "cancel" if is_cancel else "reschedule"
+        temporal = _extract_temporal_details(prompt)
+        if not is_cancel:
+            if temporal["hours_from_now"] is not None:
+                derived["hours_from_now"] = temporal["hours_from_now"]
+            if temporal["preferred_hour"] is not None:
+                derived["preferred_hour"] = int(temporal["preferred_hour"])
+                derived["preferred_minute"] = int(temporal["preferred_minute"] or 0)
+            if temporal["duration_minutes"] is not None:
+                derived["duration_minutes"] = int(temporal["duration_minutes"])
+        stripped = _strip_scheduling_boilerplate(
+            re.sub(r"\b(?:cancel|delete|remove|reschedule|postpone|push\s+back|move)\b", " ", prompt, flags=re.I)
+        )
+        if _has_meaningful_topic(stripped):
+            derived["title"] = stripped[:100]
+
+    elif tool_id == "complete_work_task":
+        cleaned = re.sub(
+            r"\b(?:please|complete|finish|close|mark|move|as|to|done|completed|finished|task|todo|to-do|card|the|my)\b",
+            " ",
+            prompt,
+            flags=re.I,
+        )
+        cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.:;-")
+        if cleaned:
+            derived["title"] = cleaned[:120]
+        derived["stage"] = "Complete"
     return derived
 
 
@@ -1774,6 +2056,8 @@ def plan_agent_run(payload: dict[str, Any]) -> dict[str, Any]:
         effective_mode = "approval_required"
 
     params = {**derived_params, **explicit_params}
+    if chosen["id"] == "workspace_help":
+        params["workspace_kind"] = source_kind
     chained_actions = _detect_chained_actions(
         source_kind, chosen, available, prompt, currency, permissions, autonomy_mode, memory_prefs, params
     )
@@ -1803,7 +2087,7 @@ def plan_agent_run(payload: dict[str, Any]) -> dict[str, Any]:
         if routine_id
         else ("computer_use_session" if (use_computer_use and chosen["access_kind"] == "write") else chosen["credit_category"])
     )
-    credits_cost = AGENT_CREDIT_COSTS[credit_category]
+    credits_cost = 0 if chosen["id"] == "workspace_help" else AGENT_CREDIT_COSTS[credit_category]
 
     sandbox_clone = (
         build_sandbox_clone_blueprint(chosen, params, currency, chained_actions)

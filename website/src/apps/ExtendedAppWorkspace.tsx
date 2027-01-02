@@ -23,17 +23,25 @@ function Field({
   label,
   type = 'text',
   defaultValue,
+  placeholder,
   required,
 }: {
   name: string;
   label: string;
   type?: string;
   defaultValue?: string;
+  placeholder?: string;
   required?: boolean;
 }) {
   return (
     <BaseField label={label}>
-      <input name={name} type={type} defaultValue={defaultValue} required={required} />
+      <input
+        name={name}
+        type={type}
+        defaultValue={defaultValue}
+        placeholder={placeholder}
+        required={required}
+      />
     </BaseField>
   );
 }
@@ -439,9 +447,9 @@ export function ExtendedAppWorkspace({
                         label: `${c.name} (${c.channel.toUpperCase()})`,
                       }))}
                     />
-                    <Field name="lead_name" label="Prospect / Company name" defaultValue="Rift Valley Retail" required />
+                    <Field name="lead_name" label="Prospect / Company name" placeholder="e.g. Rift Valley Retail" required />
                     <Field name="due_on" label="Follow-up date" type="date" defaultValue={today()} required />
-                    <Field name="notes" label="Qualification notes" defaultValue="Requested product demo from campaign" />
+                    <Field name="notes" label="Qualification notes" placeholder="e.g. Requested product demo from campaign" />
                   </Form>
                 </section>
               )}
@@ -553,7 +561,7 @@ export function ExtendedAppWorkspace({
                         refresh('Campaign created.');
                       }}
                     >
-                      <Field name="name" label="Campaign name" defaultValue="Q4 Growth Launch" required />
+                      <Field name="name" label="Campaign name" placeholder="e.g. Q4 Growth Launch" required />
                       <SelectField
                         name="channel"
                         label="Channel"
@@ -564,9 +572,9 @@ export function ExtendedAppWorkspace({
                           { value: 'event', label: 'Live Event / Webinar' },
                         ]}
                       />
-                      <Field name="segment" label="Audience segment" defaultValue="All Active Buyers" required />
+                      <Field name="segment" label="Audience segment" placeholder="e.g. All Active Buyers" required />
                       <Field name="scheduled_on" label="Scheduled date" type="date" defaultValue={today()} required />
-                      <Field name="subject_line" label="Subject / Headline" defaultValue="New AfriCore Release" required />
+                      <Field name="subject_line" label="Subject / Headline" placeholder="e.g. New AfriCore Release" required />
                     </Form>
                   </section>
                 )}
@@ -733,8 +741,8 @@ export function ExtendedAppWorkspace({
                     }}
                   >
                     <div className="form-grid">
-                      <Field name="subject" label="Subject" defaultValue="POS printer setup request" required />
-                      <Field name="customer" label="Customer" defaultValue="Savannah Retail" required />
+                      <Field name="subject" label="Subject" placeholder="e.g. POS printer setup request" required />
+                      <Field name="customer" label="Customer" placeholder="e.g. Savannah Retail" required />
                       <SelectField
                         name="priority"
                         label="Priority"
@@ -747,7 +755,7 @@ export function ExtendedAppWorkspace({
                       />
                       <Field name="sla_due_on" label="SLA due date" type="date" defaultValue={today()} required />
                     </div>
-                    <Field name="description" label="Issue details" defaultValue="Needs on-site setup and receipt test" />
+                    <Field name="description" label="Issue details" placeholder="e.g. Needs on-site setup and receipt test" />
                   </Form>
                 </section>
               )}
@@ -799,13 +807,13 @@ export function ExtendedAppWorkspace({
                       refresh('Knowledge base article published.');
                     }}
                   >
-                    <Field name="title" label="Title" defaultValue="How to reconcile mobile money receipts" required />
-                    <Field name="category" label="Category" defaultValue="Billing & Payments" required />
+                    <Field name="title" label="Title" placeholder="e.g. How to reconcile mobile money receipts" required />
+                    <Field name="category" label="Category" placeholder="e.g. Billing & Payments" required />
                     <BaseField label="Article content">
                       <textarea
                         name="body"
                         rows={5}
-                        defaultValue="1. Open Accounting -> Bank Reconciliation.\n2. Match imported statement lines against issued invoices."
+                        placeholder="e.g. 1. Open Accounting -> Bank Reconciliation.\n2. Match imported statement lines against issued invoices."
                         required
                       />
                     </BaseField>
@@ -957,8 +965,8 @@ export function ExtendedAppWorkspace({
                         refresh('Subscription plan created.');
                       }}
                     >
-                      <Field name="code" label="Plan code" defaultValue="PRO-MO" required />
-                      <Field name="name" label="Plan name" defaultValue="Pro Monthly" required />
+                      <Field name="code" label="Plan code" placeholder="e.g. PRO-MO" required />
+                      <Field name="name" label="Plan name" placeholder="e.g. Pro Monthly" required />
                       <SelectField
                         name="interval"
                         label="Billing interval"
@@ -988,7 +996,7 @@ export function ExtendedAppWorkspace({
                             refresh('Subscription contract activated.');
                           }}
                         >
-                          <Field name="customer_name" label="Subscriber / Customer" defaultValue="Acacia Logistics Ltd" required />
+                          <Field name="customer_name" label="Subscriber / Customer" placeholder="e.g. Acacia Logistics Ltd" required />
                           <SelectField
                             name="plan_id"
                             label="Plan"
@@ -1117,13 +1125,13 @@ export function ExtendedAppWorkspace({
                       refresh('Bill of Materials saved with cost rollup.');
                     }}
                   >
-                    <Field name="code" label="BOM code" defaultValue="BOM-SOLAR-200" required />
-                    <Field name="product_name" label="Finished product" defaultValue="200W Solar Panel Kit" required />
-                    <Field name="comp_sku" label="Primary component SKU" defaultValue="CELL-MONO-A" required />
+                    <Field name="code" label="BOM code" placeholder="e.g. BOM-SOLAR-200" required />
+                    <Field name="product_name" label="Finished product" placeholder="e.g. 200W Solar Panel Kit" required />
+                    <Field name="comp_sku" label="Primary component SKU" placeholder="e.g. CELL-MONO-A" required />
                     <Field name="comp_qty" label="Component qty per unit" type="number" defaultValue="4" required />
                     <Field name="comp_cost" label="Component unit cost (KES)" type="number" defaultValue="1800" required />
                     <Field name="scrap_pct" label="Scrap allowance (%)" type="number" defaultValue="2" />
-                    <Field name="op_name" label="Workcenter operation" defaultValue="Lamination & Frame Assembly" required />
+                    <Field name="op_name" label="Workcenter operation" placeholder="e.g. Lamination & Frame Assembly" required />
                     <Field name="op_mins" label="Duration (minutes)" type="number" defaultValue="45" required />
                   </Form>
                 </section>
@@ -1191,7 +1199,7 @@ export function ExtendedAppWorkspace({
                       refresh('Manufacturing order released.');
                     }}
                   >
-                    <Field name="reference" label="MO reference" defaultValue="MO-2026-001" required />
+                    <Field name="reference" label="MO reference" placeholder="e.g. MO-2026-001" required />
                     <SelectField
                       name="bom_id"
                       label="Bill of Materials"
@@ -1285,7 +1293,7 @@ export function ExtendedAppWorkspace({
                       refresh('Maintenance job scheduled.');
                     }}
                   >
-                    <Field name="equipment_name" label="Equipment / Asset" defaultValue="Cold-Room Compressor #2" required />
+                    <Field name="equipment_name" label="Equipment / Asset" placeholder="e.g. Cold-Room Compressor #2" required />
                     <SelectField
                       name="kind"
                       label="Maintenance type"
@@ -1320,9 +1328,9 @@ export function ExtendedAppWorkspace({
                         refresh('Fleet vehicle registered.');
                       }}
                     >
-                      <Field name="plate_number" label="Plate number" defaultValue="KDL 402A" required />
-                      <Field name="model" label="Vehicle model" defaultValue="Toyota Hilux Double Cab" required />
-                      <Field name="driver_name" label="Assigned driver" defaultValue="Samuel Njoroge" />
+                      <Field name="plate_number" label="Plate number" placeholder="e.g. KDL 402A" required />
+                      <Field name="model" label="Vehicle model" placeholder="e.g. Toyota Hilux Double Cab" required />
+                      <Field name="driver_name" label="Assigned driver" placeholder="e.g. Samuel Njoroge" />
                       <Field name="odometer_km" label="Odometer (km)" type="number" defaultValue="14200" />
                       <Field name="next_service_on" label="Next service date" type="date" defaultValue={today()} />
                     </Form>
@@ -1370,8 +1378,8 @@ export function ExtendedAppWorkspace({
                       refresh('Field dispatch scheduled and synced to worker activities.');
                     }}
                   >
-                    <Field name="title" label="Job title" defaultValue="Solar inverter inspection" required />
-                    <Field name="customer" label="Customer / Site" defaultValue="Kibo Farms" required />
+                    <Field name="title" label="Job title" placeholder="e.g. Solar inverter inspection" required />
+                    <Field name="customer" label="Customer / Site" placeholder="e.g. Kibo Farms" required />
                     <SelectField
                       name="kind"
                       label="Assignment type"
@@ -1380,7 +1388,7 @@ export function ExtendedAppWorkspace({
                         { value: 'equipment_rental', label: 'Equipment Rental' },
                       ]}
                     />
-                    <Field name="technician" label="Assigned technician" defaultValue="Peter Mwangi" required />
+                    <Field name="technician" label="Assigned technician" placeholder="e.g. Peter Mwangi" required />
                     <Field name="scheduled_on" label="Scheduled date" type="date" defaultValue={today()} required />
                   </Form>
                 </section>
@@ -1520,9 +1528,9 @@ export function ExtendedAppWorkspace({
                       refresh('Shipment booked on dispatch board.');
                     }}
                   >
-                    <Field name="tracking_number" label="Waybill / Tracking #" defaultValue="AWB-KE-8042" required />
-                    <Field name="carrier_name" label="Carrier" defaultValue="East Africa Express" required />
-                    <Field name="destination" label="Destination" defaultValue="Mombasa Road Depot" required />
+                    <Field name="tracking_number" label="Waybill / Tracking #" placeholder="e.g. AWB-KE-8042" required />
+                    <Field name="carrier_name" label="Carrier" placeholder="e.g. East Africa Express" required />
+                    <Field name="destination" label="Destination" placeholder="e.g. Mombasa Road Depot" required />
                     <Field name="cost" label="Freight cost (KES)" type="number" defaultValue="3500" required />
                     <Field name="eta" label="Estimated arrival" type="date" defaultValue={today()} required />
                   </Form>
@@ -1627,7 +1635,7 @@ export function ExtendedAppWorkspace({
                         label: `${u.code} — ${u.name}`,
                       }))}
                     />
-                    <Field name="guest_name" label="Guest / Organization" defaultValue="Amina Ochieng" required />
+                    <Field name="guest_name" label="Guest / Organization" placeholder="e.g. Amina Ochieng" required />
                     <Field name="check_in" label="Check-in date" type="date" defaultValue={today()} required />
                     <Field name="check_out" label="Check-out date" type="date" defaultValue={today()} required />
                     <Field name="nights" label="Nights" type="number" defaultValue="2" required />
@@ -1714,8 +1722,8 @@ export function ExtendedAppWorkspace({
                         refresh('Property unit registered.');
                       }}
                     >
-                      <Field name="code" label="Unit code" defaultValue="APT-4B" required />
-                      <Field name="name" label="Unit name" defaultValue="Westlands Suite 4B" required />
+                      <Field name="code" label="Unit code" placeholder="e.g. APT-4B" required />
+                      <Field name="name" label="Unit name" placeholder="e.g. Westlands Suite 4B" required />
                       <SelectField
                         name="unit_type"
                         label="Unit type"
@@ -1764,7 +1772,7 @@ export function ExtendedAppWorkspace({
                               label: `${u.code} — ${u.name}`,
                             }))}
                           />
-                          <Field name="tenant_name" label="Tenant name" defaultValue="Savannah Tech Ltd" required />
+                          <Field name="tenant_name" label="Tenant name" placeholder="e.g. Savannah Tech Ltd" required />
                           <Field name="starts_on" label="Lease start" type="date" defaultValue={today()} required />
                           <Field name="ends_on" label="Lease end" type="date" defaultValue={today()} required />
                           <Field name="rent" label="Monthly rent" type="number" defaultValue="85000" required />
@@ -1850,13 +1858,13 @@ export function ExtendedAppWorkspace({
                       refresh('Company wiki page published.');
                     }}
                   >
-                    <Field name="title" label="Page title" defaultValue="Procurement Approval & Three-Way Match SOP" required />
-                    <Field name="space" label="Wiki space" defaultValue="Operations Handbook" required />
+                    <Field name="title" label="Page title" placeholder="e.g. Procurement Approval & Three-Way Match SOP" required />
+                    <Field name="space" label="Wiki space" placeholder="e.g. Operations Handbook" required />
                     <BaseField label="Markdown / Article body">
                       <textarea
                         name="content"
                         rows={6}
-                        defaultValue="All purchase orders above KES 50,000 require independent reviewer sign-off and warehouse receipt inspection before bill settlement."
+                        placeholder="e.g. All purchase orders above KES 50,000 require independent reviewer sign-off and warehouse receipt inspection before bill settlement."
                         required
                       />
                     </BaseField>
@@ -1956,9 +1964,9 @@ export function ExtendedAppWorkspace({
                       refresh('Training course created.');
                     }}
                   >
-                    <Field name="code" label="Course code" defaultValue="COMP-101" required />
-                    <Field name="title" label="Course title" defaultValue="Financial Controls & Audit Readiness" required />
-                    <Field name="department" label="Department" defaultValue="Finance & Operations" required />
+                    <Field name="code" label="Course code" placeholder="e.g. COMP-101" required />
+                    <Field name="title" label="Course title" placeholder="e.g. Financial Controls & Audit Readiness" required />
+                    <Field name="department" label="Department" placeholder="e.g. Finance & Operations" required />
                     <Field name="passing" label="Passing score (%)" type="number" defaultValue="75" required />
                     <Field name="duration" label="Duration (minutes)" type="number" defaultValue="45" required />
                   </Form>
@@ -1985,7 +1993,7 @@ export function ExtendedAppWorkspace({
                             label: `${c.code} — ${c.title}`,
                           }))}
                         />
-                        <Field name="employee_name" label="Employee name" defaultValue="Grace Wanjiku" required />
+                        <Field name="employee_name" label="Employee name" placeholder="e.g. Grace Wanjiku" required />
                         <Field name="due_on" label="Completion due date" type="date" defaultValue={today()} required />
                       </Form>
                     </div>
@@ -2142,8 +2150,8 @@ export function ExtendedAppWorkspace({
                       refresh(`Custom Studio app "${d.name}" published.`);
                     }}
                   >
-                    <Field name="slug" label="App slug (lowercase_underscore)" defaultValue="vendor_audits" required />
-                    <Field name="name" label="App display name" defaultValue="Vendor Compliance Audits" required />
+                    <Field name="slug" label="App slug (lowercase_underscore)" placeholder="e.g. vendor_audits" required />
+                    <Field name="name" label="App display name" placeholder="e.g. Vendor Compliance Audits" required />
                     <SelectField
                       name="view"
                       label="Default view layout"
@@ -2333,14 +2341,14 @@ export function ExtendedAppWorkspace({
                       refresh('Automated data pipeline created.');
                     }}
                   >
-                    <Field name="name" label="Pipeline name" defaultValue="VIP Order Alert to Support" required />
+                    <Field name="name" label="Pipeline name" placeholder="e.g. VIP Order Alert to Support" required />
                     <Field name="source_app" label="Source app" defaultValue="sales" required />
                     <Field name="target_app" label="Target app" defaultValue="support" required />
                     <Field name="trigger_event" label="Trigger event" defaultValue="order.confirmed" required />
                     <Field
                       name="action_summary"
                       label="Action summary"
-                      defaultValue="Create onboarding concierge check-in for high-value orders"
+                      placeholder="e.g. Create onboarding concierge check-in for high-value orders"
                       required
                     />
                   </Form>
@@ -2359,7 +2367,7 @@ export function ExtendedAppWorkspace({
                         refresh('Connector registered.');
                       }}
                     >
-                      <Field name="name" label="Connector name" defaultValue="ERP Order Webhook" required />
+                      <Field name="name" label="Connector name" placeholder="e.g. ERP Order Webhook" required />
                       <SelectField
                         name="connector_type"
                         label="Connector type"
@@ -2445,11 +2453,11 @@ export function ExtendedAppWorkspace({
                       );
                     }}
                   >
-                    <Field name="reference" label="Sale reference" defaultValue="SO-AUTO-001" required />
-                    <Field name="customer" label="Customer name" defaultValue="Nairobi Distributors" required />
-                    <Field name="destination" label="Delivery destination" defaultValue="Industrial Area, Nairobi" required />
-                    <Field name="sku" label="Product SKU" defaultValue="SKU-100" required />
-                    <Field name="description" label="Item description" defaultValue="Solar Inverter 5kW" required />
+                    <Field name="reference" label="Sale reference" placeholder="e.g. SO-AUTO-001" required />
+                    <Field name="customer" label="Customer name" placeholder="e.g. Nairobi Distributors" required />
+                    <Field name="destination" label="Delivery destination" placeholder="e.g. Industrial Area, Nairobi" required />
+                    <Field name="sku" label="Product SKU" placeholder="e.g. SKU-100" required />
+                    <Field name="description" label="Item description" placeholder="e.g. Solar Inverter 5kW" required />
                     <Field name="qty" label="Quantity" type="number" defaultValue="2" required />
                     <Field name="price" label="Unit price (KES)" type="number" defaultValue="45000" required />
                   </Form>

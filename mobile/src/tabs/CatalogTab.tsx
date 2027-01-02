@@ -66,15 +66,22 @@ export function CatalogTab({
     }
   }, [autoOpenCustomer, onClearAutoCustomer]);
 
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedQuery(query), 250);
+    return () => window.clearTimeout(t);
+  }, [query]);
+
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setError('');
+    const q = debouncedQuery.trim();
 
     const load = async () => {
       try {
         if (segment === 'products') {
-          const res = await api(`/products?limit=80${query ? '&q=' + encodeURIComponent(query) : ''}`);
+          const res = await api(`/products?limit=80${q ? '&q=' + encodeURIComponent(q) : ''}`);
           if (alive) setItems(res?.data || []);
         } else if (segment === 'inventory') {
           const [inv, wh, prods] = await Promise.allSettled([
@@ -94,7 +101,7 @@ export function CatalogTab({
           if (prods.status === 'fulfilled') setAllProducts(prods.value?.data || []);
         } else if (segment === 'customers') {
           const res = await api(
-            `/records/customers?limit=80${query ? '&q=' + encodeURIComponent(query) : ''}`,
+            `/records/customers?limit=80${q ? '&q=' + encodeURIComponent(q) : ''}`,
           );
           if (alive) {
             setItems(res?.data || []);
@@ -130,7 +137,7 @@ export function CatalogTab({
     return () => {
       alive = false;
     };
-  }, [scope, segment, query, revision]);
+  }, [scope, segment, debouncedQuery, revision]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
